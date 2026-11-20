@@ -1,0 +1,46 @@
+[project]
+name = "mobian"
+version = "0.1.0"
+description = "Handwritten rare-character lookup for classical Chinese reading"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+  "PySide6>=6.6,<7",
+  "httpx>=0.27,<1",
+  "Pillow>=10,<12",
+  "numpy>=1.26,<3",
+  "keyring>=25,<26",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8,<9",
+  "pytest-qt>=4.4,<5",
+  "ruff>=0.6,<1",
+  "mypy>=1.11,<2",
+  "pyinstaller>=6,<7",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mobian"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+disallow_untyped_defs = true
+ignore_missing_imports = true
+exclude = ["tests"]
