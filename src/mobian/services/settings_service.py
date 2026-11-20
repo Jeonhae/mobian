@@ -1,8 +1,8 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
-from mobian.core.errors import map_exception
+from mobian.core.errors import map_exception, redact_secret
 from mobian.infra.config_store import AppConfig, ConfigStore, normalize_base_url
 from mobian.infra.llm_client import LLMClient, LLMConfig
 
@@ -11,8 +11,14 @@ from mobian.infra.llm_client import LLMClient, LLMConfig
 class Settings:
     base_url: str
     model: str
-    api_key: str
+    api_key: str = field(repr=False)
     notebook_path: str
+
+
+@dataclass
+class SaveResult:
+    persisted: bool
+    warning: str = ""
 
 
 class SettingsService:
@@ -29,11 +35,13 @@ class SettingsService:
         self.default_notebook_path = default_notebook_path
         self.client_factory = client_factory
         self._session_key = ""
+        self._ignore_stored_key = False
 
     def load(self) -> Settings:
         config = self.config_store.load()
         try:
-            api_key = self.secret_store.get() or self._session_key
+            stored = None if self._ignore_stored_key else self.secret_store.get()
+            api_key = stored or self._session_key
         except Exception:
             api_key = self._session_key
         return Settings(
@@ -43,7 +51,7 @@ class SettingsService:
             notebook_path=config.notebook_path or self.default_notebook_path,
         )
 
-    def save(self, settings: Settings) -> None:
+    def save(self, settings: Settings) -> SaveResult:
         self.config_store.save(
             AppConfig(
                 base_url=normalize_base_url(settings.base_url),
@@ -52,26 +60,42 @@ class SettingsService:
             )
         )
         key = settings.api_key.strip()
-        try:
-            if key:
+        if key:
+            try:
                 self.secret_store.set(key)
-            else:
-                self.secret_store.delete()
+            except Exception as exc:
+                self._session_key = key
+                self._ignore_stored_key = True
+                warning = redact_secret(
+                    f"无法写入系统凭据管理器，API Key 仅保存在本次会话中；{exc}", key
+                )
+                return SaveResult(persisted=False, warning=warning)
             self._session_key = ""
-        except Exception:
-            self._session_key = key
+            self._ignore_stored_key = False
+            return SaveResult(persisted=True)
+
+        try:
+            self.secret_store.delete()
+        except Exception as exc:
+            self._session_key = ""
+            self._ignore_stored_key = True
+            return SaveResult(persisted=False, warning=f"无法清除已保存的 API Key：{exc}")
+        self._session_key = ""
+        self._ignore_stored_key = False
+        return SaveResult(persisted=True)
 
     def is_configured(self) -> bool:
         settings = self.load()
         return bool(settings.base_url and settings.model and settings.api_key)
 
     def test_connection(self, settings: Settings) -> None:
+        key = settings.api_key.strip()
         config = LLMConfig(
             base_url=normalize_base_url(settings.base_url),
             model=settings.model.strip(),
-            api_key=settings.api_key.strip(),
+            api_key=key,
         )
         try:
             self.client_factory(config).test_connection()
         except Exception as exc:
-            raise map_exception(exc, secret=settings.api_key) from exc
+            raise map_exception(exc, secret=key) from exc

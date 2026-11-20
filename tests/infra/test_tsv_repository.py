@@ -2,12 +2,14 @@ from pathlib import Path
 
 import pytest
 
-from mobian.core.models import RareCharEntry, Reading
+from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
 from mobian.infra.tsv_repository import (
     NotebookFormatError,
     NotebookLockedError,
     TSVRepository,
 )
+
+HEADER_LINE = "\t".join(TSV_HEADER)
 
 
 def entry(char, meaning="义"):
@@ -67,5 +69,45 @@ def test_permission_error_becomes_notebook_locked(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr("os.replace", fail_replace)
     with pytest.raises(NotebookLockedError):
+        repo.upsert_rows([entry("乙").tsv_row()])
+    assert path.read_bytes() == original
+
+
+def test_blank_lines_are_skipped(tmp_path: Path):
+    path = tmp_path / "nb.tsv"
+    valid = "\t".join(["甲", "x", "", "", "", "", "", "t"])
+    path.write_text(HEADER_LINE + "\n\n" + valid + "\n\n", encoding="utf-8-sig")
+    rows = TSVRepository(path).read_all()
+    assert [row["字"] for row in rows] == ["甲"]
+
+
+def test_trailing_blank_line_does_not_break_save(tmp_path: Path):
+    path = tmp_path / "nb.tsv"
+    valid = "\t".join(["甲", "x", "", "", "", "", "", "t"])
+    path.write_text(HEADER_LINE + "\n" + valid + "\n\n", encoding="utf-8-sig")
+    repo = TSVRepository(path)
+    repo.upsert_rows([entry("乙").tsv_row()])
+    assert [row["字"] for row in repo.read_all()] == ["甲", "乙"]
+
+
+def test_short_rows_are_padded(tmp_path: Path):
+    path = tmp_path / "nb.tsv"
+    path.write_text(HEADER_LINE + "\n甲\tx\n", encoding="utf-8-sig")
+    rows = TSVRepository(path).read_all()
+    assert rows[0]["字"] == "甲"
+    assert rows[0]["现代义项"] == ""
+    assert set(rows[0]) == set(TSV_HEADER)
+
+
+def test_extra_columns_rejected_and_file_unchanged(tmp_path: Path):
+    path = tmp_path / "nb.tsv"
+    extra = "\t".join(["甲", "x", "", "", "", "", "", "t", "多出的列"])
+    path.write_text(HEADER_LINE + "\n" + extra + "\n", encoding="utf-8-sig")
+    original = path.read_bytes()
+    repo = TSVRepository(path)
+
+    with pytest.raises(NotebookFormatError):
+        repo.read_all()
+    with pytest.raises(NotebookFormatError):
         repo.upsert_rows([entry("乙").tsv_row()])
     assert path.read_bytes() == original

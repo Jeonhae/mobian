@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtGui import QCloseEvent
@@ -15,8 +16,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mobian.core.validation import ModelOutputError, normalize_char
 from mobian.infra.llm_client import LLMClient, LLMConfig
+from mobian.infra.tsv_repository import TSVRepository
 from mobian.services.lookup_service import LookupItem, LookupService, TooManySegmentsError
+from mobian.services.notebook_service import NotebookService
 from mobian.ui.canvas import Canvas
 from mobian.ui.notebook_view import NotebookView
 from mobian.ui.result_panel import ResultPanel
@@ -73,6 +77,9 @@ class MainWindow(QMainWindow):
         tabs = QTabWidget()
         tabs.addTab(self.result_panel, "查询结果")
         tabs.addTab(self.notebook_view, "生词本")
+        self.tabs = tabs
+        self._notebook_tab = tabs.indexOf(self.notebook_view)
+        tabs.currentChanged.connect(self._on_tab_changed)
 
         central = QWidget()
         layout = QHBoxLayout(central)
@@ -80,9 +87,14 @@ class MainWindow(QMainWindow):
         layout.addWidget(tabs, 1)
         self.setCentralWidget(central)
         self.statusBar().showMessage("准备就绪")
+        self.notebook_view.refresh()
 
         if not self.settings_service.is_configured():
             self.statusBar().showMessage("请先在设置中配置模型端点")
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index == self._notebook_tab:
+            self.notebook_view.refresh()
 
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self.settings_service, self)
@@ -95,6 +107,10 @@ class MainWindow(QMainWindow):
         self.lookup_service = LookupService(
             LLMClient(LLMConfig(settings.base_url, settings.model, settings.api_key))
         )
+        notebook_service = NotebookService(TSVRepository(Path(settings.notebook_path)))
+        self.notebook_service = notebook_service
+        self.notebook_view.notebook_service = notebook_service
+        self.notebook_view.refresh()
         self.statusBar().showMessage("设置已保存")
 
     def _launch(
@@ -134,7 +150,7 @@ class MainWindow(QMainWindow):
         if not items or not 0 <= index < len(self._items):
             return
         self._items[index] = items[0]
-        self.result_panel.set_items(self._items)
+        self.result_panel.replace_item(index, items[0])
         self.statusBar().showMessage(message)
 
     def _show_failure(self, title: str, error: Any) -> None:
@@ -166,15 +182,24 @@ class MainWindow(QMainWindow):
 
     def _on_save(self, rows: list[dict[str, str]]) -> None:
         try:
-            self.notebook_service.save_rows(rows)
+            normalized = [
+                {**row, "字": normalize_char(str(row.get("字", "")))} for row in rows
+            ]
+        except ModelOutputError as exc:
+            QMessageBox.warning(self, "保存失败", exc.message)
+            return
+        try:
+            self.notebook_service.save_rows(normalized)
             self.notebook_view.refresh()
             self.statusBar().showMessage("已保存到生词本")
         except Exception as exc:
             QMessageBox.warning(self, "保存失败", str(exc))
 
     def _on_relookup(self, index: int, char: str) -> None:
-        if not char:
-            self.statusBar().showMessage("请先填写要重查的字")
+        try:
+            char = normalize_char(char)
+        except ModelOutputError as exc:
+            QMessageBox.warning(self, "字无效", exc.message)
             return
         if self._worker is not None:
             self.statusBar().showMessage("请等待当前查询完成")

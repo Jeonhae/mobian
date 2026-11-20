@@ -33,7 +33,21 @@ class TSVRepository:
             return []
         if tuple(rows[0]) != TSV_HEADER:
             raise NotebookFormatError("生词本表头与固定列不一致")
-        return [dict(zip(TSV_HEADER, row, strict=False)) for row in rows[1:]]
+        normalized: list[dict[str, str]] = []
+        for row in rows[1:]:
+            parsed = self._normalize_row(row)
+            if parsed is not None:
+                normalized.append(parsed)
+        return normalized
+
+    @staticmethod
+    def _normalize_row(row: list[str]) -> dict[str, str] | None:
+        if not any(cell.strip() for cell in row):
+            return None
+        if len(row) > len(TSV_HEADER):
+            raise NotebookFormatError("生词本存在多余的列，请检查文件后重试")
+        padded = list(row) + [""] * (len(TSV_HEADER) - len(row))
+        return dict(zip(TSV_HEADER, padded, strict=True))
 
     def upsert_rows(self, rows: Sequence[Mapping[str, str]]) -> None:
         existing = self.read_all()

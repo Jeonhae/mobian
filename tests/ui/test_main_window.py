@@ -5,7 +5,10 @@ from PySide6.QtWidgets import QMessageBox
 
 from mobian.core.errors import UserFacingError
 from mobian.core.models import RareCharEntry, Reading
+from mobian.infra.tsv_repository import TSVRepository
 from mobian.services.lookup_service import LookupItem, TooManySegmentsError
+from mobian.services.notebook_service import NotebookService
+from mobian.services.settings_service import Settings
 from mobian.ui.main_window import MainWindow
 from mobian.ui.worker import LookupWorker
 
@@ -15,9 +18,15 @@ class FakeSettings:
         return True
 
     def load(self):
-        from mobian.services.settings_service import Settings
-
         return Settings("https://x/v1", "m", "sk", "C:/nb.tsv")
+
+
+class PathSettings(FakeSettings):
+    def __init__(self, notebook_path):
+        self.notebook_path = notebook_path
+
+    def load(self):
+        return Settings("https://x/v1", "m", "sk", self.notebook_path)
 
 
 class FakeLookup:
@@ -41,16 +50,18 @@ class FakeLookup:
 class FakeNotebook:
     def __init__(self):
         self.saved = None
+        self.list_calls = 0
 
     def save_rows(self, rows):
         self.saved = rows
 
     def list_rows(self):
+        self.list_calls += 1
         return []
 
 
-def make_window(qtbot, lookup=None):
-    window = MainWindow(FakeSettings(), lookup or FakeLookup(), FakeNotebook())
+def make_window(qtbot, lookup=None, notebook=None):
+    window = MainWindow(FakeSettings(), lookup or FakeLookup(), notebook or FakeNotebook())
     qtbot.addWidget(window)
     return window
 
@@ -314,3 +325,105 @@ def test_declined_excessive_prompt_shows_no_extra_warning(qtbot, monkeypatch):
     qtbot.waitUntil(lambda: window.query_button.isEnabled(), timeout=2000)
     assert window._worker is None
     assert warnings == []
+
+
+def test_rebuild_updates_notebook_path(qtbot, tmp_path):
+    old_repo = TSVRepository(tmp_path / "old.tsv")
+    notebook = NotebookService(old_repo)
+    window = MainWindow(PathSettings(str(tmp_path / "new.tsv")), FakeLookup(), notebook)
+    qtbot.addWidget(window)
+
+    window._rebuild_lookup()
+    window._on_save([{"字": "甲"}])
+
+    assert (tmp_path / "new.tsv").exists()
+    assert not (tmp_path / "old.tsv").exists()
+    assert window.notebook_service.list_rows()[0]["字"] == "甲"
+
+
+def test_notebook_refreshes_on_startup_and_tab_change(qtbot):
+    notebook = FakeNotebook()
+    window = MainWindow(FakeSettings(), FakeLookup(), notebook)
+    qtbot.addWidget(window)
+
+    assert notebook.list_calls == 1
+    window.tabs.setCurrentWidget(window.notebook_view)
+    assert notebook.list_calls == 2
+
+
+def test_relookup_preserves_other_card_edits(qtbot):
+    window = make_window(qtbot)
+    window._items = [make_item("甲"), make_item("乙")]
+    window.result_panel.set_items(window._items)
+    window.result_panel.set_edited_char(0, "丙")
+    window.result_panel.set_edited_char(1, "保留")
+
+    window._on_relookup(0, "丙")
+
+    qtbot.waitUntil(lambda: window._items[0].entry.char == "丙", timeout=2000)
+    assert window.result_panel._cards[1].fields["字"].text() == "保留"
+
+
+def test_relookup_rejects_empty_char(qtbot, monkeypatch):
+    warnings = capture_warnings(monkeypatch)
+    window = make_window(qtbot)
+    window._items = [make_item()]
+    window.result_panel.set_items(window._items)
+
+    window._on_relookup(0, "")
+
+    assert warnings and "恰好是一个字" in warnings[0][2]
+    assert window._worker is None
+
+
+def test_relookup_rejects_multi_character_char(qtbot, monkeypatch):
+    warnings = capture_warnings(monkeypatch)
+    window = make_window(qtbot)
+    window._items = [make_item()]
+    window.result_panel.set_items(window._items)
+
+    window._on_relookup(0, "甲乙")
+
+    assert warnings and "恰好是一个字" in warnings[0][2]
+    assert window._worker is None
+
+
+def test_relookup_accepts_non_bmp_char(qtbot):
+    window = make_window(qtbot)
+    window._items = [make_item()]
+    window.result_panel.set_items(window._items)
+
+    window._on_relookup(0, "𠀀")
+
+    qtbot.waitUntil(lambda: window._items[0].entry.char == "𠀀", timeout=2000)
+
+
+def test_save_rejects_empty_char(qtbot, monkeypatch):
+    warnings = capture_warnings(monkeypatch)
+    notebook = FakeNotebook()
+    window = make_window(qtbot, notebook=notebook)
+
+    window._on_save([{"字": ""}])
+
+    assert notebook.saved is None
+    assert warnings and "恰好是一个字" in warnings[0][2]
+
+
+def test_save_rejects_multi_character_char(qtbot, monkeypatch):
+    warnings = capture_warnings(monkeypatch)
+    notebook = FakeNotebook()
+    window = make_window(qtbot, notebook=notebook)
+
+    window._on_save([{"字": "甲乙"}])
+
+    assert notebook.saved is None
+    assert warnings and "恰好是一个字" in warnings[0][2]
+
+
+def test_save_accepts_non_bmp_char(qtbot):
+    notebook = FakeNotebook()
+    window = make_window(qtbot, notebook=notebook)
+
+    window._on_save([{"字": "𠀀"}])
+
+    assert notebook.saved[0]["字"] == "𠀀"

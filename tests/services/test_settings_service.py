@@ -129,3 +129,44 @@ def test_test_connection_maps_user_facing_error(tmp_path: Path):
     service.client_factory = factory
     with pytest.raises(UserFacingError):
         service.test_connection(Settings("https://x/v1", "m", "sk", ""))
+
+
+def test_save_reports_persisted_when_key_stored(tmp_path: Path):
+    service, _, secrets, _ = make_service(tmp_path)
+    result = service.save(Settings("https://x/v1", "m", "sk", ""))
+    assert result.persisted is True
+    assert result.warning == ""
+    assert secrets.value == "sk"
+
+
+def test_save_reports_session_only_when_set_fails(tmp_path: Path):
+    service, _, _, _ = make_service(tmp_path)
+
+    class SetFailing(FakeSecretStore):
+        def set(self, secret):
+            raise RuntimeError("no backend")
+
+    service.secret_store = SetFailing()
+    result = service.save(Settings("https://x/v1", "m", "sk-session", ""))
+    assert result.persisted is False
+    assert "本次会话" in result.warning
+    assert service.load().api_key == "sk-session"
+
+
+def test_save_reports_delete_failure_and_does_not_keep_old_key(tmp_path: Path):
+    service, _, _, _ = make_service(tmp_path, secret="old")
+
+    class DeleteFailing(FakeSecretStore):
+        def delete(self):
+            raise RuntimeError("locked")
+
+    service.secret_store = DeleteFailing()
+    result = service.save(Settings("https://x/v1", "m", "", ""))
+    assert result.persisted is False
+    assert "清除" in result.warning
+    assert service.load().api_key == ""
+
+
+def test_settings_repr_hides_api_key():
+    settings = Settings("https://x/v1", "m", "sk-secret", "C:/nb.tsv")
+    assert "sk-secret" not in repr(settings)

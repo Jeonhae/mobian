@@ -1,3 +1,5 @@
+import pytest
+
 from mobian.infra.secret_store import SecretStore
 
 
@@ -22,3 +24,12 @@ def test_set_get_delete():
     assert store.get() == "sk-test"
     store.delete()
     assert store.get() is None
+
+
+def test_delete_failure_is_not_swallowed():
+    class RaisingBackend(FakeBackend):
+        def delete_password(self, service, username):
+            raise RuntimeError("backend down")
+
+    with pytest.raises(RuntimeError):
+        SecretStore(backend=RaisingBackend()).delete()

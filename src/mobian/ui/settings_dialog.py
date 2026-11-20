@@ -3,18 +3,21 @@ from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from mobian.services.settings_service import Settings, SettingsService
+from mobian.ui.worker import ConnectionTestWorker
 
 
 class SettingsDialog(QDialog):
     def __init__(self, settings_service: SettingsService, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.settings_service = settings_service
+        self._test_worker: ConnectionTestWorker | None = None
         self.setWindowTitle("模型设置")
         self.base_url = QLineEdit()
         self.model = QLineEdit()
@@ -62,12 +65,42 @@ class SettingsDialog(QDialog):
         )
 
     def save(self) -> None:
-        self.settings_service.save(self.values())
+        result = self.settings_service.save(self.values())
+        if result is not None and not getattr(result, "persisted", True):
+            QMessageBox.warning(self, "仅本次会话", getattr(result, "warning", ""))
+            return
         self.accept()
 
+    def _set_busy(self, busy: bool) -> None:
+        for widget in (
+            self.base_url,
+            self.model,
+            self.api_key,
+            self.show_key,
+            self.notebook_path,
+            self.test_button,
+            self.save_button,
+        ):
+            widget.setEnabled(not busy)
+
     def _test(self) -> None:
-        try:
-            self.settings_service.test_connection(self.values())
-            self.status.setText("连接成功")
-        except Exception as exc:
-            self.status.setText(str(exc))
+        if self._test_worker is not None:
+            return
+        self.status.setText("测试中…")
+        self._set_busy(True)
+        worker = ConnectionTestWorker(self.settings_service, self.values())
+        self._test_worker = worker
+        worker.succeeded.connect(self._on_test_succeeded)
+        worker.failed.connect(self._on_test_failed)
+        worker.finished.connect(self._on_test_finished)
+        worker.start()
+
+    def _on_test_succeeded(self, model: str) -> None:
+        self.status.setText(f"连接成功：{model}")
+
+    def _on_test_failed(self, error: object) -> None:
+        self.status.setText(getattr(error, "message", str(error)))
+
+    def _on_test_finished(self) -> None:
+        self._test_worker = None
+        self._set_busy(False)

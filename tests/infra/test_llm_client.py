@@ -79,3 +79,18 @@ def test_test_connection_sends_one_by_one_png():
 
     make_client(handler).test_connection()
     assert "data:image/png;base64," in json.dumps(seen["body"])
+
+
+def test_test_connection_uses_short_timeout():
+    seen = {}
+
+    def handler(request):
+        seen["timeout"] = request.extensions["timeout"]
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    make_client(handler).test_connection()
+    assert seen["timeout"]["read"] == 10.0
+
+
+def test_config_repr_hides_api_key():
+    assert "sk-test" not in repr(CONFIG)

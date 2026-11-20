@@ -22,7 +22,4 @@ class SecretStore:
         self.backend.set_password(self.service, self.username, secret)
 
     def delete(self) -> None:
-        try:
-            self.backend.delete_password(self.service, self.username)
-        except Exception:
-            pass
+        self.backend.delete_password(self.service, self.username)

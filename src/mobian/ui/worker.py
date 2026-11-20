@@ -1,5 +1,6 @@
 import threading
 from collections.abc import Callable
+from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
@@ -65,5 +66,35 @@ class LookupWorker(QObject):
         except Exception as exc:
             if not self._cancelled:
                 self.failed.emit(map_exception(exc))
+        finally:
+            self.finished.emit()
+
+
+class ConnectionTestWorker(QObject):
+    succeeded = Signal(str)
+    failed = Signal(object)
+    finished = Signal()
+
+    def __init__(self, service: Any, settings: Any) -> None:
+        super().__init__()
+        self.service = service
+        self.settings = settings
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def wait(self, timeout: float = 2.0) -> None:
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
+
+    def _run(self) -> None:
+        try:
+            self.service.test_connection(self.settings)
+        except Exception as exc:
+            self.failed.emit(map_exception(exc))
+        else:
+            self.succeeded.emit(self.settings.model.strip())
         finally:
             self.finished.emit()

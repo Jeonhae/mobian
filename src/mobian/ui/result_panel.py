@@ -80,6 +80,17 @@ class ResultPanel(QWidget):
             self._cards.append(card)
             self._cards_layout.addWidget(card)
 
+    def replace_item(self, index: int, item: LookupItem) -> None:
+        if not 0 <= index < len(self._items):
+            return
+        old_card = self._cards[index]
+        self._cards_layout.removeWidget(old_card)
+        old_card.deleteLater()
+        self._items[index] = item
+        card = ResultCard(item, index, self)
+        self._cards[index] = card
+        self._cards_layout.insertWidget(index, card)
+
     def set_edited_char(self, index: int, char: str) -> None:
         self._cards[index].fields["字"].setText(char)
 

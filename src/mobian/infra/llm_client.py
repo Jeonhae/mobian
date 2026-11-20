@@ -1,5 +1,5 @@
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -26,7 +26,7 @@ ONE_BY_ONE_PNG = base64.b64decode(
 class LLMConfig:
     base_url: str
     model: str
-    api_key: str
+    api_key: str = field(repr=False)
 
 
 class LLMClient:
@@ -40,14 +40,24 @@ class LLMClient:
         self.config = config
         self._client = httpx.Client(transport=transport, timeout=timeout)
 
-    def _post(self, messages: list[dict], *, text_only: bool = False) -> str:
+    def _post(
+        self,
+        messages: list[dict],
+        *,
+        text_only: bool = False,
+        timeout: float | None = None,
+    ) -> str:
         headers = {"Authorization": f"Bearer {self.config.api_key}"}
+        body = {"model": self.config.model, "messages": messages, "temperature": 0.2}
         try:
-            response = self._client.post(
-                self.config.base_url,
-                headers=headers,
-                json={"model": self.config.model, "messages": messages, "temperature": 0.2},
-            )
+            if timeout is None:
+                response = self._client.post(
+                    self.config.base_url, headers=headers, json=body
+                )
+            else:
+                response = self._client.post(
+                    self.config.base_url, headers=headers, json=body, timeout=timeout
+                )
         except Exception as exc:
             raise map_exception(exc, secret=self.config.api_key) from exc
         if response.status_code in (400, 415, 422) and text_only:
@@ -96,7 +106,7 @@ class LLMClient:
         ]
         return self._post(messages)
 
-    def test_connection(self) -> None:
+    def test_connection(self, *, timeout: float = 10.0) -> None:
         data_url = "data:image/png;base64," + base64.b64encode(ONE_BY_ONE_PNG).decode()
         messages: list[dict] = [
             {
@@ -107,4 +117,4 @@ class LLMClient:
                 ],
             }
         ]
-        self._post(messages)
+        self._post(messages, timeout=timeout)
