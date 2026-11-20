@@ -1,0 +1,71 @@
+from pathlib import Path
+
+import pytest
+
+from mobian.core.models import RareCharEntry, Reading
+from mobian.infra.tsv_repository import (
+    NotebookFormatError,
+    NotebookLockedError,
+    TSVRepository,
+)
+
+
+def entry(char, meaning="义"):
+    return RareCharEntry(char, [Reading("x", [], [meaning])], updated_at="t")
+
+
+def test_creates_file_with_header(tmp_path: Path):
+    repo = TSVRepository(tmp_path / "nb.tsv")
+    repo.upsert_rows([entry("甲").tsv_row()])
+    lines = (tmp_path / "nb.tsv").read_text(encoding="utf-8-sig").splitlines()
+    assert lines[0].split("\t")[0] == "字"
+
+
+def test_updates_existing_and_appends_new(tmp_path: Path):
+    repo = TSVRepository(tmp_path / "nb.tsv")
+    repo.upsert_rows([entry("甲", "旧").tsv_row(), entry("乙").tsv_row()])
+    repo.upsert_rows([entry("甲", "新").tsv_row()])
+    rows = repo.read_all()
+    assert [row["字"] for row in rows] == ["甲", "乙"]
+    assert rows[0]["现代义项"] == "x：新"
+
+
+def test_last_duplicate_in_batch_wins(tmp_path: Path):
+    repo = TSVRepository(tmp_path / "nb.tsv")
+    repo.upsert_rows([entry("甲", "一").tsv_row(), entry("甲", "二").tsv_row()])
+    assert repo.read_all()[0]["现代义项"] == "x：二"
+
+
+def test_sanitizes_tabs_and_newlines(tmp_path: Path):
+    repo = TSVRepository(tmp_path / "nb.tsv")
+    row = entry("甲", "第一行\n第二行\t尾").tsv_row()
+    repo.upsert_rows([row])
+    assert len(repo.read_all()) == 1
+
+
+def test_header_mismatch_rejected(tmp_path: Path):
+    path = tmp_path / "nb.tsv"
+    path.write_text("错误\t表头\n", encoding="utf-8-sig")
+    with pytest.raises(NotebookFormatError):
+        TSVRepository(path).read_all()
+
+
+def test_non_bmp_char_round_trips(tmp_path: Path):
+    repo = TSVRepository(tmp_path / "nb.tsv")
+    repo.upsert_rows([entry("𠀀").tsv_row()])
+    assert repo.read_all()[0]["字"] == "𠀀"
+
+
+def test_permission_error_becomes_notebook_locked(tmp_path: Path, monkeypatch):
+    path = tmp_path / "nb.tsv"
+    repo = TSVRepository(path)
+    repo.upsert_rows([entry("甲").tsv_row()])
+    original = path.read_bytes()
+
+    def fail_replace(src, dst):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr("os.replace", fail_replace)
+    with pytest.raises(NotebookLockedError):
+        repo.upsert_rows([entry("乙").tsv_row()])
+    assert path.read_bytes() == original
