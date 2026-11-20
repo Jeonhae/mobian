@@ -1,6 +1,7 @@
 from typing import Any
 
 import keyring
+from keyring.errors import PasswordDeleteError
 
 
 class SecretStore:
@@ -22,4 +23,7 @@ class SecretStore:
         self.backend.set_password(self.service, self.username, secret)
 
     def delete(self) -> None:
-        self.backend.delete_password(self.service, self.username)
+        try:
+            self.backend.delete_password(self.service, self.username)
+        except PasswordDeleteError:
+            return

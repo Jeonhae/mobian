@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from keyring.errors import PasswordDeleteError
 
 from mobian.core.errors import UserFacingError
 from mobian.infra.config_store import AppConfig, ConfigStore
@@ -164,6 +165,20 @@ def test_save_reports_delete_failure_and_does_not_keep_old_key(tmp_path: Path):
     result = service.save(Settings("https://x/v1", "m", "", ""))
     assert result.persisted is False
     assert "清除" in result.warning
+    assert service.load().api_key == ""
+
+
+def test_save_clears_key_when_delete_reports_not_found(tmp_path: Path):
+    service, _, _, _ = make_service(tmp_path, secret="old")
+
+    class MissingDelete(FakeSecretStore):
+        def delete(self):
+            raise PasswordDeleteError("not found")
+
+    service.secret_store = MissingDelete()
+    result = service.save(Settings("https://x/v1", "m", "", ""))
+
+    assert result.persisted is True
     assert service.load().api_key == ""
 
 

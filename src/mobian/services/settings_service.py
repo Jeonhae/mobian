@@ -2,6 +2,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from keyring.errors import PasswordDeleteError
+
 from mobian.core.errors import map_exception, redact_secret
 from mobian.infra.config_store import AppConfig, ConfigStore, normalize_base_url
 from mobian.infra.llm_client import LLMClient, LLMConfig
@@ -76,6 +78,10 @@ class SettingsService:
 
         try:
             self.secret_store.delete()
+        except PasswordDeleteError:
+            self._session_key = ""
+            self._ignore_stored_key = True
+            return SaveResult(persisted=True)
         except Exception as exc:
             self._session_key = ""
             self._ignore_stored_key = True

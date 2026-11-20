@@ -1,4 +1,5 @@
 import pytest
+from keyring.errors import PasswordDeleteError
 
 from mobian.infra.secret_store import SecretStore
 
@@ -33,3 +34,11 @@ def test_delete_failure_is_not_swallowed():
 
     with pytest.raises(RuntimeError):
         SecretStore(backend=RaisingBackend()).delete()
+
+
+def test_delete_treats_password_not_found_as_success():
+    class MissingBackend(FakeBackend):
+        def delete_password(self, service, username):
+            raise PasswordDeleteError("not found")
+
+    SecretStore(backend=MissingBackend()).delete()

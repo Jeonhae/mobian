@@ -1,6 +1,6 @@
 import threading
 
-from PySide6.QtWidgets import QLineEdit, QMessageBox
+from PySide6.QtWidgets import QDialog, QLineEdit, QMessageBox
 
 from mobian.core.errors import UserFacingError
 from mobian.services.settings_service import SaveResult, Settings
@@ -99,7 +99,7 @@ def test_connection_failure_shows_message(qtbot):
     assert dialog.test_button.isEnabled()
 
 
-def test_save_warns_and_stays_open_when_session_only(qtbot, monkeypatch):
+def test_save_accepts_and_warns_when_session_only(qtbot, monkeypatch):
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: warnings.append(args))
 
@@ -115,4 +115,4 @@ def test_save_warns_and_stays_open_when_session_only(qtbot, monkeypatch):
 
     assert warnings and warnings[0][1] == "仅本次会话"
     assert "仅保存在本次会话" in warnings[0][2]
-    assert dialog.result() == 0
+    assert dialog.result() == QDialog.DialogCode.Accepted

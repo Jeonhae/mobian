@@ -67,8 +67,11 @@ class SettingsDialog(QDialog):
     def save(self) -> None:
         result = self.settings_service.save(self.values())
         if result is not None and not getattr(result, "persisted", True):
-            QMessageBox.warning(self, "仅本次会话", getattr(result, "warning", ""))
-            return
+            warning = getattr(result, "warning", "")
+            if warning:
+                QMessageBox.warning(self, "仅本次会话", warning)
+            else:
+                self.status.setText("设置已保存（仅本次会话）")
         self.accept()
 
     def _set_busy(self, busy: bool) -> None:
