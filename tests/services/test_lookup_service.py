@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from mobian.core.errors import UnsupportedContentError
+from mobian.core.errors import UnsupportedContentError, UserFacingError
 from mobian.infra.image_renderer import SegmentationResult
 from mobian.services.lookup_service import LookupService, TooManySegmentsError
 
@@ -37,6 +37,18 @@ def test_lookup_single_parses_entry():
     entry = service.lookup_single(b"png")
     assert entry.char == "龘"
     assert entry.updated_at == "2026-11-20T10:00:00+00:00"
+
+
+def test_lookup_single_reports_validation_message_without_request_prefix():
+    bad = (
+        '{"char":"龘","readings":[{"pinyin":"dá","meanings":["龙飞之貌"]}],'
+        '"classical_examples":123}'
+    )
+    service = LookupService(FakeClient([bad]), now=fixed_now)
+    with pytest.raises(UserFacingError) as exc:
+        service.lookup_single(b"png")
+    assert "classical_examples" in exc.value.message
+    assert not exc.value.message.startswith("请求出错")
 
 
 def test_lookup_multi_preserves_order_and_partial_failure():

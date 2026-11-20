@@ -4,7 +4,7 @@ from datetime import datetime
 
 from mobian.core.errors import UnsupportedContentError, UserFacingError, map_exception
 from mobian.core.models import RareCharEntry
-from mobian.core.validation import parse_entry
+from mobian.core.validation import ModelOutputError, parse_entry
 from mobian.infra.image_renderer import SegmentationResult, segment_png
 from mobian.infra.llm_client import LLMClient
 
@@ -40,9 +40,15 @@ class LookupService:
         self.segmenter = segmenter
         self.max_segments = max_segments
 
+    def _parse(self, reply: str) -> RareCharEntry:
+        try:
+            return parse_entry(reply, now=self.now() if self.now else None)
+        except ModelOutputError as exc:
+            raise UserFacingError(exc.message) from exc
+
     def lookup_single(self, png: bytes) -> RareCharEntry:
         try:
-            return parse_entry(self.client.lookup_image(png), now=self.now() if self.now else None)
+            return self._parse(self.client.lookup_image(png))
         except UserFacingError:
             raise
         except Exception as exc:
@@ -55,9 +61,7 @@ class LookupService:
         items: list[LookupItem] = []
         for segment in segments:
             try:
-                entry = parse_entry(
-                    self.client.lookup_image(segment), now=self.now() if self.now else None
-                )
+                entry = self._parse(self.client.lookup_image(segment))
                 items.append(LookupItem(entry=entry, error=None, source_png=segment))
             except UserFacingError as exc:
                 items.append(LookupItem(entry=None, error=exc, source_png=segment))
@@ -73,14 +77,11 @@ class LookupService:
 
     def relookup(self, char: str, source_png: bytes | None = None) -> RareCharEntry:
         try:
-            entry = parse_entry(self.client.lookup_text(char), now=self.now() if self.now else None)
+            entry = self._parse(self.client.lookup_text(char))
         except UnsupportedContentError:
             if source_png is None:
                 raise
-            entry = parse_entry(
-                self.client.lookup_with_hint(source_png, char),
-                now=self.now() if self.now else None,
-            )
+            entry = self._parse(self.client.lookup_with_hint(source_png, char))
         except UserFacingError:
             raise
         except Exception as exc:

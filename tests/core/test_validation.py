@@ -76,6 +76,32 @@ def test_missing_optional_fields_default_to_empty():
     assert entry.proper_name_reading == ""
 
 
+def test_single_string_fields_are_wrapped_in_lists():
+    entry = parse_entry_dict_for_test(
+        {
+            "char": "龘",
+            "readings": [{"pinyin": "dá", "homophones": "达", "meanings": "龙飞之貌"}],
+            "classical_examples": "龘龘，龙行貌。",
+            "variants": "同“龖”",
+        }
+    )
+    assert entry.readings[0].homophones == ["达"]
+    assert entry.readings[0].meanings == ["龙飞之貌"]
+    assert entry.examples == ["龘龘，龙行貌。"]
+    assert entry.variants == ["同“龖”"]
+
+
+def test_non_string_list_field_still_raises():
+    with pytest.raises(ModelOutputError):
+        parse_entry_dict_for_test(
+            {
+                "char": "龘",
+                "readings": [{"pinyin": "dá", "meanings": ["x"]}],
+                "classical_examples": 123,
+            }
+        )
+
+
 def parse_entry_dict_for_test(data):
     from mobian.core.validation import parse_entry_dict
 

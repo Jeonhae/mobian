@@ -39,9 +39,13 @@ def normalize_char(raw: str) -> str:
 def _string_list(value: object, field_name: str) -> list[str]:
     if value is None:
         return []
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise ModelOutputError(f"字段 {field_name} 必须是字符串数组")
-    return [item for item in value if item.strip()]
+    if isinstance(value, str):
+        items = [value]
+    elif isinstance(value, list) and all(isinstance(item, str) for item in value):
+        items = value
+    else:
+        raise ModelOutputError(f"字段 {field_name} 必须是字符串或字符串数组")
+    return [item for item in items if item.strip()]
 
 
 def parse_entry(text: str, *, now: datetime | None = None) -> RareCharEntry:

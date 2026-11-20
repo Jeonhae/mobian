@@ -14,8 +14,11 @@ from mobian.core.errors import (
 
 SYSTEM_PROMPT = (
     "你是中文古籍与文字学助手。识别图中的字，只输出 JSON，不要 Markdown。"
-    "JSON 结构：{char, readings:[{pinyin,homophones,meanings}],"
-    "classical_examples,variants,proper_name_reading}。"
+    'JSON 结构：{"char":字符串,"readings":[{"pinyin":字符串,'
+    '"homophones":字符串数组,"meanings":字符串数组}],'
+    '"classical_examples":字符串数组,"variants":字符串数组,'
+    '"proper_name_reading":字符串}。'
+    "所有字段都必须出现；数组字段即使只有一项也用数组。"
     "char 必须恰好一个字；不要编造；例句尽量注明出处。"
 )
 
