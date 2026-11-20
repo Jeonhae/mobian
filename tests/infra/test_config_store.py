@@ -41,6 +41,12 @@ def test_corrupt_file_returns_defaults(tmp_path: Path):
     assert ConfigStore(path).load() == AppConfig()
 
 
+def test_non_utf8_file_returns_defaults(tmp_path: Path):
+    path = tmp_path / "config.json"
+    path.write_bytes(b"\xff\xfe\x00{\x00}\x00")
+    assert ConfigStore(path).load() == AppConfig()
+
+
 def test_saved_config_contains_no_api_key(tmp_path: Path):
     path = tmp_path / "config.json"
     ConfigStore(path).save(AppConfig("https://x/v1", "model-a", ""))

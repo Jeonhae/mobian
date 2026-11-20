@@ -26,7 +26,7 @@ class ConfigStore:
     def load(self) -> AppConfig:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, json.JSONDecodeError, OSError):
+        except (OSError, ValueError):
             return AppConfig()
         if not isinstance(data, dict):
             return AppConfig()
