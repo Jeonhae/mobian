@@ -26,7 +26,7 @@ def map_http_error(status_code: int, body: str = "", *, secret: str | None = Non
         return UserFacingError("请求被限流或配额不足，请稍后重试")
     if status_code >= 500:
         return UserFacingError(f"模型服务暂时不可用（HTTP {status_code}）")
-    snippet = redact_secret(body.strip()[:200], secret)
+    snippet = redact_secret(body.strip(), secret)[:200]
     return UserFacingError(f"请求失败（HTTP {status_code}）：{snippet}")
 
 

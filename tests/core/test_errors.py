@@ -34,3 +34,14 @@ def test_secret_is_redacted():
     redacted = redact_secret(text, "sk-test-123")
     assert "sk-test-123" not in redacted
     assert redacted.count("***") >= 2
+
+
+def test_secret_straddling_snippet_boundary_does_not_leak():
+    secret = "sk-test-123"
+    body = "x" * 190 + secret + " tail"
+    message = map_http_error(400, body, secret=secret).message
+    for end in range(2, len(secret) + 1):
+        assert secret[:end] not in message
+    prefix = "请求失败（HTTP 400）："
+    assert message.startswith(prefix)
+    assert len(message) - len(prefix) <= 200
