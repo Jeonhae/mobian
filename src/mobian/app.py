@@ -1,5 +1,59 @@
+import os
 from collections.abc import Sequence
+from pathlib import Path
+
+from PySide6.QtCore import QStandardPaths
+from PySide6.QtWidgets import QApplication
+
+from mobian.infra.config_store import ConfigStore
+from mobian.infra.llm_client import LLMClient, LLMConfig
+from mobian.infra.secret_store import SecretStore
+from mobian.infra.tsv_repository import TSVRepository
+from mobian.services.lookup_service import LookupService
+from mobian.services.notebook_service import NotebookService
+from mobian.services.settings_service import SettingsService
+from mobian.ui.main_window import MainWindow
+
+
+def config_dir() -> Path:
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        return Path(appdata) / "mobian"
+    return Path.home() / ".config" / "mobian"
+
+
+def _documents_dir() -> Path:
+    location = QStandardPaths.writableLocation(
+        QStandardPaths.StandardLocation.DocumentsLocation
+    )
+    return Path(location) if location else Path.home() / "Documents"
+
+
+def default_notebook_path() -> Path:
+    return _documents_dir() / "mobian" / "生词本.tsv"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    return 0
+    qt_app = QApplication(list(argv) if argv is not None else [])
+    qt_app.setApplicationName("mobian")
+
+    settings_service = SettingsService(
+        ConfigStore(config_dir() / "config.json"),
+        SecretStore(),
+        default_notebook_path=str(default_notebook_path()),
+    )
+    settings = settings_service.load()
+    llm_config = LLMConfig(
+        base_url=settings.base_url,
+        model=settings.model,
+        api_key=settings.api_key,
+    )
+    lookup_service = LookupService(LLMClient(llm_config))
+    notebook_service = NotebookService(TSVRepository(Path(settings.notebook_path)))
+    window = MainWindow(settings_service, lookup_service, notebook_service)
+    window.show()
+
+    if os.environ.get("MOBIAN_SMOKE_TEST") == "1":
+        qt_app.processEvents()
+        return 0
+    return qt_app.exec()
