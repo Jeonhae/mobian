@@ -1,6 +1,8 @@
+﻿import io
 from datetime import datetime, timezone
 
 import pytest
+from PIL import Image, ImageDraw
 
 from mobian.core.errors import UnsupportedContentError, UserFacingError
 from mobian.infra.image_renderer import SegmentationResult
@@ -15,15 +17,18 @@ JSON = (
 class FakeClient:
     def __init__(self, replies=None):
         self.replies = list(replies or [JSON])
+        self.seen = []
         self.hint_calls = []
 
     def lookup_image(self, png):
+        self.seen.append(png)
         return self.replies.pop(0)
 
     def lookup_text(self, char):
         return JSON
 
     def lookup_with_hint(self, png, char):
+        self.seen.append(png)
         self.hint_calls.append((png, char))
         return JSON
 
@@ -33,7 +38,7 @@ def fixed_now():
 
 
 def test_lookup_single_parses_entry():
-    service = LookupService(FakeClient(), now=fixed_now)
+    service = LookupService(FakeClient(), now=fixed_now, prepare=lambda p: p)
     entry = service.lookup_single(b"png")
     assert entry.char == "龘"
     assert entry.updated_at == "2026-11-20T10:00:00+00:00"
@@ -44,7 +49,7 @@ def test_lookup_single_reports_validation_message_without_request_prefix():
         '{"char":"龘","readings":[{"pinyin":"dá","meanings":["龙飞之貌"]}],'
         '"classical_examples":123}'
     )
-    service = LookupService(FakeClient([bad]), now=fixed_now)
+    service = LookupService(FakeClient([bad]), now=fixed_now, prepare=lambda p: p)
     with pytest.raises(UserFacingError) as exc:
         service.lookup_single(b"png")
     assert "classical_examples" in exc.value.message
@@ -57,6 +62,7 @@ def test_lookup_multi_preserves_order_and_partial_failure():
         client,
         now=fixed_now,
         segmenter=lambda png: SegmentationResult([b"a", b"b"], excessive=False),
+        prepare=lambda p: p,
     )
     items = service.lookup_multi(b"png")
     assert items[0].ok() and items[0].entry.char == "龘"
@@ -88,7 +94,7 @@ def test_relookup_falls_back_to_image_hint():
             raise UnsupportedContentError("no text")
 
     client = TextUnsupported()
-    service = LookupService(client, now=fixed_now)
+    service = LookupService(client, now=fixed_now, prepare=lambda p: p)
     entry = service.relookup("乙", source_png=b"img")
     assert entry.char == "乙"
     assert client.hint_calls == [(b"img", "乙")]
@@ -102,3 +108,49 @@ def test_relookup_without_image_reraises_unsupported():
     service = LookupService(TextUnsupported(), now=fixed_now)
     with pytest.raises(UnsupportedContentError):
         service.relookup("乙")
+
+
+
+def _ink_png(width, height, box):
+    image = Image.new("RGB", (width, height), "white")
+    ImageDraw.Draw(image).rectangle(box, fill="black")
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _size(png):
+    return Image.open(io.BytesIO(png)).size
+
+
+def test_lookup_single_prepares_image_before_sending():
+    full = _ink_png(400, 300, [100, 100, 129, 129])
+    client = FakeClient()
+    LookupService(client, now=fixed_now).lookup_single(full)
+    assert _size(client.seen[0]) == (256, 256)
+
+
+def test_lookup_multi_prepares_each_segment_in_order():
+    square = _ink_png(200, 100, [50, 40, 69, 59])
+    wide = _ink_png(200, 100, [40, 40, 79, 49])
+    client = FakeClient([JSON, JSON])
+    service = LookupService(
+        client,
+        now=fixed_now,
+        segmenter=lambda png: SegmentationResult([square, wide], excessive=False),
+    )
+    items = service.lookup_multi(b"full")
+    assert [_size(p) for p in client.seen] == [(256, 256), (360, 256)]
+    assert items[0].source_png == square
+    assert items[1].source_png == wide
+
+
+def test_relookup_image_hint_uses_prepared_source():
+    class TextUnsupported(FakeClient):
+        def lookup_text(self, char):
+            raise UnsupportedContentError("no text")
+
+    full = _ink_png(400, 300, [100, 100, 129, 129])
+    client = TextUnsupported()
+    LookupService(client, now=fixed_now).relookup("甲", source_png=full)
+    assert _size(client.seen[0]) == (256, 256)

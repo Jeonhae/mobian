@@ -51,7 +51,7 @@ def test_lookup_then_save_then_update_dedupes(tmp_path: Path):
     try:
         base_url = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
         client = LLMClient(LLMConfig(base_url, "fake", "sk-test"), timeout=5)
-        lookup = LookupService(client)
+        lookup = LookupService(client, prepare=lambda p: p)
         entry = lookup.lookup_single(b"fake-png")
         notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
         notebook.save_entries([entry])
