@@ -1,6 +1,28 @@
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 
 from mobian.ui.canvas import Canvas
+
+
+class _FakeTabletEvent:
+    def __init__(
+        self, event_type: QEvent.Type, x: float, y: float, pressure: float = 1.0
+    ) -> None:
+        self._type = event_type
+        self._position = QPointF(x, y)
+        self._pressure = pressure
+        self.accepted = False
+
+    def type(self) -> QEvent.Type:
+        return self._type
+
+    def position(self) -> QPointF:
+        return self._position
+
+    def pressure(self) -> float:
+        return self._pressure
+
+    def accept(self) -> None:
+        self.accepted = True
 
 
 def test_mouse_stroke_is_recorded(qtbot):
@@ -25,6 +47,35 @@ def test_clear_removes_strokes(qtbot):
     canvas.end_stroke()
     canvas.clear()
     assert canvas.is_empty()
+
+
+def test_tablet_hover_does_not_draw_and_press_records_stroke(qtbot):
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    canvas.resize(100, 100)
+    emitted: list[bool] = []
+    canvas.strokesChanged.connect(lambda: emitted.append(True))
+
+    canvas.tabletEvent(_FakeTabletEvent(QEvent.Type.TabletMove, 5, 5))
+    canvas.tabletEvent(_FakeTabletEvent(QEvent.Type.TabletMove, 20, 20))
+
+    image = canvas.grab().toImage()
+    assert all(
+        image.pixelColor(x, y).lightness() > 200
+        for x in range(image.width())
+        for y in range(image.height())
+    )
+    canvas.tabletEvent(_FakeTabletEvent(QEvent.Type.TabletRelease, 20, 20))
+    assert canvas.is_empty()
+    assert emitted == []
+
+    canvas.tabletEvent(_FakeTabletEvent(QEvent.Type.TabletPress, 10, 10))
+    canvas.tabletEvent(_FakeTabletEvent(QEvent.Type.TabletMove, 30, 30))
+    canvas.tabletEvent(_FakeTabletEvent(QEvent.Type.TabletRelease, 30, 30))
+
+    assert len(canvas.strokes) == 1
+    assert len(canvas.strokes[0]) == 2
+    assert emitted == [True]
 
 
 def test_render_png_is_decodable(qtbot):

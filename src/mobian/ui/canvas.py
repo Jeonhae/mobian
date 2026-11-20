@@ -88,7 +88,7 @@ class Canvas(QWidget):
         position = event.position()
         if event.type() == QEvent.Type.TabletPress:
             self.begin_stroke(position.x(), position.y(), pressure)
-        elif event.type() == QEvent.Type.TabletMove:
+        elif event.type() == QEvent.Type.TabletMove and self._current is not None:
             self.extend_stroke(position.x(), position.y(), pressure)
         elif event.type() == QEvent.Type.TabletRelease:
             self.end_stroke()
