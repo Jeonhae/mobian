@@ -5,7 +5,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 from mobian.core.errors import UnsupportedContentError, UserFacingError
-from mobian.infra.image_renderer import SegmentationResult
+from mobian.infra.image_renderer import SegmentationResult, render_strokes
 from mobian.services.lookup_service import LookupService, TooManySegmentsError
 
 JSON = (
@@ -154,3 +154,13 @@ def test_relookup_image_hint_uses_prepared_source():
     client = TextUnsupported()
     LookupService(client, now=fixed_now).relookup("甲", source_png=full)
     assert _size(client.seen[0]) == (256, 256)
+
+
+def test_full_canvas_submission_sends_smaller_tight_image():
+    full = render_strokes([[(100.0, 100.0, 1.0), (160.0, 160.0, 1.0)]], (900, 700))
+    client = FakeClient()
+    LookupService(client, now=fixed_now).lookup_single(full)
+    sent = _size(client.seen[0])
+    assert max(sent) <= 1024
+    assert min(sent) >= 256
+    assert sent != _size(full)
