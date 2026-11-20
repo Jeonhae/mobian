@@ -1,3 +1,5 @@
+from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from PySide6.QtGui import QCloseEvent
@@ -95,6 +97,19 @@ class MainWindow(QMainWindow):
         )
         self.statusBar().showMessage("设置已保存")
 
+    def _launch(
+        self,
+        worker: LookupWorker,
+        on_items: Callable[[list[LookupItem]], None],
+        on_failed: Callable[[Any], None],
+    ) -> None:
+        worker.itemsReady.connect(on_items)
+        worker.failed.connect(on_failed)
+        worker.finished.connect(self._on_finished)
+        self._worker = worker
+        self.query_button.setEnabled(False)
+        worker.start()
+
     def _on_query(self) -> None:
         png = self.canvas.render_png()
         if not png:
@@ -106,29 +121,34 @@ class MainWindow(QMainWindow):
             return
         if self._worker is not None:
             return
-        self.query_button.setEnabled(False)
         mode = "multi" if self.mode_multi.isChecked() else "single"
         worker = LookupWorker(self.lookup_service, png, mode)
-        worker.itemsReady.connect(self._on_items)
-        worker.failed.connect(self._on_failed)
-        worker.finished.connect(self._on_finished)
-        self._worker = worker
-        worker.start()
+        self._launch(worker, self._on_items, self._on_failed)
 
     def _on_items(self, items: list[LookupItem]) -> None:
         self._items = items
         self.result_panel.set_items(items)
         self.statusBar().showMessage(f"完成 {len(items)} 个字")
 
-    def _on_failed(self, error: Any) -> None:
-        if isinstance(error, TooManySegmentsError) and self._confirm_excessive(error.count):
-            worker = LookupWorker(self.lookup_service, segments=error.segments)
-            worker.itemsReady.connect(self._on_items)
-            worker.finished.connect(self._on_finished)
-            self._worker = worker
-            worker.start()
+    def _on_item_replaced(self, index: int, items: list[LookupItem], message: str) -> None:
+        if not items or not 0 <= index < len(self._items):
             return
-        QMessageBox.warning(self, "查询失败", getattr(error, "message", str(error)))
+        self._items[index] = items[0]
+        self.result_panel.set_items(self._items)
+        self.statusBar().showMessage(message)
+
+    def _show_failure(self, title: str, error: Any) -> None:
+        QMessageBox.warning(self, title, getattr(error, "message", str(error)))
+
+    def _on_failed(self, error: Any) -> None:
+        if isinstance(error, TooManySegmentsError):
+            if not self._confirm_excessive(error.count):
+                self.statusBar().showMessage("已取消逐字查询")
+                return
+            worker = LookupWorker(self.lookup_service, segments=error.segments)
+            self._launch(worker, self._on_items, partial(self._show_failure, "逐字查询失败"))
+            return
+        self._show_failure("查询失败", error)
 
     def _confirm_excessive(self, count: int) -> bool:
         answer = QMessageBox.question(
@@ -156,25 +176,54 @@ class MainWindow(QMainWindow):
         if not char:
             self.statusBar().showMessage("请先填写要重查的字")
             return
-        item = self._items[index]
-        try:
-            entry = self.lookup_service.relookup(char, item.source_png)
-            self._items[index] = LookupItem(entry=entry, error=None, source_png=item.source_png)
-            self.result_panel.set_items(self._items)
-            self.statusBar().showMessage(f"已按“{char}”重查")
-        except Exception as exc:
-            QMessageBox.warning(self, "重查失败", getattr(exc, "message", str(exc)))
+        if self._worker is not None:
+            self.statusBar().showMessage("请等待当前查询完成")
+            return
+        if not 0 <= index < len(self._items):
+            return
+        source_png = self._items[index].source_png
+        service = self.lookup_service
+        worker = LookupWorker(
+            service,
+            job=lambda: [
+                LookupItem(
+                    entry=service.relookup(char, source_png),
+                    error=None,
+                    source_png=source_png,
+                )
+            ],
+        )
+        self._launch(
+            worker,
+            lambda items: self._on_item_replaced(index, items, f"已按“{char}”重查"),
+            partial(self._show_failure, "重查失败"),
+        )
 
     def _on_retry(self, index: int) -> None:
-        item = self._items[index]
-        if item.source_png is None:
+        if self._worker is not None:
+            self.statusBar().showMessage("请等待当前查询完成")
             return
-        try:
-            entry = self.lookup_service.lookup_single(item.source_png)
-            self._items[index] = LookupItem(entry=entry, error=None, source_png=item.source_png)
-            self.result_panel.set_items(self._items)
-        except Exception as exc:
-            QMessageBox.warning(self, "重试失败", getattr(exc, "message", str(exc)))
+        if not 0 <= index < len(self._items):
+            return
+        source_png = self._items[index].source_png
+        if source_png is None:
+            return
+        service = self.lookup_service
+        worker = LookupWorker(
+            service,
+            job=lambda: [
+                LookupItem(
+                    entry=service.lookup_single(source_png),
+                    error=None,
+                    source_png=source_png,
+                )
+            ],
+        )
+        self._launch(
+            worker,
+            lambda items: self._on_item_replaced(index, items, "已重试"),
+            partial(self._show_failure, "重试失败"),
+        )
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._worker is not None:

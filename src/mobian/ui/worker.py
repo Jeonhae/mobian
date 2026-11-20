@@ -1,9 +1,10 @@
 import threading
+from collections.abc import Callable
 
 from PySide6.QtCore import QObject, Signal
 
-from mobian.core.errors import UserFacingError
-from mobian.services.lookup_service import LookupItem, LookupService, TooManySegmentsError
+from mobian.core.errors import map_exception
+from mobian.services.lookup_service import LookupItem, LookupService
 
 
 class LookupWorker(QObject):
@@ -13,17 +14,19 @@ class LookupWorker(QObject):
 
     def __init__(
         self,
-        service: LookupService,
+        service: LookupService | None = None,
         png: bytes = b"",
         mode: str = "single",
         *,
         segments: list[bytes] | None = None,
+        job: Callable[[], list[LookupItem]] | None = None,
     ) -> None:
         super().__init__()
         self.service = service
         self.png = png
         self.mode = mode
         self.segments = segments
+        self.job = job
         self._cancelled = False
         self._thread: threading.Thread | None = None
 
@@ -40,23 +43,27 @@ class LookupWorker(QObject):
 
     def _run(self) -> None:
         try:
-            if self.segments is not None:
-                items = self.service.lookup_segments(self.segments)
-            elif self.mode == "multi":
-                items = self.service.lookup_multi(self.png)
+            if self.job is not None:
+                items = self.job()
             else:
-                items = [
-                    LookupItem(
-                        entry=self.service.lookup_single(self.png), error=None, source_png=self.png
-                    )
-                ]
+                if self.service is None:
+                    raise RuntimeError("LookupWorker 需要 LookupService")
+                if self.segments is not None:
+                    items = self.service.lookup_segments(self.segments)
+                elif self.mode == "multi":
+                    items = self.service.lookup_multi(self.png)
+                else:
+                    items = [
+                        LookupItem(
+                            entry=self.service.lookup_single(self.png),
+                            error=None,
+                            source_png=self.png,
+                        )
+                    ]
             if not self._cancelled:
                 self.itemsReady.emit(items)
-        except TooManySegmentsError as exc:
+        except Exception as exc:
             if not self._cancelled:
-                self.failed.emit(exc)
-        except UserFacingError as exc:
-            if not self._cancelled:
-                self.failed.emit(exc)
+                self.failed.emit(map_exception(exc))
         finally:
             self.finished.emit()

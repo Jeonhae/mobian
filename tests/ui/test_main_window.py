@@ -1,5 +1,9 @@
-from PySide6.QtCore import QPoint, Qt
+import threading
 
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtWidgets import QMessageBox
+
+from mobian.core.errors import UserFacingError
 from mobian.core.models import RareCharEntry, Reading
 from mobian.services.lookup_service import LookupItem, TooManySegmentsError
 from mobian.ui.main_window import MainWindow
@@ -106,3 +110,207 @@ def test_rebuild_lookup_uses_saved_settings(qtbot):
     window = make_window(qtbot)
     window._rebuild_lookup()
     assert window.lookup_service.client.config.model == "m"
+
+
+class GatedRelookup(FakeLookup):
+    def __init__(self):
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def relookup(self, char, source_png=None):
+        self.started.set()
+        self.release.wait(2.0)
+        return RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+
+
+class GatedRetry(FakeLookup):
+    def __init__(self):
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def lookup_single(self, png):
+        self.started.set()
+        self.release.wait(2.0)
+        return RareCharEntry("甲", [Reading("x", [], ["义"])], updated_at="t")
+
+
+class FailingRelookup(FakeLookup):
+    def relookup(self, char, source_png=None):
+        raise UserFacingError("重查服务失败")
+
+
+class FailingRetry(FakeLookup):
+    def lookup_single(self, png):
+        raise UserFacingError("重试服务失败")
+
+
+class FailingSegmentsLookup(FakeLookup):
+    def lookup_segments(self, segments):
+        raise UserFacingError("分段查询失败")
+
+
+def make_item(char="龘", source_png=b"png"):
+    return LookupItem(
+        entry=RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t"),
+        error=None,
+        source_png=source_png,
+    )
+
+
+def capture_warnings(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: warnings.append(args))
+    return warnings
+
+
+def test_worker_emits_failed_for_unexpected_exception(qtbot):
+    def boom():
+        raise ValueError("kaboom")
+
+    worker = LookupWorker(job=boom)
+    failures = []
+    finished = []
+    worker.failed.connect(failures.append)
+    worker.finished.connect(lambda: finished.append(True))
+
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+
+    assert len(failures) == 1
+    assert "kaboom" in failures[0].message
+    assert finished == [True]
+
+
+def test_worker_emits_failed_for_user_facing_job_error(qtbot):
+    error = UserFacingError("boom")
+
+    def fail():
+        raise error
+
+    worker = LookupWorker(job=fail)
+    failures = []
+    worker.failed.connect(failures.append)
+
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+
+    assert failures == [error]
+
+
+def test_relookup_runs_in_worker_and_replaces_target(qtbot):
+    lookup = GatedRelookup()
+    window = make_window(qtbot, lookup)
+    window._items = [make_item()]
+    window.result_panel.set_items(window._items)
+    window.result_panel.set_edited_char(0, "甲")
+
+    window.result_panel.request_relookup(0)
+
+    assert lookup.started.wait(1.0)
+    assert window._worker is not None
+    assert not window.query_button.isEnabled()
+
+    lookup.release.set()
+    qtbot.waitUntil(lambda: window.result_panel._items[0].entry.char == "甲", timeout=2000)
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert window.query_button.isEnabled()
+
+
+def test_retry_runs_in_worker_and_replaces_target(qtbot):
+    lookup = GatedRetry()
+    window = make_window(qtbot, lookup)
+    window._items = [LookupItem(entry=None, error=UserFacingError("失败"), source_png=b"png")]
+    window.result_panel.set_items(window._items)
+
+    window.result_panel.request_retry(0)
+
+    assert lookup.started.wait(1.0)
+    assert window._worker is not None
+    assert not window.query_button.isEnabled()
+
+    lookup.release.set()
+    qtbot.waitUntil(
+        lambda: window.result_panel._items[0].entry is not None
+        and window.result_panel._items[0].entry.char == "甲",
+        timeout=2000,
+    )
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert window.query_button.isEnabled()
+
+
+def test_relookup_is_blocked_while_worker_is_active(qtbot):
+    lookup = GatedRelookup()
+    window = make_window(qtbot, lookup)
+    window._items = [make_item()]
+    window.result_panel.set_items(window._items)
+    window._worker = LookupWorker(job=lambda: [])
+
+    window.result_panel.set_edited_char(0, "甲")
+    window.result_panel.request_relookup(0)
+
+    assert not lookup.started.wait(0.2)
+    assert window.statusBar().currentMessage() == "请等待当前查询完成"
+    window._worker = None
+
+
+def test_relookup_failure_surfaces_warning(qtbot, monkeypatch):
+    warnings = capture_warnings(monkeypatch)
+    window = make_window(qtbot, FailingRelookup())
+    window._items = [make_item()]
+    window.result_panel.set_items(window._items)
+    window.result_panel.set_edited_char(0, "甲")
+
+    window.result_panel.request_relookup(0)
+
+    qtbot.waitUntil(lambda: bool(warnings), timeout=2000)
+    assert warnings[0][1] == "重查失败"
+    assert "重查服务失败" in warnings[0][2]
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert window.query_button.isEnabled()
+
+
+def test_retry_failure_surfaces_warning(qtbot, monkeypatch):
+    warnings = capture_warnings(monkeypatch)
+    window = make_window(qtbot, FailingRetry())
+    window._items = [LookupItem(entry=None, error=UserFacingError("失败"), source_png=b"png")]
+    window.result_panel.set_items(window._items)
+
+    window.result_panel.request_retry(0)
+
+    qtbot.waitUntil(lambda: bool(warnings), timeout=2000)
+    assert warnings[0][1] == "重试失败"
+    assert "重试服务失败" in warnings[0][2]
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert window.query_button.isEnabled()
+
+
+def test_segments_worker_failure_is_reported(qtbot, monkeypatch):
+    warnings = capture_warnings(monkeypatch)
+    window = make_window(qtbot, FailingSegmentsLookup())
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window._confirm_excessive = lambda count: True
+
+    window.query_button.click()
+
+    qtbot.waitUntil(lambda: bool(warnings), timeout=2000)
+    assert warnings[0][1] == "逐字查询失败"
+    assert "分段查询失败" in warnings[0][2]
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert window.query_button.isEnabled()
+
+
+def test_declined_excessive_prompt_shows_no_extra_warning(qtbot, monkeypatch):
+    warnings = capture_warnings(monkeypatch)
+    window = make_window(qtbot)
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window._confirm_excessive = lambda count: False
+
+    window.query_button.click()
+
+    qtbot.waitUntil(lambda: window.query_button.isEnabled(), timeout=2000)
+    assert window._worker is None
+    assert warnings == []
