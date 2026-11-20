@@ -1,0 +1,62 @@
+import threading
+
+from PySide6.QtCore import QObject, Signal
+
+from mobian.core.errors import UserFacingError
+from mobian.services.lookup_service import LookupItem, LookupService, TooManySegmentsError
+
+
+class LookupWorker(QObject):
+    itemsReady = Signal(list)
+    failed = Signal(object)
+    finished = Signal()
+
+    def __init__(
+        self,
+        service: LookupService,
+        png: bytes = b"",
+        mode: str = "single",
+        *,
+        segments: list[bytes] | None = None,
+    ) -> None:
+        super().__init__()
+        self.service = service
+        self.png = png
+        self.mode = mode
+        self.segments = segments
+        self._cancelled = False
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def wait(self, timeout: float = 2.0) -> None:
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
+
+    def _run(self) -> None:
+        try:
+            if self.segments is not None:
+                items = self.service.lookup_segments(self.segments)
+            elif self.mode == "multi":
+                items = self.service.lookup_multi(self.png)
+            else:
+                items = [
+                    LookupItem(
+                        entry=self.service.lookup_single(self.png), error=None, source_png=self.png
+                    )
+                ]
+            if not self._cancelled:
+                self.itemsReady.emit(items)
+        except TooManySegmentsError as exc:
+            if not self._cancelled:
+                self.failed.emit(exc)
+        except UserFacingError as exc:
+            if not self._cancelled:
+                self.failed.emit(exc)
+        finally:
+            self.finished.emit()
