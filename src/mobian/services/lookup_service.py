@@ -1,0 +1,88 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+
+from mobian.core.errors import UnsupportedContentError, UserFacingError, map_exception
+from mobian.core.models import RareCharEntry
+from mobian.core.validation import parse_entry
+from mobian.infra.image_renderer import SegmentationResult, segment_png
+from mobian.infra.llm_client import LLMClient
+
+
+@dataclass
+class LookupItem:
+    entry: RareCharEntry | None
+    error: UserFacingError | None
+    source_png: bytes | None
+
+    def ok(self) -> bool:
+        return self.entry is not None
+
+
+class TooManySegmentsError(UserFacingError):
+    def __init__(self, segments: list[bytes]) -> None:
+        self.segments = segments
+        self.count = len(segments)
+        super().__init__(f"切分得到 {self.count} 段，可能过于零碎")
+
+
+class LookupService:
+    def __init__(
+        self,
+        client: LLMClient,
+        *,
+        now: Callable[[], datetime] | None = None,
+        segmenter: Callable[[bytes], SegmentationResult] = segment_png,
+        max_segments: int = 12,
+    ) -> None:
+        self.client = client
+        self.now = now
+        self.segmenter = segmenter
+        self.max_segments = max_segments
+
+    def lookup_single(self, png: bytes) -> RareCharEntry:
+        try:
+            return parse_entry(self.client.lookup_image(png), now=self.now() if self.now else None)
+        except UserFacingError:
+            raise
+        except Exception as exc:
+            raise map_exception(exc) from exc
+
+    def segment(self, png: bytes) -> SegmentationResult:
+        return self.segmenter(png)
+
+    def lookup_segments(self, segments: list[bytes]) -> list[LookupItem]:
+        items: list[LookupItem] = []
+        for segment in segments:
+            try:
+                entry = parse_entry(
+                    self.client.lookup_image(segment), now=self.now() if self.now else None
+                )
+                items.append(LookupItem(entry=entry, error=None, source_png=segment))
+            except UserFacingError as exc:
+                items.append(LookupItem(entry=None, error=exc, source_png=segment))
+            except Exception as exc:
+                items.append(LookupItem(entry=None, error=map_exception(exc), source_png=segment))
+        return items
+
+    def lookup_multi(self, png: bytes) -> list[LookupItem]:
+        result = self.segmenter(png)
+        if result.excessive or len(result.segments) > self.max_segments:
+            raise TooManySegmentsError(result.segments)
+        return self.lookup_segments(result.segments)
+
+    def relookup(self, char: str, source_png: bytes | None = None) -> RareCharEntry:
+        try:
+            entry = parse_entry(self.client.lookup_text(char), now=self.now() if self.now else None)
+        except UnsupportedContentError:
+            if source_png is None:
+                raise
+            entry = parse_entry(
+                self.client.lookup_with_hint(source_png, char),
+                now=self.now() if self.now else None,
+            )
+        except UserFacingError:
+            raise
+        except Exception as exc:
+            raise map_exception(exc) from exc
+        return entry.with_char(char)
