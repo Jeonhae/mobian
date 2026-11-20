@@ -41,17 +41,44 @@ def render_strokes(
             continue
         points = [(x * scale + padding, y * scale + padding) for x, y, _ in stroke]
         draw.line(points, fill="black", width=_stroke_width(stroke[-1][2], scale), joint="curve")
-    if max(image.size) > MAX_SIDE:
-        image.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
 
 
 def _encode_segment(image: Image.Image) -> bytes:
-    crop = image.copy()
-    if max(crop.size) > MAX_SIDE:
-        crop.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def prepare_for_model(
+    png: bytes,
+    *,
+    padding: int = 32,
+    min_short_side: int = 256,
+    max_side: int = MAX_SIDE,
+) -> bytes:
+    image = Image.open(io.BytesIO(png)).convert("L")
+    ink = np.asarray(image) < 200
+    ys, xs = np.where(ink)
+    if len(xs) == 0:
+        return png
+    left = max(0, int(xs.min()) - padding)
+    top = max(0, int(ys.min()) - padding)
+    right = min(image.width, int(xs.max()) + 1 + padding)
+    bottom = min(image.height, int(ys.max()) + 1 + padding)
+    crop = image.crop((left, top, right, bottom)).convert("RGB")
+    short = min(crop.size)
+    long = max(crop.size)
+    scale = max(1.0, min_short_side / short)
+    if long * scale > max_side:
+        scale = max_side / long
+    if scale != 1.0:
+        crop = crop.resize(
+            (max(1, round(crop.width * scale)), max(1, round(crop.height * scale))),
+            Image.Resampling.LANCZOS,
+        )
     buffer = io.BytesIO()
     crop.save(buffer, format="PNG")
     return buffer.getvalue()
