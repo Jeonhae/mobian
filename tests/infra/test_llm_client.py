@@ -81,6 +81,27 @@ def test_test_connection_sends_one_by_one_png():
     assert "data:image/png;base64," in json.dumps(seen["body"])
 
 
+def test_test_connection_sends_decodable_png():
+    import io
+
+    from PIL import Image
+
+    seen = {}
+
+    def handler(request):
+        body = json.loads(request.content)
+        content = body["messages"][-1]["content"]
+        image_part = next(part for part in content if part["type"] == "image_url")
+        raw = base64.b64decode(image_part["image_url"]["url"].split(",", 1)[1])
+        with Image.open(io.BytesIO(raw)) as image:
+            image.load()
+            seen["size"] = image.size
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    make_client(handler).test_connection()
+    assert seen["size"][0] > 0 and seen["size"][1] > 0
+
+
 def test_test_connection_uses_short_timeout():
     seen = {}
 

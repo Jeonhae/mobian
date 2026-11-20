@@ -1,7 +1,9 @@
 import base64
+import io
 from dataclasses import dataclass, field
 
 import httpx
+from PIL import Image
 
 from mobian.core.errors import (
     UnsupportedContentError,
@@ -17,9 +19,13 @@ SYSTEM_PROMPT = (
     "char 必须恰好一个字；不要编造；例句尽量注明出处。"
 )
 
-ONE_BY_ONE_PNG = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII="
-)
+def _make_test_png() -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), "white").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+TEST_PNG = _make_test_png()
 
 
 @dataclass(frozen=True)
@@ -107,7 +113,7 @@ class LLMClient:
         return self._post(messages)
 
     def test_connection(self, *, timeout: float = 10.0) -> None:
-        data_url = "data:image/png;base64," + base64.b64encode(ONE_BY_ONE_PNG).decode()
+        data_url = "data:image/png;base64," + base64.b64encode(TEST_PNG).decode()
         messages: list[dict] = [
             {
                 "role": "user",
