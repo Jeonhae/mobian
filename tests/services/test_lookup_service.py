@@ -15,15 +15,17 @@ JSON = (
 class FakeClient:
     def __init__(self, replies=None):
         self.replies = list(replies or [JSON])
+        self.hint_calls = []
 
     def lookup_image(self, png):
         return self.replies.pop(0)
 
     def lookup_text(self, char):
-        return JSON.replace('"龘"', f'"{char}"')
+        return JSON
 
     def lookup_with_hint(self, png, char):
-        return JSON.replace('"龘"', f'"{char}"')
+        self.hint_calls.append((png, char))
+        return JSON
 
 
 def fixed_now():
@@ -73,9 +75,11 @@ def test_relookup_falls_back_to_image_hint():
         def lookup_text(self, char):
             raise UnsupportedContentError("no text")
 
-    service = LookupService(TextUnsupported(), now=fixed_now)
+    client = TextUnsupported()
+    service = LookupService(client, now=fixed_now)
     entry = service.relookup("乙", source_png=b"img")
     assert entry.char == "乙"
+    assert client.hint_calls == [(b"img", "乙")]
 
 
 def test_relookup_without_image_reraises_unsupported():
