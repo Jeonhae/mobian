@@ -1,0 +1,98 @@
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mobian.core.models import TSV_HEADER
+from mobian.services.lookup_service import LookupItem
+
+
+class ResultCard(QGroupBox):
+    def __init__(self, item: LookupItem, index: int, panel: "ResultPanel") -> None:
+        super().__init__(f"结果 {index + 1}")
+        self.index = index
+        self.panel = panel
+        self.fields: dict[str, QLineEdit] = {}
+        layout = QVBoxLayout(self)
+        if item.entry is not None:
+            row = item.entry.tsv_row()
+            for column in TSV_HEADER:
+                field = QLineEdit(row[column])
+                field.setReadOnly(column == "更新时间")
+                self.fields[column] = field
+                layout.addWidget(QLabel(column))
+                layout.addWidget(field)
+            buttons = QHBoxLayout()
+            relookup = QPushButton("按字重查")
+            relookup.clicked.connect(lambda: panel.request_relookup(index))
+            buttons.addWidget(relookup)
+            layout.addLayout(buttons)
+        else:
+            layout.addWidget(QLabel(f"失败：{item.error.message if item.error else '未知错误'}"))
+            retry = QPushButton("重试")
+            retry.clicked.connect(lambda: panel.request_retry(index))
+            layout.addWidget(retry)
+
+
+class ResultPanel(QWidget):
+    saveRequested = Signal(list)
+    cancelRequested = Signal()
+    relookupRequested = Signal(int, str)
+    retryRequested = Signal(int)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._items: list[LookupItem] = []
+        self._cards: list[ResultCard] = []
+        self._layout = QVBoxLayout(self)
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._container = QWidget()
+        self._cards_layout = QVBoxLayout(self._container)
+        self._scroll.setWidget(self._container)
+        self._layout.addWidget(self._scroll)
+        buttons = QHBoxLayout()
+        self.save_button = QPushButton("保存全部成功项")
+        self.cancel_button = QPushButton("取消")
+        self.save_button.clicked.connect(lambda: self.saveRequested.emit(self.edited_rows()))
+        self.cancel_button.clicked.connect(self.cancelRequested.emit)
+        buttons.addWidget(self.save_button)
+        buttons.addWidget(self.cancel_button)
+        self._layout.addLayout(buttons)
+
+    def set_items(self, items: list[LookupItem]) -> None:
+        self._items = items
+        while self._cards_layout.count():
+            layout_item = self._cards_layout.takeAt(0)
+            widget = layout_item.widget() if layout_item is not None else None
+            if widget:
+                widget.deleteLater()
+        self._cards = []
+        for index, item in enumerate(items):
+            card = ResultCard(item, index, self)
+            self._cards.append(card)
+            self._cards_layout.addWidget(card)
+
+    def set_edited_char(self, index: int, char: str) -> None:
+        self._cards[index].fields["字"].setText(char)
+
+    def request_relookup(self, index: int) -> None:
+        char = self._cards[index].fields["字"].text().strip()
+        self.relookupRequested.emit(index, char)
+
+    def request_retry(self, index: int) -> None:
+        self.retryRequested.emit(index)
+
+    def edited_rows(self) -> list[dict[str, str]]:
+        rows = []
+        for item, card in zip(self._items, self._cards, strict=True):
+            if item.ok():
+                rows.append({column: field.text() for column, field in card.fields.items()})
+        return rows
