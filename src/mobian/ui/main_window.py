@@ -119,12 +119,39 @@ class MainWindow(QMainWindow):
         on_items: Callable[[list[LookupItem]], None],
         on_failed: Callable[[Any], None],
     ) -> None:
-        worker.itemsReady.connect(on_items)
-        worker.failed.connect(on_failed)
-        worker.finished.connect(self._on_finished)
+        worker.itemsReady.connect(
+            lambda items, w=worker: self._on_worker_items(w, items, on_items)
+        )
+        worker.failed.connect(
+            lambda error, w=worker: self._on_worker_failed(w, on_failed, error)
+        )
+        worker.finished.connect(lambda w=worker: self._on_finished(w))
         self._worker = worker
         self.query_button.setEnabled(False)
         worker.start()
+
+    def _on_worker_items(
+        self,
+        worker: LookupWorker,
+        items: list[LookupItem],
+        on_items: Callable[[list[LookupItem]], None],
+    ) -> None:
+        if worker is not self._worker:
+            return
+        on_items(items)
+
+    def _on_worker_failed(
+        self,
+        worker: LookupWorker,
+        on_failed: Callable[[Any], None],
+        error: Any,
+    ) -> None:
+        try:
+            on_failed(error)
+        finally:
+            if self._worker is worker:
+                self._worker = None
+                self.query_button.setEnabled(True)
 
     def _on_query(self) -> None:
         png = self.canvas.render_png()
@@ -174,8 +201,8 @@ class MainWindow(QMainWindow):
         )
         return answer == QMessageBox.StandardButton.Yes
 
-    def _on_finished(self) -> None:
-        if self.sender() is not self._worker:
+    def _on_finished(self, worker: LookupWorker) -> None:
+        if worker is not self._worker:
             return
         self._worker = None
         self.query_button.setEnabled(True)

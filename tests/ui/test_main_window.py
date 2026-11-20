@@ -1,7 +1,7 @@
 import threading
 
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mobian.core.errors import UserFacingError
 from mobian.core.models import RareCharEntry, Reading
@@ -87,6 +87,61 @@ def test_single_lookup_shows_result(qtbot):
     window.query_button.click()
     qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
     assert window.result_panel._items[0].entry.char == "龘"
+
+
+def test_failed_query_with_modal_warning_reenables_button(qtbot):
+    class FailingLookup(FakeLookup):
+        def lookup_single(self, png):
+            raise UserFacingError("没有识别到字")
+
+    window = make_window(qtbot, FailingLookup())
+    draw_stroke(qtbot, window.canvas)
+    window.mode_single.setChecked(True)
+
+    def close_modal():
+        modal = QApplication.activeModalWidget()
+        if modal is not None:
+            modal.close()
+        else:
+            QTimer.singleShot(20, close_modal)
+
+    QTimer.singleShot(20, close_modal)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: window.query_button.isEnabled(), timeout=3000)
+    assert window._worker is None
+
+
+def test_failed_worker_reenables_button_even_without_finished_signal(qtbot):
+    window = make_window(qtbot)
+    worker = LookupWorker(job=lambda: [])
+    window._worker = worker
+    window.query_button.setEnabled(False)
+    window._on_worker_failed(
+        worker, lambda error: None, UserFacingError("没有识别到字")
+    )
+    assert window._worker is None
+    assert window.query_button.isEnabled()
+
+
+def test_stale_worker_failure_does_not_clear_current_worker(qtbot):
+    window = make_window(qtbot)
+    old = LookupWorker(job=lambda: [])
+    new = LookupWorker(job=lambda: [])
+    window._worker = new
+    window.query_button.setEnabled(False)
+    window._on_worker_failed(old, lambda error: None, UserFacingError("stale"))
+    assert window._worker is new
+    assert not window.query_button.isEnabled()
+
+
+def test_stale_worker_items_do_not_replace_results(qtbot):
+    window = make_window(qtbot)
+    old = LookupWorker(job=lambda: [])
+    new = LookupWorker(job=lambda: [])
+    window._worker = new
+    called = []
+    window._on_worker_items(old, [], lambda items: called.append(items))
+    assert called == []
 
 
 def test_worker_cancel_sets_flag(qtbot):
