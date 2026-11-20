@@ -1,0 +1,110 @@
+import base64
+from dataclasses import dataclass
+
+import httpx
+
+from mobian.core.errors import (
+    UnsupportedContentError,
+    UserFacingError,
+    map_exception,
+    map_http_error,
+)
+
+SYSTEM_PROMPT = (
+    "你是中文古籍与文字学助手。识别图中的字，只输出 JSON，不要 Markdown。"
+    "JSON 结构：{char, readings:[{pinyin,homophones,meanings}],"
+    "classical_examples,variants,proper_name_reading}。"
+    "char 必须恰好一个字；不要编造；例句尽量注明出处。"
+)
+
+ONE_BY_ONE_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII="
+)
+
+
+@dataclass(frozen=True)
+class LLMConfig:
+    base_url: str
+    model: str
+    api_key: str
+
+
+class LLMClient:
+    def __init__(
+        self,
+        config: LLMConfig,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        timeout: float = 60.0,
+    ) -> None:
+        self.config = config
+        self._client = httpx.Client(transport=transport, timeout=timeout)
+
+    def _post(self, messages: list[dict], *, text_only: bool = False) -> str:
+        headers = {"Authorization": f"Bearer {self.config.api_key}"}
+        try:
+            response = self._client.post(
+                self.config.base_url,
+                headers=headers,
+                json={"model": self.config.model, "messages": messages, "temperature": 0.2},
+            )
+        except Exception as exc:
+            raise map_exception(exc, secret=self.config.api_key) from exc
+        if response.status_code in (400, 415, 422) and text_only:
+            raise UnsupportedContentError("端点不支持纯文本查询")
+        if response.status_code >= 400:
+            raise map_http_error(
+                response.status_code, response.text, secret=self.config.api_key
+            )
+        try:
+            return response.json()["choices"][0]["message"]["content"]
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise UserFacingError("模型返回格式异常，请检查端点是否兼容") from exc
+
+    def lookup_image(self, png: bytes) -> str:
+        data_url = "data:image/png;base64," + base64.b64encode(png).decode()
+        messages: list[dict] = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "请识别并解释图中的字。"},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            },
+        ]
+        return self._post(messages)
+
+    def lookup_text(self, char: str) -> str:
+        messages: list[dict] = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": f"请解释这个字：{char}"},
+        ]
+        return self._post(messages, text_only=True)
+
+    def lookup_with_hint(self, png: bytes, char: str) -> str:
+        data_url = "data:image/png;base64," + base64.b64encode(png).decode()
+        messages: list[dict] = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": f"图中的字应为 {char}，请以该字为准解释。"},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            },
+        ]
+        return self._post(messages)
+
+    def test_connection(self) -> None:
+        data_url = "data:image/png;base64," + base64.b64encode(ONE_BY_ONE_PNG).decode()
+        messages: list[dict] = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "回复 OK"},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            }
+        ]
+        self._post(messages)

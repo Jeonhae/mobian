@@ -1,0 +1,81 @@
+import base64
+import json
+
+import httpx
+import pytest
+
+from mobian.core.errors import UnsupportedContentError, UserFacingError
+from mobian.infra.llm_client import LLMClient, LLMConfig
+
+CONFIG = LLMConfig("https://api.example.com/v1/chat/completions", "qwen-vl", "sk-test")
+PNG = b"\x89PNG\r\n\x1a\nfakepng"
+
+
+def make_client(handler):
+    return LLMClient(CONFIG, transport=httpx.MockTransport(handler))
+
+
+def test_lookup_image_sends_data_url_and_auth():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["auth"] = request.headers["authorization"]
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    assert make_client(handler).lookup_image(PNG) == "ok"
+    assert seen["auth"] == "Bearer sk-test"
+    content = seen["body"]["messages"][-1]["content"]
+    image_part = next(part for part in content if part["type"] == "image_url")
+    assert image_part["image_url"]["url"].startswith("data:image/png;base64,")
+    assert base64.b64encode(PNG).decode() in image_part["image_url"]["url"]
+
+
+def test_lookup_text_sends_corrected_char():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    make_client(handler).lookup_text("龘")
+    assert "龘" in json.dumps(seen["body"], ensure_ascii=False)
+
+
+def test_text_unsupported_status_raises_unsupported_content():
+    client = make_client(lambda request: httpx.Response(422, text="no text only"))
+    with pytest.raises(UnsupportedContentError):
+        client.lookup_text("龘")
+
+
+def test_http_401_becomes_user_facing_error():
+    client = make_client(lambda request: httpx.Response(401, text="denied"))
+    with pytest.raises(UserFacingError) as exc:
+        client.lookup_image(PNG)
+    assert "API Key" in exc.value.message
+
+
+def test_timeout_becomes_user_facing_error():
+    def handler(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    with pytest.raises(UserFacingError) as exc:
+        make_client(handler).lookup_image(PNG)
+    assert "超时" in exc.value.message
+
+
+def test_malformed_response_raises_user_facing_error():
+    client = make_client(lambda request: httpx.Response(200, json={"choices": []}))
+    with pytest.raises(UserFacingError):
+        client.lookup_image(PNG)
+
+
+def test_test_connection_sends_one_by_one_png():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    make_client(handler).test_connection()
+    assert "data:image/png;base64," in json.dumps(seen["body"])
