@@ -138,3 +138,23 @@ def test_result_scroll_area_has_no_horizontal_scroll(qtbot):
     scroll = panel.findChild(QScrollArea)
     assert scroll is not None
     assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarAlwaysOff
+
+
+def test_multiple_cards_each_keep_long_fields(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_item("甲"), make_item("乙")])
+    for card in panel._cards:
+        assert isinstance(card.fields["现代义项"], FieldEditor)
+        assert card.fields["现代义项"].toPlainText() == "dá：龙飞之貌"
+
+
+def test_local_row_uses_same_multiline_fields(qtbot):
+    row = {column: "" for column in TSV_HEADER}
+    row.update({"字": "甲", "拼音": "jiǎ", "现代义项": LONG})
+    item = LookupItem(entry=None, error=None, source_png=b"", source="local", row=row)
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([item])
+    assert isinstance(panel._cards[0].fields["现代义项"], FieldEditor)
+    assert panel._cards[0].fields["现代义项"].toPlainText() == LONG
