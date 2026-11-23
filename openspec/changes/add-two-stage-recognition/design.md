@@ -92,7 +92,7 @@ class LookupItem:
   2. 否则 `client.lookup_text(char)`；文本不支持且 `source_png` 存在 → `lookup_with_hint(prepare(source_png), char)`。
   3. 解析后返回模型 `LookupItem`。
 - 现有 `lookup_single`/`lookup_multi` 保留给多字与失败重试；单字 UI 不再直接用 `lookup_single`。
-- 现有“按字重查”改为调用 `lookup_confirmed`，因此也会本地优先。
+- 现有“按字重查”保留为**强制模型刷新**：直接调用 `relookup`（文本优先、图片回退），不查本地缓存；本地优先只用于首次确认。
 
 ### 5. UI 流程与状态
 
