@@ -15,20 +15,26 @@ from mobian.services.lookup_service import LookupItem
 
 
 class ResultCard(QGroupBox):
+    _SOURCE_TEXT = {"local": "来源：本地生词本", "model": "来源：模型"}
+
     def __init__(self, item: LookupItem, index: int, panel: "ResultPanel") -> None:
         super().__init__(f"结果 {index + 1}")
         self.index = index
         self.panel = panel
         self.fields: dict[str, QLineEdit] = {}
+        self.source_label: QLabel | None = None
         layout = QVBoxLayout(self)
-        if item.entry is not None:
-            row = item.entry.tsv_row()
+        row = item.display_row()
+        if row:
             for column in TSV_HEADER:
-                field = QLineEdit(row[column])
+                field = QLineEdit(row.get(column, ""))
                 field.setReadOnly(column == "更新时间")
                 self.fields[column] = field
                 layout.addWidget(QLabel(column))
                 layout.addWidget(field)
+            if item.source is not None:
+                self.source_label = QLabel(self._source_text(item.source))
+                layout.addWidget(self.source_label)
             buttons = QHBoxLayout()
             relookup = QPushButton("按字重查")
             relookup.clicked.connect(lambda: panel.request_relookup(index))
@@ -39,6 +45,9 @@ class ResultCard(QGroupBox):
             retry = QPushButton("重试")
             retry.clicked.connect(lambda: panel.request_retry(index))
             layout.addWidget(retry)
+
+    def _source_text(self, source: str) -> str:
+        return self._SOURCE_TEXT.get(source, f"来源：{source}")
 
 
 class ResultPanel(QWidget):

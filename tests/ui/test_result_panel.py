@@ -1,11 +1,48 @@
-from mobian.core.models import RareCharEntry, Reading
+from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
 from mobian.services.lookup_service import LookupItem
 from mobian.ui.result_panel import ResultPanel
 
 
-def make_item(char="龘"):
+def make_item(char="龘", source=None):
     entry = RareCharEntry(char, [Reading("dá", ["达"], ["龙飞之貌"])], updated_at="t")
-    return LookupItem(entry=entry, error=None, source_png=b"img")
+    return LookupItem(entry=entry, error=None, source_png=b"img", source=source)
+
+
+LOCAL_ROW = {column: "" for column in TSV_HEADER}
+LOCAL_ROW.update({"字": "甲", "拼音": "jiǎ", "现代义项": "义", "更新时间": "t"})
+
+
+def test_local_row_is_displayed_with_source_label(qtbot):
+    from mobian.ui.result_panel import ResultCard
+
+    item = LookupItem(entry=None, error=None, source_png=b"", source="local", row=LOCAL_ROW)
+    card = ResultCard(item, 0, None)
+    qtbot.addWidget(card)
+    assert card.fields["字"].text() == "甲"
+    assert card.source_label is not None
+    assert "本地生词本" in card.source_label.text()
+
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([item])
+    assert panel.edited_rows()[0]["字"] == "甲"
+
+
+def test_model_source_label(qtbot):
+    from mobian.ui.result_panel import ResultCard
+
+    card = ResultCard(make_item(source="model"), 0, None)
+    qtbot.addWidget(card)
+    assert card.source_label is not None
+    assert "模型" in card.source_label.text()
+
+
+def test_multi_item_without_source_has_no_label(qtbot):
+    from mobian.ui.result_panel import ResultCard
+
+    card = ResultCard(make_item(source=None), 0, None)
+    qtbot.addWidget(card)
+    assert card.source_label is None
 
 
 def test_edit_char_and_save_emits_rows(qtbot):
