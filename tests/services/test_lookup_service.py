@@ -5,8 +5,9 @@ import pytest
 from PIL import Image, ImageDraw
 
 from mobian.core.errors import UnsupportedContentError, UserFacingError
-from mobian.core.models import RareCharEntry, Reading
+from mobian.core.models import Candidate, RareCharEntry, Reading
 from mobian.infra.image_renderer import SegmentationResult, render_strokes
+from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.lookup_service import LookupItem, LookupService, TooManySegmentsError
 from mobian.services.notebook_service import LocalCacheUnavailable
 
@@ -243,3 +244,102 @@ def test_lookup_confirmed_returns_error_item_with_confirmed_char():
     assert not item.ok()
     assert item.error is not None
     assert item.confirmed_char == "乙"
+
+
+class FakeLocal:
+    def __init__(self, candidates=None, error=None):
+        self.candidates = list(candidates or [])
+        self.error = error
+        self.calls = 0
+
+    def recognize(self, strokes, *, max_candidates=3):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return list(self.candidates)
+
+
+def local_candidate(char):
+    return Candidate(char, 1.0, source="local")
+
+
+def test_unique_local_candidate_skips_model():
+    local = FakeLocal([local_candidate("龘")])
+    client = FakeClient()
+    service = LookupService(client, local_recognizer=local, prepare=lambda p: p)
+    result = service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
+    assert [c.char for c in result.candidates] == ["龘"]
+    assert result.candidates[0].source == "local"
+    assert client.recognize_seen == []
+
+
+def test_multiple_local_candidates_merge_with_model():
+    local = FakeLocal([local_candidate("甲"), local_candidate("乙")])
+    client = FakeClient()
+    service = LookupService(client, local_recognizer=local, prepare=lambda p: p)
+    result = service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
+    assert [c.char for c in result.candidates] == ["甲", "乙", "龘"]
+    assert client.recognize_seen
+
+
+def test_no_local_candidates_fall_back_to_model():
+    local = FakeLocal([])
+    client = FakeClient()
+    service = LookupService(client, local_recognizer=local, prepare=lambda p: p)
+    result = service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
+    assert [c.char for c in result.candidates] == ["龘", "龖"]
+
+
+def test_local_unavailable_falls_back_with_warning():
+    local = FakeLocal(error=LocalRecognizerUnavailable("未安装中文手写语言包"))
+    client = FakeClient()
+    service = LookupService(client, local_recognizer=local, prepare=lambda p: p)
+    result = service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
+    assert result.warning
+    assert [c.char for c in result.candidates] == ["龘", "龖"]
+
+
+def test_vlm_failure_keeps_local_candidates():
+    local = FakeLocal([local_candidate("甲"), local_candidate("乙")])
+
+    class Broken(FakeClient):
+        def recognize_image(self, png):
+            raise UserFacingError("模型失败")
+
+    service = LookupService(Broken(), local_recognizer=local, prepare=lambda p: p)
+    result = service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
+    assert [c.char for c in result.candidates] == ["甲", "乙"]
+    assert result.warning
+
+
+def test_vlm_failure_without_local_raises():
+    local = FakeLocal([])
+
+    class Broken(FakeClient):
+        def recognize_image(self, png):
+            raise UserFacingError("模型失败")
+
+    service = LookupService(Broken(), local_recognizer=local, prepare=lambda p: p)
+    with pytest.raises(UserFacingError):
+        service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
+
+
+def test_recognize_with_model_merges_existing():
+    existing = [local_candidate("甲")]
+    service = LookupService(FakeClient(), prepare=lambda p: p)
+    result = service.recognize_with_model(b"png", existing)
+    assert [c.char for c in result.candidates] == ["甲", "龘", "龖"]
+
+
+def test_recognize_with_model_failure_keeps_existing():
+    existing = [local_candidate("甲")]
+
+    class Broken(FakeClient):
+        def recognize_image(self, png):
+            raise UserFacingError("模型失败")
+
+    service = LookupService(Broken(), prepare=lambda p: p)
+    result = service.recognize_with_model(b"png", existing)
+    assert [c.char for c in result.candidates] == ["甲"]
+    assert result.warning
+

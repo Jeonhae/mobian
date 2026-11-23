@@ -1,14 +1,16 @@
 ﻿import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
 from mobian.core.errors import UnsupportedContentError, UserFacingError, map_exception
-from mobian.core.models import RareCharEntry, RecognitionResult
+from mobian.core.models import Candidate, RareCharEntry, RecognitionResult, Stroke
+from mobian.core.recognition import merge_candidates
 from mobian.core.validation import ModelOutputError, parse_candidates, parse_entry
 from mobian.infra.image_renderer import SegmentationResult, prepare_for_model, segment_png
 from mobian.infra.llm_client import LLMClient
 from mobian.infra.timing import log_timing
+from mobian.infra.windows_ink import LocalHandwritingRecognizer
 from mobian.services.notebook_service import LocalCacheUnavailable
 
 
@@ -50,6 +52,7 @@ class LookupService:
         prepare: Callable[[bytes], bytes] = prepare_for_model,
         max_segments: int = 12,
         local_lookup: Callable[[str], dict[str, str] | None] = lambda _: None,
+        local_recognizer: LocalHandwritingRecognizer | None = None,
     ) -> None:
         self.client = client
         self.now = now
@@ -57,6 +60,7 @@ class LookupService:
         self.prepare = prepare
         self.max_segments = max_segments
         self.local_lookup = local_lookup
+        self.local_recognizer = local_recognizer
 
     def _prepare(self, png: bytes, *, mode: str, index: int | None = None) -> bytes:
         started = time.perf_counter()
@@ -116,14 +120,57 @@ class LookupService:
         except Exception as exc:
             raise map_exception(exc) from exc
 
-    def recognize_single(self, png: bytes) -> RecognitionResult:
+    def _local_recognize(
+        self, strokes: Sequence[Stroke] | None
+    ) -> tuple[list[Candidate], str | None]:
+        if self.local_recognizer is None or not strokes:
+            return [], None
         try:
-            prepared = self._prepare(png, mode="recognize")
-            return self._parse_candidates(self.client.recognize_image(prepared))
-        except UserFacingError:
-            raise
+            return self.local_recognizer.recognize(strokes, max_candidates=3), None
+        except UserFacingError as exc:
+            return [], exc.message
+        except Exception:
+            return [], "本地手写识别失败"
+
+    def _model_recognize(self, png: bytes) -> RecognitionResult:
+        prepared = self._prepare(png, mode="recognize")
+        return self._parse_candidates(self.client.recognize_image(prepared))
+
+    def recognize_single(
+        self,
+        png: bytes,
+        strokes: Sequence[Stroke] | None = None,
+    ) -> RecognitionResult:
+        local, warning = self._local_recognize(strokes)
+        if len(local) == 1:
+            return RecognitionResult(local, warning=warning)
+        try:
+            model = self._model_recognize(png)
         except Exception as exc:
-            raise map_exception(exc) from exc
+            mapped = exc if isinstance(exc, UserFacingError) else map_exception(exc)
+            if local:
+                return RecognitionResult(local, warning=mapped.message)
+            raise mapped from exc
+        return RecognitionResult(
+            merge_candidates(local, model.candidates),
+            warning=warning,
+        )
+
+    def recognize_with_model(
+        self,
+        png: bytes,
+        existing_candidates: list[Candidate],
+    ) -> RecognitionResult:
+        try:
+            model = self._model_recognize(png)
+        except Exception as exc:
+            mapped = exc if isinstance(exc, UserFacingError) else map_exception(exc)
+            if existing_candidates:
+                return RecognitionResult(existing_candidates, warning=mapped.message)
+            raise mapped from exc
+        return RecognitionResult(
+            merge_candidates(existing_candidates, model.candidates)
+        )
 
     def segment(self, png: bytes) -> SegmentationResult:
         return self.segmenter(png)
@@ -230,4 +277,6 @@ class LookupService:
         except Exception as exc:
             raise map_exception(exc) from exc
         return entry.with_char(char)
+
+
 
