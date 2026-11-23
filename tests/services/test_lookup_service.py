@@ -5,8 +5,10 @@ import pytest
 from PIL import Image, ImageDraw
 
 from mobian.core.errors import UnsupportedContentError, UserFacingError
+from mobian.core.models import RareCharEntry, Reading
 from mobian.infra.image_renderer import SegmentationResult, render_strokes
-from mobian.services.lookup_service import LookupService, TooManySegmentsError
+from mobian.services.lookup_service import LookupItem, LookupService, TooManySegmentsError
+from mobian.services.notebook_service import LocalCacheUnavailable
 
 JSON = (
     '{"char":"龘","readings":[{"pinyin":"dá","homophones":["达"],"meanings":["龙飞之貌"]}],'
@@ -184,3 +186,60 @@ def test_full_canvas_submission_sends_smaller_tight_image():
     assert max(sent) <= 1024
     assert min(sent) >= 256
     assert sent != _size(full)
+
+
+def test_lookup_item_display_row_supports_entry_and_local_row():
+    entry = RareCharEntry("龘", [Reading("dá", [], ["义"])], updated_at="t")
+    assert LookupItem(entry=entry, error=None, source_png=None).display_row()["字"] == "龘"
+    local = {"字": "甲", "拼音": "jiǎ", "现代义项": "义"}
+    item = LookupItem(entry=None, error=None, source_png=None, source="local", row=local)
+    assert item.display_row() == local
+    assert item.ok() is True
+
+
+def test_lookup_confirmed_uses_local_row_without_model():
+    local = {"字": "甲", "拼音": "jiǎ", "现代义项": "义"}
+    client = FakeClient()
+    client.lookup_text = lambda char: (_ for _ in ()).throw(AssertionError("model called"))
+    service = LookupService(client, local_lookup=lambda char: local)
+    item = service.lookup_confirmed("甲")
+    assert item.ok() and item.source == "local" and item.row == local
+
+
+def test_lookup_confirmed_falls_back_to_text_model():
+    service = LookupService(FakeClient(), local_lookup=lambda char: None)
+    item = service.lookup_confirmed("甲")
+    assert item.ok() and item.source == "model" and item.confirmed_char == "甲"
+
+
+def test_lookup_confirmed_carries_warning_when_local_cache_unreadable():
+    def broken(char):
+        raise LocalCacheUnavailable("bad")
+
+    service = LookupService(FakeClient(), local_lookup=broken)
+    item = service.lookup_confirmed("甲")
+    assert item.ok() and item.warning and item.source == "model"
+
+
+def test_lookup_confirmed_falls_back_to_image_hint():
+    class TextUnsupported(FakeClient):
+        def lookup_text(self, char):
+            raise UnsupportedContentError("no text")
+
+    client = TextUnsupported()
+    service = LookupService(client, local_lookup=lambda char: None)
+    item = service.lookup_confirmed("甲", source_png=b"img")
+    assert item.ok() and item.source == "model"
+    assert client.hint_calls and client.hint_calls[0][1] == "甲"
+
+
+def test_lookup_confirmed_returns_error_item_with_confirmed_char():
+    class Broken(FakeClient):
+        def lookup_text(self, char):
+            raise UserFacingError("释义失败")
+
+    service = LookupService(Broken(), local_lookup=lambda char: None)
+    item = service.lookup_confirmed("乙")
+    assert not item.ok()
+    assert item.error is not None
+    assert item.confirmed_char == "乙"

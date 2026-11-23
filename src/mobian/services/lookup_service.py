@@ -9,6 +9,7 @@ from mobian.core.validation import ModelOutputError, parse_candidates, parse_ent
 from mobian.infra.image_renderer import SegmentationResult, prepare_for_model, segment_png
 from mobian.infra.llm_client import LLMClient
 from mobian.infra.timing import log_timing
+from mobian.services.notebook_service import LocalCacheUnavailable
 
 
 @dataclass
@@ -16,9 +17,20 @@ class LookupItem:
     entry: RareCharEntry | None
     error: UserFacingError | None
     source_png: bytes | None
+    source: str | None = None
+    row: dict[str, str] | None = None
+    confirmed_char: str | None = None
+    warning: str | None = None
+
+    def display_row(self) -> dict[str, str]:
+        if self.row:
+            return self.row
+        if self.entry is not None:
+            return self.entry.tsv_row()
+        return {}
 
     def ok(self) -> bool:
-        return self.entry is not None
+        return bool(self.display_row())
 
 
 class TooManySegmentsError(UserFacingError):
@@ -37,12 +49,14 @@ class LookupService:
         segmenter: Callable[[bytes], SegmentationResult] = segment_png,
         prepare: Callable[[bytes], bytes] = prepare_for_model,
         max_segments: int = 12,
+        local_lookup: Callable[[str], dict[str, str] | None] = lambda _: None,
     ) -> None:
         self.client = client
         self.now = now
         self.segmenter = segmenter
         self.prepare = prepare
         self.max_segments = max_segments
+        self.local_lookup = local_lookup
 
     def _prepare(self, png: bytes, *, mode: str, index: int | None = None) -> bytes:
         started = time.perf_counter()
@@ -142,6 +156,63 @@ class LookupService:
         if result.excessive or len(result.segments) > self.max_segments:
             raise TooManySegmentsError(result.segments)
         return self.lookup_segments(result.segments)
+
+    def _prepare_hint(self, source_png: bytes) -> bytes:
+        try:
+            return self._prepare(source_png, mode="hint")
+        except Exception:
+            return source_png
+
+    def _lookup_model(self, char: str, source_png: bytes | None) -> RareCharEntry:
+        try:
+            try:
+                reply = self.client.lookup_text(char)
+            except UnsupportedContentError:
+                if source_png is None:
+                    raise
+                reply = self.client.lookup_with_hint(self._prepare_hint(source_png), char)
+            return self._parse(reply)
+        except UserFacingError:
+            raise
+        except Exception as exc:
+            raise map_exception(exc) from exc
+
+    def lookup_confirmed(self, char: str, source_png: bytes | None = None) -> LookupItem:
+        warning: str | None = None
+        try:
+            row = self.local_lookup(char)
+        except LocalCacheUnavailable as exc:
+            warning = str(exc) or "本地生词本不可用"
+            row = None
+        if row:
+            return LookupItem(
+                entry=None,
+                error=None,
+                source_png=source_png,
+                source="local",
+                row=row,
+                confirmed_char=char,
+                warning=warning,
+            )
+        try:
+            entry = self._lookup_model(char, source_png)
+        except UserFacingError as exc:
+            return LookupItem(
+                entry=None,
+                error=exc,
+                source_png=source_png,
+                source="model",
+                confirmed_char=char,
+                warning=warning,
+            )
+        return LookupItem(
+            entry=entry.with_char(char),
+            error=None,
+            source_png=source_png,
+            source="model",
+            confirmed_char=char,
+            warning=warning,
+        )
 
     def relookup(self, char: str, source_png: bytes | None = None) -> RareCharEntry:
         try:
