@@ -24,6 +24,25 @@ SYSTEM_PROMPT = (
     "char 必须恰好一个字；不要编造；例句尽量注明出处。"
 )
 
+RECOGNITION_SYSTEM_PROMPT = (
+    "你是中文古籍与文字学助手。只识别图中的字样形状，"
+    "给出最可能的候选字，只输出 JSON，不要 Markdown。"
+    'JSON 结构：{"candidates":[{"char":字符串,"confidence":数值,'
+    '"evidence":字符串}]}。'
+    "只回答候选字，不输出读音或义项；char 必须恰好一个字；"
+    "confidence 范围 0 到 1；evidence 简要说明字形依据。"
+)
+
+TEXT_SYSTEM_PROMPT = (
+    "你是中文古籍与文字学助手。解释给出的字，只输出 JSON，不要 Markdown。"
+    'JSON 结构：{"char":字符串,"readings":[{"pinyin":字符串,'
+    '"homophones":字符串数组,"meanings":字符串数组}],'
+    '"classical_examples":字符串数组,"variants":字符串数组,'
+    '"proper_name_reading":字符串}。'
+    "所有字段都必须出现；数组字段即使只有一项也用数组。"
+    "char 必须恰好一个字；不要编造；例句尽量注明出处。"
+)
+
 def _make_test_png() -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", (8, 8), "white").save(buffer, format="PNG")
@@ -118,9 +137,23 @@ class LLMClient:
         ]
         return self._post(messages, image_bytes=len(png))
 
+    def recognize_image(self, png: bytes) -> str:
+        data_url = "data:image/png;base64," + base64.b64encode(png).decode()
+        messages: list[dict] = [
+            {"role": "system", "content": RECOGNITION_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "只识别图中的字，给出候选。"},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            },
+        ]
+        return self._post(messages, image_bytes=len(png))
+
     def lookup_text(self, char: str) -> str:
         messages: list[dict] = [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": TEXT_SYSTEM_PROMPT},
             {"role": "user", "content": f"请解释这个字：{char}"},
         ]
         return self._post(messages, text_only=True)

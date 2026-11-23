@@ -115,3 +115,30 @@ def test_test_connection_uses_short_timeout():
 
 def test_config_repr_hides_api_key():
     assert "sk-test" not in repr(CONFIG)
+
+
+def test_recognize_image_sends_image_and_recognition_prompt():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    assert make_client(handler).recognize_image(PNG) == "{}"
+    body = seen["body"]
+    assert "候选" in body["messages"][0]["content"]
+    content = body["messages"][-1]["content"]
+    assert any(part["type"] == "image_url" for part in content)
+
+
+def test_lookup_text_uses_text_prompt_not_vision_prompt():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    make_client(handler).lookup_text("龘")
+    system = seen["body"]["messages"][0]["content"]
+    assert "解释" in system
+    assert "识别图中的字" not in system
