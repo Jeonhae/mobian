@@ -15,6 +15,7 @@ from mobian.core.validation import ModelOutputError, normalize_char
 class CandidatePanel(QWidget):
     candidateSelected = Signal(str)
     manualSubmitted = Signal(str)
+    modelRequested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -25,6 +26,14 @@ class CandidatePanel(QWidget):
         layout.addWidget(QLabel("识别候选"))
         self._candidates_layout = QHBoxLayout()
         layout.addLayout(self._candidates_layout)
+
+        self.model_button = QPushButton("模型再找找")
+        self.model_button.setToolTip("忽略本地候选，让模型重新识别")
+        self.model_button.clicked.connect(self.modelRequested.emit)
+        model_row = QHBoxLayout()
+        model_row.addWidget(self.model_button)
+        model_row.addStretch()
+        layout.addLayout(model_row)
 
         manual_row = QHBoxLayout()
         manual_row.addWidget(QLabel("都不是，手动输入："))
@@ -46,7 +55,11 @@ class CandidatePanel(QWidget):
     def set_candidates(self, candidates: list[Candidate]) -> None:
         self._clear_candidates()
         for candidate in candidates:
-            button = QPushButton(f"{candidate.char} {candidate.confidence:.0%}")
+            if candidate.source == "local":
+                text = f"{candidate.char} · 本地识别"
+            else:
+                text = f"{candidate.char} {candidate.confidence:.0%} · 模型识别"
+            button = QPushButton(text)
             if candidate.evidence:
                 button.setToolTip(candidate.evidence)
             char = candidate.char
@@ -61,6 +74,7 @@ class CandidatePanel(QWidget):
             button.setEnabled(not busy)
         self.manual_input.setEnabled(not busy)
         self.manual_button.setEnabled(not busy)
+        self.model_button.setEnabled(not busy)
 
     def clear(self) -> None:
         self._clear_candidates()

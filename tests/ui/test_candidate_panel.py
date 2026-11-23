@@ -35,13 +35,30 @@ def test_busy_disables_controls(qtbot):
     panel.set_busy(True)
     assert all(not button.isEnabled() for button in panel.candidate_buttons)
     assert not panel.manual_button.isEnabled()
+    assert not panel.model_button.isEnabled()
 
 
-def test_candidate_button_text_shows_confidence(qtbot):
+def test_candidate_button_text_shows_source(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
     panel.set_candidates([Candidate("龘", 0.82), Candidate("龖", 0.1)])
-    assert [button.text() for button in panel.candidate_buttons] == ["龘 82%", "龖 10%"]
+    assert [button.text() for button in panel.candidate_buttons] == [
+        "龘 82% · 模型识别",
+        "龖 10% · 模型识别",
+    ]
+
+
+def test_candidate_shows_local_source_and_model_button(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_candidates([
+        Candidate("龘", 1.0, source="local"),
+        Candidate("龖", 0.6, source="model"),
+    ])
+    assert "本地识别" in panel.candidate_buttons[0].text()
+    assert "模型识别" in panel.candidate_buttons[1].text()
+    with qtbot.waitSignal(panel.modelRequested, timeout=1000):
+        panel.model_button.click()
 
 
 def test_multi_code_point_manual_input_does_not_emit(qtbot):
