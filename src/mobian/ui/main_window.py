@@ -1,3 +1,4 @@
+import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from mobian.core.validation import ModelOutputError, normalize_char
 from mobian.infra.llm_client import LLMClient, LLMConfig
+from mobian.infra.timing import log_timing
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.services.lookup_service import LookupItem, LookupService, TooManySegmentsError
 from mobian.services.notebook_service import NotebookService
@@ -154,7 +156,15 @@ class MainWindow(QMainWindow):
                 self.query_button.setEnabled(True)
 
     def _on_query(self) -> None:
+        mode = "multi" if self.mode_multi.isChecked() else "single"
+        started = time.perf_counter()
         png = self.canvas.render_png()
+        log_timing(
+            "render",
+            (time.perf_counter() - started) * 1000,
+            mode=mode,
+            bytes=len(png),
+        )
         if not png:
             self.statusBar().showMessage("请先在画布上写字")
             return
@@ -164,7 +174,6 @@ class MainWindow(QMainWindow):
             return
         if self._worker is not None:
             return
-        mode = "multi" if self.mode_multi.isChecked() else "single"
         worker = LookupWorker(self.lookup_service, png, mode)
         self._launch(worker, self._on_items, self._on_failed)
 

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication
 from mobian.infra.config_store import ConfigStore
 from mobian.infra.llm_client import LLMClient, LLMConfig
 from mobian.infra.secret_store import SecretStore
+from mobian.infra.timing import configure_timing_log, log_timing
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.services.lookup_service import LookupService
 from mobian.services.notebook_service import NotebookService
@@ -36,6 +37,10 @@ def default_notebook_path() -> Path:
 def main(argv: Sequence[str] | None = None) -> int:
     qt_app = QApplication(list(argv) if argv is not None else [])
     qt_app.setApplicationName("mobian")
+    try:
+        log_timing("app_start", 0, log=str(configure_timing_log()))
+    except Exception:
+        pass
 
     settings_service = SettingsService(
         ConfigStore(config_dir() / "config.json"),

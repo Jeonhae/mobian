@@ -1,4 +1,5 @@
-﻿from collections.abc import Callable
+﻿import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -7,6 +8,7 @@ from mobian.core.models import RareCharEntry
 from mobian.core.validation import ModelOutputError, parse_entry
 from mobian.infra.image_renderer import SegmentationResult, prepare_for_model, segment_png
 from mobian.infra.llm_client import LLMClient
+from mobian.infra.timing import log_timing
 
 
 @dataclass
@@ -42,15 +44,41 @@ class LookupService:
         self.prepare = prepare
         self.max_segments = max_segments
 
+    def _prepare(self, png: bytes, *, mode: str, index: int | None = None) -> bytes:
+        started = time.perf_counter()
+        prepared = self.prepare(png)
+        log_timing(
+            "prepare",
+            (time.perf_counter() - started) * 1000,
+            mode=mode,
+            index=index if index is not None else 0,
+            input_bytes=len(png),
+            output_bytes=len(prepared),
+        )
+        return prepared
+
     def _parse(self, reply: str) -> RareCharEntry:
+        started = time.perf_counter()
         try:
-            return parse_entry(reply, now=self.now() if self.now else None)
+            entry = parse_entry(reply, now=self.now() if self.now else None)
         except ModelOutputError as exc:
+            log_timing(
+                "parse_error",
+                (time.perf_counter() - started) * 1000,
+                error=type(exc).__name__,
+            )
             raise UserFacingError(exc.message) from exc
+        log_timing(
+            "parse",
+            (time.perf_counter() - started) * 1000,
+            readings=len(entry.readings),
+        )
+        return entry
 
     def lookup_single(self, png: bytes) -> RareCharEntry:
         try:
-            return self._parse(self.client.lookup_image(self.prepare(png)))
+            prepared = self._prepare(png, mode="single")
+            return self._parse(self.client.lookup_image(prepared))
         except UserFacingError:
             raise
         except Exception as exc:
@@ -61,15 +89,25 @@ class LookupService:
 
     def lookup_segments(self, segments: list[bytes]) -> list[LookupItem]:
         items: list[LookupItem] = []
-        for segment in segments:
+        for index, segment in enumerate(segments):
+            started = time.perf_counter()
+            ok = False
             try:
-                prepared = self.prepare(segment)
+                prepared = self._prepare(segment, mode="segment", index=index)
                 entry = self._parse(self.client.lookup_image(prepared))
                 items.append(LookupItem(entry=entry, error=None, source_png=segment))
+                ok = True
             except UserFacingError as exc:
                 items.append(LookupItem(entry=None, error=exc, source_png=segment))
             except Exception as exc:
                 items.append(LookupItem(entry=None, error=map_exception(exc), source_png=segment))
+            finally:
+                log_timing(
+                    "segment_total",
+                    (time.perf_counter() - started) * 1000,
+                    index=index,
+                    ok=ok,
+                )
         return items
 
     def lookup_multi(self, png: bytes) -> list[LookupItem]:
@@ -84,7 +122,11 @@ class LookupService:
         except UnsupportedContentError:
             if source_png is None:
                 raise
-            entry = self._parse(self.client.lookup_with_hint(self.prepare(source_png), char))
+            entry = self._parse(
+                self.client.lookup_with_hint(
+                    self._prepare(source_png, mode="hint"), char
+                )
+            )
         except UserFacingError:
             raise
         except Exception as exc:

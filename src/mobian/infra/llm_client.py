@@ -1,5 +1,6 @@
-import base64
+﻿import base64
 import io
+import time
 from dataclasses import dataclass, field
 
 import httpx
@@ -11,6 +12,7 @@ from mobian.core.errors import (
     map_exception,
     map_http_error,
 )
+from mobian.infra.timing import log_timing
 
 SYSTEM_PROMPT = (
     "你是中文古籍与文字学助手。识别图中的字，只输出 JSON，不要 Markdown。"
@@ -55,7 +57,17 @@ class LLMClient:
         *,
         text_only: bool = False,
         timeout: float | None = None,
+        image_bytes: int | None = None,
     ) -> str:
+        mode = "text" if text_only else "image"
+        started = time.perf_counter()
+        log_timing(
+            "http_start",
+            0,
+            mode=mode,
+            model=self.config.model,
+            image_bytes=image_bytes or 0,
+        )
         headers = {"Authorization": f"Bearer {self.config.api_key}"}
         body = {"model": self.config.model, "messages": messages, "temperature": 0.2}
         try:
@@ -68,7 +80,19 @@ class LLMClient:
                     self.config.base_url, headers=headers, json=body, timeout=timeout
                 )
         except Exception as exc:
+            log_timing(
+                "http_error",
+                (time.perf_counter() - started) * 1000,
+                mode=mode,
+                error=type(exc).__name__,
+            )
             raise map_exception(exc, secret=self.config.api_key) from exc
+        log_timing(
+            "http_response",
+            (time.perf_counter() - started) * 1000,
+            mode=mode,
+            status=response.status_code,
+        )
         if response.status_code in (400, 415, 422) and text_only:
             raise UnsupportedContentError("端点不支持纯文本查询")
         if response.status_code >= 400:
@@ -92,7 +116,7 @@ class LLMClient:
                 ],
             },
         ]
-        return self._post(messages)
+        return self._post(messages, image_bytes=len(png))
 
     def lookup_text(self, char: str) -> str:
         messages: list[dict] = [
@@ -113,7 +137,7 @@ class LLMClient:
                 ],
             },
         ]
-        return self._post(messages)
+        return self._post(messages, image_bytes=len(png))
 
     def test_connection(self, *, timeout: float = 10.0) -> None:
         data_url = "data:image/png;base64," + base64.b64encode(TEST_PNG).decode()
@@ -126,4 +150,5 @@ class LLMClient:
                 ],
             }
         ]
-        self._post(messages, timeout=timeout)
+        self._post(messages, timeout=timeout, image_bytes=len(TEST_PNG))
+

@@ -1,10 +1,13 @@
 import threading
+import time
+import uuid
 from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
 from mobian.core.errors import map_exception
+from mobian.infra.timing import log_timing
 from mobian.services.lookup_service import LookupItem, LookupService
 
 
@@ -28,11 +31,14 @@ class LookupWorker(QObject):
         self.mode = mode
         self.segments = segments
         self.job = job
+        self.query_id = uuid.uuid4().hex[:8]
         self._cancelled = False
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread = threading.Thread(
+            target=self._run, daemon=True, name=f"query-{self.query_id}"
+        )
         self._thread.start()
 
     def cancel(self) -> None:
@@ -43,6 +49,15 @@ class LookupWorker(QObject):
             self._thread.join(timeout=timeout)
 
     def _run(self) -> None:
+        started = time.perf_counter()
+        log_timing(
+            "worker_start",
+            0,
+            query=self.query_id,
+            mode=self.mode,
+            job=bool(self.job),
+            segments=len(self.segments) if self.segments is not None else 0,
+        )
         try:
             if self.job is not None:
                 items = self.job()
@@ -64,9 +79,20 @@ class LookupWorker(QObject):
             if not self._cancelled:
                 self.itemsReady.emit(items)
         except Exception as exc:
+            log_timing(
+                "worker_error",
+                (time.perf_counter() - started) * 1000,
+                query=self.query_id,
+                error=type(exc).__name__,
+            )
             if not self._cancelled:
                 self.failed.emit(map_exception(exc))
         finally:
+            log_timing(
+                "worker_total",
+                (time.perf_counter() - started) * 1000,
+                query=self.query_id,
+            )
             self.finished.emit()
 
 
