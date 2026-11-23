@@ -98,6 +98,7 @@ class ResultPanel(QWidget):
         self._layout = QVBoxLayout(self)
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._container = QWidget()
         self._cards_layout = QVBoxLayout(self._container)
         self._scroll.setWidget(self._container)

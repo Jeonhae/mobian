@@ -1,4 +1,5 @@
-from PySide6.QtWidgets import QLineEdit, QPlainTextEdit
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QScrollArea
 
 from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
 from mobian.services.lookup_service import LookupItem
@@ -118,3 +119,22 @@ def test_short_fields_remain_line_edits(qtbot):
     qtbot.addWidget(card)
     for column in ("字", "拼音", "专名读音", "更新时间"):
         assert isinstance(card.fields[column], QLineEdit)
+
+
+def test_edited_rows_keeps_full_multiline_text(qtbot):
+    long_text = "第一行\n第二行\t尾"
+    entry = RareCharEntry("龘", [Reading("dá", [], [long_text])], updated_at="t")
+    item = LookupItem(entry=entry, error=None, source_png=b"img")
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([item])
+    panel._cards[0].fields["现代义项"].setText("改后\n完整")
+    assert panel.edited_rows()[0]["现代义项"] == "改后\n完整"
+
+
+def test_result_scroll_area_has_no_horizontal_scroll(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    scroll = panel.findChild(QScrollArea)
+    assert scroll is not None
+    assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarAlwaysOff
