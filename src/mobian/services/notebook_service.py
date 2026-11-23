@@ -1,7 +1,11 @@
 from collections.abc import Mapping, Sequence
 
 from mobian.core.models import RareCharEntry
-from mobian.infra.tsv_repository import TSVRepository
+from mobian.infra.tsv_repository import NotebookFormatError, TSVRepository
+
+
+class LocalCacheUnavailable(Exception):
+    pass
 
 
 class NotebookService:
@@ -16,3 +20,15 @@ class NotebookService:
 
     def list_rows(self) -> list[dict[str, str]]:
         return self.repo.read_all()
+
+    def find_complete_row(self, char: str) -> dict[str, str] | None:
+        try:
+            rows = self.repo.read_all()
+        except (NotebookFormatError, OSError, UnicodeDecodeError) as exc:
+            raise LocalCacheUnavailable("本地生词本不可用") from exc
+        for row in rows:
+            if row.get("字") != char:
+                continue
+            if all(row.get(column, "").strip() for column in ("字", "拼音", "现代义项")):
+                return row
+        return None
