@@ -1,4 +1,4 @@
-import time
+﻿import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mobian.core.models import Candidate, Stroke
 from mobian.core.validation import ModelOutputError, normalize_char
 from mobian.infra.llm_client import LLMClient, LLMConfig
 from mobian.infra.timing import log_timing
@@ -38,14 +39,19 @@ class MainWindow(QMainWindow):
         lookup_service: Any,
         notebook_service: Any,
         parent: QWidget | None = None,
+        *,
+        local_recognizer: Any | None = None,
     ) -> None:
         super().__init__(parent)
         self.settings_service = settings_service
         self.lookup_service = lookup_service
         self.notebook_service = notebook_service
+        self.local_recognizer = local_recognizer
         self._items: list[LookupItem] = []
         self._worker: LookupWorker | RecognitionWorker | None = None
         self._query_png: bytes | None = None
+        self._query_strokes: list[Stroke] | None = None
+        self._candidates: list[Candidate] = []
         self.setWindowTitle("mobian 生僻字查询")
         self.resize(900, 700)
 
@@ -63,6 +69,7 @@ class MainWindow(QMainWindow):
         self.candidate_panel = CandidatePanel()
         self.candidate_panel.candidateSelected.connect(self._on_candidate_selected)
         self.candidate_panel.manualSubmitted.connect(self._on_candidate_selected)
+        self.candidate_panel.modelRequested.connect(self._on_model_requested)
         self.candidate_panel.setVisible(False)
 
         self.result_panel = ResultPanel()
@@ -119,6 +126,7 @@ class MainWindow(QMainWindow):
         self.lookup_service = LookupService(
             LLMClient(LLMConfig(settings.base_url, settings.model, settings.api_key)),
             local_lookup=notebook_service.find_complete_row,
+            local_recognizer=self.local_recognizer,
         )
         self.notebook_view.notebook_service = notebook_service
         self.notebook_view.refresh()
@@ -185,12 +193,16 @@ class MainWindow(QMainWindow):
         if worker is not self._worker:
             return
         self._items = []
+        self._candidates = list(result.candidates)
         self.result_panel.set_items([])
         self.candidate_panel.set_candidates(result.candidates)
         self.candidate_panel.setVisible(True)
-        self.statusBar().showMessage(
-            f"识别到 {len(result.candidates)} 个候选，请选择或手动输入"
-        )
+        if result.warning:
+            self.statusBar().showMessage(result.warning)
+        else:
+            self.statusBar().showMessage(
+                f"识别到 {len(result.candidates)} 个候选，请选择或手动输入"
+            )
 
     def _on_candidate_selected(self, char: str) -> None:
         if self._worker is not None:
@@ -227,13 +239,35 @@ class MainWindow(QMainWindow):
         if mode == "multi":
             self.candidate_panel.clear()
             self.candidate_panel.setVisible(False)
+            self._query_strokes = None
+            self._candidates = []
             worker = LookupWorker(self.lookup_service, png, mode)
             self._launch(worker, self._on_items, self._on_failed)
             return
         self.candidate_panel.clear()
         self.candidate_panel.setVisible(False)
-        recognition_worker = RecognitionWorker(self.lookup_service, png)
+        self._candidates = []
+        self._query_strokes = list(self.canvas.strokes)
+        recognition_worker = RecognitionWorker(
+            self.lookup_service, png, strokes=self._query_strokes
+        )
         self._launch_recognition(recognition_worker, png)
+
+    def _on_model_requested(self) -> None:
+        if self._worker is not None:
+            self.statusBar().showMessage("请等待当前查询完成")
+            return
+        if self._query_png is None or not self._candidates:
+            return
+        if not self.settings_service.is_configured():
+            self.statusBar().showMessage("请先在设置中配置模型端点")
+            return
+        worker = RecognitionWorker(
+            self.lookup_service,
+            self._query_png,
+            existing_candidates=self._candidates,
+        )
+        self._launch_recognition(worker, self._query_png)
 
     def _on_items(self, items: list[LookupItem]) -> None:
         self._items = items
@@ -374,3 +408,4 @@ class MainWindow(QMainWindow):
             self._worker.cancel()
             self._worker.wait(2.0)
         super().closeEvent(event)
+

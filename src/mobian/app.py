@@ -10,6 +10,7 @@ from mobian.infra.llm_client import LLMClient, LLMConfig
 from mobian.infra.secret_store import SecretStore
 from mobian.infra.timing import configure_timing_log, log_timing
 from mobian.infra.tsv_repository import TSVRepository
+from mobian.infra.windows_ink import LocalRecognizerUnavailable, WindowsInkRecognizer
 from mobian.services.lookup_service import LookupService
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import SettingsService
@@ -54,11 +55,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         api_key=settings.api_key,
     )
     notebook_service = NotebookService(TSVRepository(Path(settings.notebook_path)))
+    try:
+        local_recognizer = WindowsInkRecognizer()
+    except LocalRecognizerUnavailable:
+        local_recognizer = None
     lookup_service = LookupService(
         LLMClient(llm_config),
         local_lookup=notebook_service.find_complete_row,
+        local_recognizer=local_recognizer,
     )
-    window = MainWindow(settings_service, lookup_service, notebook_service)
+    window = MainWindow(
+        settings_service,
+        lookup_service,
+        notebook_service,
+        local_recognizer=local_recognizer,
+    )
+    if local_recognizer is None:
+        window.statusBar().showMessage("Windows 手写识别不可用，将仅使用模型识别")
     window.show()
 
     if os.environ.get("MOBIAN_SMOKE_TEST") == "1":

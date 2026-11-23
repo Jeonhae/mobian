@@ -34,17 +34,35 @@ def test_main_injects_local_lookup(monkeypatch):
         def find_complete_row(self, char):
             return None
 
+    class FakeRecognizer:
+        pass
+
     class FakeLookupService:
-        def __init__(self, client, *, local_lookup=None):
+        def __init__(self, client, *, local_lookup=None, local_recognizer=None):
             self.local_lookup = local_lookup
+            self.local_recognizer = local_recognizer
             captured["lookup"] = self
 
     class FakeWindow:
-        def __init__(self, settings_service, lookup_service, notebook_service):
-            pass
+        def __init__(
+            self,
+            settings_service,
+            lookup_service,
+            notebook_service,
+            *,
+            local_recognizer=None,
+        ):
+            self.local_recognizer = local_recognizer
+            captured["window"] = self
 
         def show(self):
             pass
+
+        def statusBar(self):
+            return self
+
+        def showMessage(self, message):
+            captured["message"] = message
 
     monkeypatch.setattr(app, "QApplication", FakeQApplication)
     monkeypatch.setattr(app, "SettingsService", FakeSettingsService)
@@ -53,6 +71,7 @@ def test_main_injects_local_lookup(monkeypatch):
     monkeypatch.setattr(app, "LLMConfig", lambda *a, **k: object())
     monkeypatch.setattr(app, "LLMClient", lambda *a, **k: object())
     monkeypatch.setattr(app, "LookupService", FakeLookupService)
+    monkeypatch.setattr(app, "WindowsInkRecognizer", FakeRecognizer)
     monkeypatch.setattr(app, "NotebookService", FakeNotebookService)
     monkeypatch.setattr(app, "TSVRepository", lambda *a, **k: object())
     monkeypatch.setattr(app, "MainWindow", FakeWindow)
@@ -63,6 +82,12 @@ def test_main_injects_local_lookup(monkeypatch):
 
     assert app.main([]) == 0
     assert captured["lookup"].local_lookup == captured["notebook"].find_complete_row
+    assert (
+        captured["lookup"].local_recognizer
+        is captured["window"].local_recognizer
+        is not None
+    )
+    assert "message" not in captured
 
 
 def test_config_dir_uses_appdata(monkeypatch, tmp_path):

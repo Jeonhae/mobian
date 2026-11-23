@@ -44,13 +44,28 @@ class FakeLookup:
         self.calls = 0
         self.lookup_calls = 0
         self.recognize_calls = 0
+        self.recognize_strokes = None
+        self.model_retry_called = False
+        self.model_retry_existing = None
         self.multi_calls = 0
         self.confirmed_chars = []
         self.relookup_calls = []
 
     def recognize_single(self, png, strokes=None):
         self.recognize_calls += 1
-        return RecognitionResult([Candidate("龘", 0.9, "三个龙"), Candidate("龖", 0.1)])
+        self.recognize_strokes = strokes
+        return RecognitionResult([
+            Candidate("龘", 1.0, "三个龙", source="local"),
+            Candidate("龖", 0.1),
+        ])
+
+    def recognize_with_model(self, png, existing_candidates):
+        self.model_retry_called = True
+        self.model_retry_existing = existing_candidates
+        return RecognitionResult([
+            Candidate("龘", 0.9, source="model"),
+            *[c for c in existing_candidates if c.char != "龘"],
+        ])
 
     def lookup_confirmed(self, char, source_png=None):
         self.confirmed_chars.append(char)
@@ -122,6 +137,83 @@ def test_single_lookup_shows_result(qtbot):
     window.candidate_panel.candidate_buttons[0].click()
     qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
     assert window.result_panel._items[0].entry.char == "龘"
+
+
+def test_single_query_passes_strokes(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: lookup.recognize_strokes is not None, timeout=2000)
+    assert lookup.recognize_strokes
+
+
+def test_candidate_shows_source_in_panel(qtbot):
+    window = make_window(qtbot)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: len(window.candidate_panel.candidate_buttons) == 2, timeout=2000
+    )
+    assert "本地识别" in window.candidate_panel.candidate_buttons[0].text()
+    assert "模型识别" in window.candidate_panel.candidate_buttons[1].text()
+
+
+def test_model_retry_uses_existing_candidates(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: len(window.candidate_panel.candidate_buttons) == 2, timeout=2000
+    )
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    window.candidate_panel.model_button.click()
+    qtbot.waitUntil(lambda: lookup.model_retry_called, timeout=2000)
+    assert [c.char for c in lookup.model_retry_existing] == ["龘", "龖"]
+
+
+def test_recognition_warning_shows_in_status(qtbot):
+    class WarningLookup(FakeLookup):
+        def recognize_single(self, png, strokes=None):
+            return RecognitionResult(
+                [Candidate("龘", 1.0, source="local")],
+                warning="本地手写识别失败",
+            )
+
+    window = make_window(qtbot, WarningLookup())
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: "本地手写识别失败" in window.statusBar().currentMessage(),
+        timeout=2000,
+    )
+
+
+def test_multi_does_not_pass_strokes(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: lookup.multi_calls == 1, timeout=2000)
+    assert lookup.recognize_strokes is None
+    assert not window.candidate_panel.isVisible()
+
+
+def test_model_retry_respects_config_gate(qtbot):
+    class UnconfiguredSettings(FakeSettings):
+        def is_configured(self):
+            return False
+
+    lookup = FakeLookup()
+    window = MainWindow(UnconfiguredSettings(), lookup, FakeNotebook())
+    qtbot.addWidget(window)
+    window._query_png = b"png"
+    window._candidates = [Candidate("龘", 1.0, source="local")]
+    window.candidate_panel.model_button.click()
+    assert not lookup.model_retry_called
+    assert "配置" in window.statusBar().currentMessage()
 
 
 def test_failed_query_with_modal_warning_reenables_button(qtbot):
