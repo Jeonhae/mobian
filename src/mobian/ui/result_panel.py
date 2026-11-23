@@ -1,9 +1,10 @@
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -13,6 +14,32 @@ from PySide6.QtWidgets import (
 from mobian.core.models import TSV_HEADER
 from mobian.services.lookup_service import LookupItem
 
+LONG_FIELDS = {"同音字", "现代义项", "文言语境例句", "异体通假"}
+
+
+class FieldEditor(QPlainTextEdit):
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setTabChangesFocus(True)
+        line_height = self.fontMetrics().lineSpacing()
+        self._min_height = line_height + 2 * self.frameWidth() + 8
+        self._max_height = line_height * 8 + 2 * self.frameWidth() + 8
+        self.textChanged.connect(self._fit_height)
+        self._fit_height()
+
+    def _fit_height(self) -> None:
+        content_height = int(self.document().size().height()) + 2 * self.frameWidth() + 8
+        self.setFixedHeight(max(self._min_height, min(self._max_height, content_height)))
+
+    def text(self) -> str:
+        return self.toPlainText()
+
+    def setText(self, text: str) -> None:
+        self.setPlainText(text)
+
 
 class ResultCard(QGroupBox):
     _SOURCE_TEXT = {"local": "来源：本地生词本", "model": "来源：模型"}
@@ -21,14 +48,18 @@ class ResultCard(QGroupBox):
         super().__init__(f"结果 {index + 1}")
         self.index = index
         self.panel = panel
-        self.fields: dict[str, QLineEdit] = {}
+        self.fields: dict[str, QLineEdit | QPlainTextEdit] = {}
         self.source_label: QLabel | None = None
         layout = QVBoxLayout(self)
         row = item.display_row()
         if row:
             for column in TSV_HEADER:
-                field = QLineEdit(row.get(column, ""))
-                field.setReadOnly(column == "更新时间")
+                if column in LONG_FIELDS:
+                    field: QLineEdit | QPlainTextEdit = FieldEditor(row.get(column, ""))
+                else:
+                    line_field = QLineEdit(row.get(column, ""))
+                    line_field.setReadOnly(column == "更新时间")
+                    field = line_field
                 self.fields[column] = field
                 layout.addWidget(QLabel(column))
                 layout.addWidget(field)
@@ -48,6 +79,10 @@ class ResultCard(QGroupBox):
 
     def _source_text(self, source: str) -> str:
         return self._SOURCE_TEXT.get(source, f"来源：{source}")
+
+
+def _field_text(field: QLineEdit | QPlainTextEdit) -> str:
+    return field.text() if isinstance(field, QLineEdit) else field.toPlainText()
 
 
 class ResultPanel(QWidget):
@@ -101,10 +136,13 @@ class ResultPanel(QWidget):
         self._cards_layout.insertWidget(index, card)
 
     def set_edited_char(self, index: int, char: str) -> None:
-        self._cards[index].fields["字"].setText(char)
+        field = self._cards[index].fields["字"]
+        if isinstance(field, QLineEdit):
+            field.setText(char)
 
     def request_relookup(self, index: int) -> None:
-        char = self._cards[index].fields["字"].text().strip()
+        field = self._cards[index].fields["字"]
+        char = field.text().strip() if isinstance(field, QLineEdit) else ""
         self.relookupRequested.emit(index, char)
 
     def request_retry(self, index: int) -> None:
@@ -114,5 +152,5 @@ class ResultPanel(QWidget):
         rows = []
         for item, card in zip(self._items, self._cards, strict=True):
             if item.ok():
-                rows.append({column: field.text() for column, field in card.fields.items()})
+                rows.append({column: _field_text(field) for column, field in card.fields.items()})
         return rows

@@ -1,6 +1,8 @@
+from PySide6.QtWidgets import QLineEdit, QPlainTextEdit
+
 from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
 from mobian.services.lookup_service import LookupItem
-from mobian.ui.result_panel import ResultPanel
+from mobian.ui.result_panel import FieldEditor, ResultCard, ResultPanel
 
 
 def make_item(char="龘", source=None):
@@ -95,3 +97,24 @@ def test_replace_item_preserves_other_card_edits(qtbot):
     assert panel._cards[0].fields["字"].text() == "新"
     assert panel._cards[1].fields["字"].text() == "留"
     assert [row["字"] for row in panel.edited_rows()] == ["新", "留"]
+
+
+LONG = "第一段很长的义项；" * 20
+
+
+def test_long_fields_use_wrapped_multiline_editor(qtbot):
+    entry = RareCharEntry("龘", [Reading("dá", [], [LONG])], updated_at="t")
+    item = LookupItem(entry=entry, error=None, source_png=b"img")
+    card = ResultCard(item, 0, None)
+    qtbot.addWidget(card)
+    editor = card.fields["现代义项"]
+    assert isinstance(editor, FieldEditor)
+    assert editor.lineWrapMode() == QPlainTextEdit.LineWrapMode.WidgetWidth
+    assert editor.toPlainText() == f"dá：{LONG}"
+
+
+def test_short_fields_remain_line_edits(qtbot):
+    card = ResultCard(make_item(), 0, None)
+    qtbot.addWidget(card)
+    for column in ("字", "拼音", "专名读音", "更新时间"):
+        assert isinstance(card.fields[column], QLineEdit)
