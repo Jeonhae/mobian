@@ -96,6 +96,64 @@ class LookupWorker(QObject):
             self.finished.emit()
 
 
+class RecognitionWorker(QObject):
+    candidatesReady = Signal(object)
+    failed = Signal(object)
+    finished = Signal()
+
+    def __init__(self, service: LookupService | None = None, png: bytes = b"") -> None:
+        super().__init__()
+        self.service = service
+        self.png = png
+        self.query_id = uuid.uuid4().hex[:8]
+        self._cancelled = False
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(
+            target=self._run, daemon=True, name=f"recognize-{self.query_id}"
+        )
+        self._thread.start()
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def wait(self, timeout: float = 2.0) -> None:
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
+
+    def _run(self) -> None:
+        started = time.perf_counter()
+        log_timing(
+            "worker_start",
+            0,
+            query=self.query_id,
+            mode="recognize",
+        )
+        try:
+            if self.service is None:
+                raise RuntimeError("RecognitionWorker 需要 LookupService")
+            result = self.service.recognize_single(self.png)
+            if not self._cancelled:
+                self.candidatesReady.emit(result)
+        except Exception as exc:
+            log_timing(
+                "worker_error",
+                (time.perf_counter() - started) * 1000,
+                query=self.query_id,
+                error=type(exc).__name__,
+            )
+            if not self._cancelled:
+                self.failed.emit(map_exception(exc))
+        finally:
+            log_timing(
+                "worker_total",
+                (time.perf_counter() - started) * 1000,
+                query=self.query_id,
+            )
+            self.finished.emit()
+
+
 class ConnectionTestWorker(QObject):
     succeeded = Signal(str)
     failed = Signal(object)

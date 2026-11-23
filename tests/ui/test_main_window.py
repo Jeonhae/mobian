@@ -4,13 +4,13 @@ from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mobian.core.errors import UserFacingError
-from mobian.core.models import RareCharEntry, Reading
+from mobian.core.models import Candidate, RareCharEntry, Reading, RecognitionResult
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.services.lookup_service import LookupItem, TooManySegmentsError
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import Settings
 from mobian.ui.main_window import MainWindow
-from mobian.ui.worker import LookupWorker
+from mobian.ui.worker import LookupWorker, RecognitionWorker
 
 
 class FakeSettings:
@@ -482,3 +482,36 @@ def test_save_accepts_non_bmp_char(qtbot):
     window._on_save([{"字": "𠀀"}])
 
     assert notebook.saved[0]["字"] == "𠀀"
+
+
+class FakeRecognition:
+    def recognize_single(self, png):
+        return RecognitionResult([Candidate("龘", 0.9)])
+
+
+def test_recognition_worker_emits_candidates(qtbot):
+    results = []
+    worker = RecognitionWorker(FakeRecognition(), b"png")
+    worker.candidatesReady.connect(results.append)
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+    assert [c.char for c in results[0].candidates] == ["龘"]
+
+
+def test_recognition_worker_reports_failure(qtbot):
+    class Broken:
+        def recognize_single(self, png):
+            raise UserFacingError("识别失败")
+
+    failures = []
+    worker = RecognitionWorker(Broken(), b"png")
+    worker.failed.connect(failures.append)
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+    assert failures[0].message == "识别失败"
+
+
+def test_recognition_worker_cancel_sets_flag(qtbot):
+    worker = RecognitionWorker(FakeRecognition(), b"png")
+    worker.cancel()
+    assert worker._cancelled is True
