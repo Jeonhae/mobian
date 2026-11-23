@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from mobian.core.errors import UnsupportedContentError, UserFacingError, map_exception
-from mobian.core.models import RareCharEntry
-from mobian.core.validation import ModelOutputError, parse_entry
+from mobian.core.models import RareCharEntry, RecognitionResult
+from mobian.core.validation import ModelOutputError, parse_candidates, parse_entry
 from mobian.infra.image_renderer import SegmentationResult, prepare_for_model, segment_png
 from mobian.infra.llm_client import LLMClient
 from mobian.infra.timing import log_timing
@@ -75,10 +75,37 @@ class LookupService:
         )
         return entry
 
+    def _parse_candidates(self, reply: str) -> RecognitionResult:
+        started = time.perf_counter()
+        try:
+            result = parse_candidates(reply)
+        except ModelOutputError as exc:
+            log_timing(
+                "parse_error",
+                (time.perf_counter() - started) * 1000,
+                error=type(exc).__name__,
+            )
+            raise UserFacingError(exc.message) from exc
+        log_timing(
+            "recognize_parse",
+            (time.perf_counter() - started) * 1000,
+            candidates=len(result.candidates),
+        )
+        return result
+
     def lookup_single(self, png: bytes) -> RareCharEntry:
         try:
             prepared = self._prepare(png, mode="single")
             return self._parse(self.client.lookup_image(prepared))
+        except UserFacingError:
+            raise
+        except Exception as exc:
+            raise map_exception(exc) from exc
+
+    def recognize_single(self, png: bytes) -> RecognitionResult:
+        try:
+            prepared = self._prepare(png, mode="recognize")
+            return self._parse_candidates(self.client.recognize_image(prepared))
         except UserFacingError:
             raise
         except Exception as exc:

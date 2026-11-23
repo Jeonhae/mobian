@@ -19,10 +19,15 @@ class FakeClient:
         self.replies = list(replies or [JSON])
         self.seen = []
         self.hint_calls = []
+        self.recognize_seen = []
 
     def lookup_image(self, png):
         self.seen.append(png)
         return self.replies.pop(0)
+
+    def recognize_image(self, png):
+        self.recognize_seen.append(png)
+        return '{"candidates":[{"char":"龘","confidence":0.9},{"char":"龖","confidence":0.1}]}'
 
     def lookup_text(self, char):
         return JSON
@@ -35,6 +40,21 @@ class FakeClient:
 
 def fixed_now():
     return datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc)
+
+
+def test_recognize_single_prepares_and_parses_candidates():
+    client = FakeClient()
+    prepared = []
+
+    def prepare(png):
+        prepared.append(png)
+        return b"prepared"
+
+    service = LookupService(client, prepare=prepare)
+    result = service.recognize_single(b"raw")
+    assert prepared == [b"raw"]
+    assert client.recognize_seen == [b"prepared"]
+    assert [c.char for c in result.candidates] == ["龘", "龖"]
 
 
 def test_lookup_single_parses_entry():
