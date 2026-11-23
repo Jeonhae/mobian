@@ -1,4 +1,5 @@
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
@@ -24,15 +25,27 @@ class FieldEditor(QPlainTextEdit):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setTabChangesFocus(True)
-        line_height = self.fontMetrics().lineSpacing()
-        self._min_height = line_height + 2 * self.frameWidth() + 8
-        self._max_height = line_height * 8 + 2 * self.frameWidth() + 8
+        self._line_height = self.fontMetrics().lineSpacing()
+        self._min_height = self._line_height + 2 * self.frameWidth() + 8
+        self._max_height = self._line_height * 8 + 2 * self.frameWidth() + 8
         self.textChanged.connect(self._fit_height)
         self._fit_height()
 
     def _fit_height(self) -> None:
-        content_height = int(self.document().size().height()) + 2 * self.frameWidth() + 8
-        self.setFixedHeight(max(self._min_height, min(self._max_height, content_height)))
+        line_count = int(self.document().size().height())
+        content_height = line_count * self._line_height + 2 * self.frameWidth() + 8
+        target = max(self._min_height, min(self._max_height, content_height))
+        if self.minimumHeight() != target or self.maximumHeight() != target:
+            self.setFixedHeight(target)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "_line_height"):
+            self._fit_height()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._fit_height()
 
     def text(self) -> str:
         return self.toPlainText()

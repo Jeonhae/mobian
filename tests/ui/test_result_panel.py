@@ -121,6 +121,38 @@ def test_short_fields_remain_line_edits(qtbot):
         assert isinstance(card.fields[column], QLineEdit)
 
 
+def test_all_long_fields_are_multiline(qtbot):
+    row = {column: "" for column in TSV_HEADER}
+    row.update(
+        {
+            "字": "甲",
+            "拼音": "jiǎ",
+            "同音字": "x",
+            "现代义项": "y",
+            "文言语境例句": "z",
+            "异体通假": "v",
+        }
+    )
+    card = ResultCard(
+        LookupItem(entry=None, error=None, source_png=b"", row=row), 0, None
+    )
+    qtbot.addWidget(card)
+    for column in ("同音字", "现代义项", "文言语境例句", "异体通假"):
+        assert isinstance(card.fields[column], FieldEditor)
+
+
+def test_field_editor_height_grows_after_layout(qtbot):
+    one = FieldEditor("甲")
+    many = FieldEditor("\n".join(["甲"] * 12))
+    qtbot.addWidget(one)
+    qtbot.addWidget(many)
+    one.show()
+    many.show()
+    qtbot.wait(50)
+    assert many.height() > one.height()
+    assert many.height() <= many.fontMetrics().lineSpacing() * 9
+
+
 def test_edited_rows_keeps_full_multiline_text(qtbot):
     long_text = "第一行\n第二行\t尾"
     entry = RareCharEntry("龘", [Reading("dá", [], [long_text])], updated_at="t")
