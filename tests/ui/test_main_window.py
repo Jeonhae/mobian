@@ -267,6 +267,34 @@ def test_stage2_error_retry_uses_confirmed_char(qtbot):
     assert lookup.lookup_calls == 0
 
 
+def test_stage2_error_item_shows_failure_status(qtbot):
+    class FailingConfirm(FakeLookup):
+        def lookup_confirmed(self, char, source_png=None):
+            self.confirmed_chars.append(char)
+            return LookupItem(entry=None, error=UserFacingError("连接超时"),
+                              source_png=source_png, source="model",
+                              confirmed_char=char)
+
+    window = make_window(qtbot, FailingConfirm())
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
+    _candidates(window)[0].click()
+    qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
+    status = window.statusBar().currentMessage()
+    assert "完成 1 个字" not in status
+    assert "失败" in status
+
+
+def test_mixed_batch_status_reports_failures(qtbot):
+    window = make_window(qtbot)
+    failed = LookupItem(entry=None, error=UserFacingError("超时"), source_png=b"png")
+    window._on_items([make_item(), failed])
+    status = window.statusBar().currentMessage()
+    assert "失败" in status
+    assert "完成 1 个字" in status
+
+
 def test_relookup_forces_model(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
