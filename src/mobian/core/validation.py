@@ -90,11 +90,16 @@ def parse_entry_dict(data: dict[str, Any], *, now: datetime | None = None) -> Ra
 
 
 def _clamp_confidence(value: object) -> float:
-    if value is None:
+    if isinstance(value, bool):
         return 0.0
-    try:
+    if isinstance(value, (int, float)):
         confidence = float(value)
-    except (TypeError, ValueError):
+    elif isinstance(value, str):
+        try:
+            confidence = float(value)
+        except ValueError:
+            return 0.0
+    else:
         return 0.0
     return min(1.0, max(0.0, confidence))
 

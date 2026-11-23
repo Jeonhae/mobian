@@ -126,6 +126,26 @@ def test_parse_candidates_accepts_fenced_json():
     assert parse_candidates(text).candidates[0].char == "龘"
 
 
+def test_parse_candidates_treats_boolean_confidence_as_zero():
+    result = parse_candidates('{"candidates":[{"char":"龘","confidence":true}]}')
+    assert result.candidates[0].confidence == 0.0
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("null", 0.0),
+        ("[0.5]", 0.0),
+        ('"abc"', 0.0),
+        ('"0.5"', 0.5),
+        ("0.5", 0.5),
+    ],
+)
+def test_clamp_confidence_handles_non_numeric_and_numeric_strings(raw, expected):
+    result = parse_candidates(f'{{"candidates":[{{"char":"龘","confidence":{raw}}}]}}')
+    assert result.candidates[0].confidence == expected
+
+
 def test_parse_candidates_requires_a_valid_candidate():
     with pytest.raises(ModelOutputError):
         parse_candidates('{"candidates":[{"char":"甲乙"}]}')
