@@ -23,6 +23,18 @@ class Reading:
 
 
 @dataclass
+class Candidate:
+    char: str
+    confidence: float
+    evidence: str = ""
+
+
+@dataclass
+class RecognitionResult:
+    candidates: list[Candidate] = field(default_factory=list)
+
+
+@dataclass
 class RareCharEntry:
     char: str
     readings: list[Reading]

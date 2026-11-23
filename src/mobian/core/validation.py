@@ -3,7 +3,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from mobian.core.models import RareCharEntry, Reading
+from mobian.core.models import Candidate, RareCharEntry, Reading, RecognitionResult
 
 
 class ModelOutputError(ValueError):
@@ -87,3 +87,47 @@ def parse_entry_dict(data: dict[str, Any], *, now: datetime | None = None) -> Ra
         proper_name_reading=str(data.get("proper_name_reading", "") or ""),
         updated_at=timestamp.isoformat(timespec="seconds"),
     )
+
+
+def _clamp_confidence(value: object) -> float:
+    if value is None:
+        return 0.0
+    try:
+        confidence = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return min(1.0, max(0.0, confidence))
+
+
+def parse_candidates(text: str) -> RecognitionResult:
+    data = extract_json_object(text)
+    raw = data.get("candidates")
+    if not isinstance(raw, list):
+        raise ModelOutputError("模型返回缺少 candidates 字段")
+
+    seen: set[str] = set()
+    candidates: list[Candidate] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            char = normalize_char(str(item.get("char", "")))
+        except ModelOutputError:
+            continue
+        if char in seen:
+            continue
+        seen.add(char)
+        evidence = item.get("evidence")
+        candidates.append(
+            Candidate(
+                char=char,
+                confidence=_clamp_confidence(item.get("confidence")),
+                evidence=evidence.strip() if isinstance(evidence, str) else "",
+            )
+        )
+
+    if not candidates:
+        raise ModelOutputError("模型没有返回有效的候选字")
+
+    candidates.sort(key=lambda candidate: candidate.confidence, reverse=True)
+    return RecognitionResult(candidates=candidates[:3])

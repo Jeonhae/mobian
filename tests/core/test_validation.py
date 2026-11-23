@@ -6,6 +6,7 @@ from mobian.core.validation import (
     ModelOutputError,
     extract_json_object,
     normalize_char,
+    parse_candidates,
     parse_entry,
 )
 
@@ -100,6 +101,34 @@ def test_non_string_list_field_still_raises():
                 "classical_examples": 123,
             }
         )
+
+
+def test_parse_candidates_dedupes_sorts_clamps_and_limits():
+    text = (
+        '{"candidates":['
+        '{"char":"龘","confidence":0.82,"evidence":"三个龙"},'
+        '{"char":"龘","confidence":0.6},'
+        '{"char":"龖","confidence":1.7},'
+        '{"char":"甲乙","confidence":0.5},'
+        '{"char":"龍","confidence":-1}'
+        ']}'
+    )
+    result = parse_candidates(text)
+    assert [(c.char, c.confidence) for c in result.candidates] == [
+        ("龖", 1.0),
+        ("龘", 0.82),
+        ("龍", 0.0),
+    ]
+
+
+def test_parse_candidates_accepts_fenced_json():
+    text = '```json\n{"candidates":[{"char":"龘","confidence":0.5}]}\n```'
+    assert parse_candidates(text).candidates[0].char == "龘"
+
+
+def test_parse_candidates_requires_a_valid_candidate():
+    with pytest.raises(ModelOutputError):
+        parse_candidates('{"candidates":[{"char":"甲乙"}]}')
 
 
 def parse_entry_dict_for_test(data):
