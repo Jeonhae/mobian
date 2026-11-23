@@ -4,7 +4,13 @@ from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mobian.core.errors import UserFacingError
-from mobian.core.models import Candidate, RareCharEntry, Reading, RecognitionResult
+from mobian.core.models import (
+    TSV_HEADER,
+    Candidate,
+    RareCharEntry,
+    Reading,
+    RecognitionResult,
+)
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.services.lookup_service import LookupItem, TooManySegmentsError
 from mobian.services.notebook_service import NotebookService
@@ -29,21 +35,46 @@ class PathSettings(FakeSettings):
         return Settings("https://x/v1", "m", "sk", self.notebook_path)
 
 
+LOCAL_ROW = {column: "" for column in TSV_HEADER}
+LOCAL_ROW.update({"字": "甲", "拼音": "jiǎ", "现代义项": "义"})
+
+
 class FakeLookup:
     def __init__(self):
         self.calls = 0
+        self.lookup_calls = 0
+        self.recognize_calls = 0
+        self.multi_calls = 0
+        self.confirmed_chars = []
+        self.relookup_calls = []
+
+    def recognize_single(self, png):
+        self.recognize_calls += 1
+        return RecognitionResult([Candidate("龘", 0.9, "三个龙"), Candidate("龖", 0.1)])
+
+    def lookup_confirmed(self, char, source_png=None):
+        self.confirmed_chars.append(char)
+        if char == "甲":
+            return LookupItem(entry=None, error=None, source_png=source_png,
+                              source="local", row=LOCAL_ROW, confirmed_char=char)
+        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+        return LookupItem(entry=entry, error=None, source_png=source_png,
+                          source="model", confirmed_char=char)
+
+    def lookup_multi(self, png):
+        self.multi_calls += 1
+        return [LookupItem(RareCharEntry("甲", [Reading("x", [], ["义"])], updated_at="t"), None, png)]
 
     def lookup_single(self, png):
         self.calls += 1
-        return RareCharEntry("龘", [Reading("dá", [], ["义"])], updated_at="t")
-
-    def lookup_multi(self, png):
-        raise TooManySegmentsError([b"a", b"b"])
+        self.lookup_calls += 1
+        return RareCharEntry("龘", [Reading("x", [], ["义"])], updated_at="t")
 
     def lookup_segments(self, segments):
         return [LookupItem(RareCharEntry("甲", [Reading("x", [], ["义"])], updated_at="t"), None, b"a")]
 
     def relookup(self, char, source_png=None):
+        self.relookup_calls.append(char)
         return RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
 
 
@@ -85,13 +116,17 @@ def test_single_lookup_shows_result(qtbot):
     draw_stroke(qtbot, window.canvas)
     window.mode_single.setChecked(True)
     window.query_button.click()
+    qtbot.waitUntil(
+        lambda: len(window.candidate_panel.candidate_buttons) == 2, timeout=2000
+    )
+    window.candidate_panel.candidate_buttons[0].click()
     qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
     assert window.result_panel._items[0].entry.char == "龘"
 
 
 def test_failed_query_with_modal_warning_reenables_button(qtbot):
     class FailingLookup(FakeLookup):
-        def lookup_single(self, png):
+        def recognize_single(self, png):
             raise UserFacingError("没有识别到字")
 
     window = make_window(qtbot, FailingLookup())
@@ -150,8 +185,13 @@ def test_worker_cancel_sets_flag(qtbot):
     assert worker._cancelled is True
 
 
+class TooManyLookup(FakeLookup):
+    def lookup_multi(self, png):
+        raise TooManySegmentsError([b"a", b"b"])
+
+
 def test_multi_confirm_then_lookup_segments(qtbot):
-    window = make_window(qtbot)
+    window = make_window(qtbot, TooManyLookup())
     draw_stroke(qtbot, window.canvas)
     window.mode_multi.setChecked(True)
     window._confirm_excessive = lambda count: True
@@ -159,16 +199,122 @@ def test_multi_confirm_then_lookup_segments(qtbot):
     qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
 
 
+def _candidates(window):
+    return window.candidate_panel.candidate_buttons
+
+
+def test_single_query_shows_candidates_without_lookup(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
+    assert window.result_panel._items == []
+    assert lookup.confirmed_chars == []
+
+
+def test_selecting_candidate_triggers_confirmed_lookup(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
+    _candidates(window)[0].click()
+    qtbot.waitUntil(
+        lambda: lookup.confirmed_chars == ["龘"]
+        and len(window.result_panel._items) == 1,
+        timeout=2000,
+    )
+    assert window.result_panel._items[0].confirmed_char == "龘"
+
+
+def test_local_result_shows_source(qtbot):
+    window = make_window(qtbot)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
+    window.candidate_panel.manual_input.setText("甲")
+    window.candidate_panel.manual_button.click()
+    qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
+    assert window.result_panel._cards[0].source_label is not None
+    assert "本地生词本" in window.result_panel._cards[0].source_label.text()
+
+
+def test_stage2_error_retry_uses_confirmed_char(qtbot):
+    class FailingConfirm(FakeLookup):
+        def __init__(self):
+            super().__init__()
+            self.fail_next = True
+
+        def lookup_confirmed(self, char, source_png=None):
+            if self.fail_next:
+                self.fail_next = False
+                self.confirmed_chars.append(char)
+                return LookupItem(entry=None, error=UserFacingError("释义失败"),
+                                  source_png=source_png, source="model",
+                                  confirmed_char=char)
+            return super().lookup_confirmed(char, source_png)
+
+    lookup = FailingConfirm()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
+    _candidates(window)[0].click()
+    qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
+    window.result_panel.request_retry(0)
+    qtbot.waitUntil(lambda: lookup.confirmed_chars == ["龘", "龘"], timeout=2000)
+    assert lookup.lookup_calls == 0
+
+
+def test_relookup_forces_model(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
+    window.candidate_panel.manual_input.setText("甲")
+    window.candidate_panel.manual_button.click()
+    qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
+    window.result_panel.set_edited_char(0, "乙")
+    window.result_panel.request_relookup(0)
+    qtbot.waitUntil(
+        lambda: lookup.relookup_calls == ["乙"]
+        and window.result_panel._items
+        and window.result_panel._items[0].source == "model",
+        timeout=2000,
+    )
+    assert window.result_panel._items[0].source == "model"
+
+
+def test_multi_still_uses_one_shot_lookup(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: lookup.multi_calls == 1, timeout=2000)
+    assert lookup.recognize_calls == 0
+    assert window.candidate_panel.candidate_buttons == []
+
+
 def test_relookup_updates_item(qtbot):
     window = make_window(qtbot)
     draw_stroke(qtbot, window.canvas)
     window.mode_single.setChecked(True)
     window.query_button.click()
+    qtbot.waitUntil(
+        lambda: len(window.candidate_panel.candidate_buttons) == 2, timeout=2000
+    )
+    window.candidate_panel.manual_input.setText("甲")
+    window.candidate_panel.manual_button.click()
     qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
-    window.result_panel.set_edited_char(0, "甲")
+    window.result_panel.set_edited_char(0, "乙")
     window.result_panel.request_relookup(0)
     qtbot.waitUntil(
-        lambda: window.result_panel._items[0].entry.char == "甲", timeout=2000
+        lambda: window.result_panel._items[0].entry is not None
+        and window.result_panel._items[0].entry.char == "乙",
+        timeout=2000,
     )
 
 
@@ -213,6 +359,9 @@ class FailingRetry(FakeLookup):
 
 
 class FailingSegmentsLookup(FakeLookup):
+    def lookup_multi(self, png):
+        raise TooManySegmentsError([b"a", b"b"])
+
     def lookup_segments(self, segments):
         raise UserFacingError("分段查询失败")
 
@@ -370,7 +519,7 @@ def test_segments_worker_failure_is_reported(qtbot, monkeypatch):
 
 def test_declined_excessive_prompt_shows_no_extra_warning(qtbot, monkeypatch):
     warnings = capture_warnings(monkeypatch)
-    window = make_window(qtbot)
+    window = make_window(qtbot, TooManyLookup())
     draw_stroke(qtbot, window.canvas)
     window.mode_multi.setChecked(True)
     window._confirm_excessive = lambda count: False

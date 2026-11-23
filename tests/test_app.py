@@ -1,4 +1,68 @@
+from pathlib import Path
+
 from mobian import app
+from mobian.services.settings_service import Settings
+
+
+def test_main_injects_local_lookup(monkeypatch):
+    captured = {}
+
+    class FakeQApplication:
+        def __init__(self, argv):
+            pass
+
+        def setApplicationName(self, name):
+            pass
+
+        def processEvents(self):
+            pass
+
+        def exec(self):
+            return 0
+
+    class FakeSettingsService:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def load(self):
+            return Settings("https://x/v1", "m", "sk", "C:/nb.tsv")
+
+    class FakeNotebookService:
+        def __init__(self, repo):
+            captured["notebook"] = self
+
+        def find_complete_row(self, char):
+            return None
+
+    class FakeLookupService:
+        def __init__(self, client, *, local_lookup=None):
+            self.local_lookup = local_lookup
+            captured["lookup"] = self
+
+    class FakeWindow:
+        def __init__(self, settings_service, lookup_service, notebook_service):
+            pass
+
+        def show(self):
+            pass
+
+    monkeypatch.setattr(app, "QApplication", FakeQApplication)
+    monkeypatch.setattr(app, "SettingsService", FakeSettingsService)
+    monkeypatch.setattr(app, "ConfigStore", lambda *a, **k: object())
+    monkeypatch.setattr(app, "SecretStore", lambda *a, **k: object())
+    monkeypatch.setattr(app, "LLMConfig", lambda *a, **k: object())
+    monkeypatch.setattr(app, "LLMClient", lambda *a, **k: object())
+    monkeypatch.setattr(app, "LookupService", FakeLookupService)
+    monkeypatch.setattr(app, "NotebookService", FakeNotebookService)
+    monkeypatch.setattr(app, "TSVRepository", lambda *a, **k: object())
+    monkeypatch.setattr(app, "MainWindow", FakeWindow)
+    monkeypatch.setattr(app, "default_notebook_path", lambda: Path("C:/nb.tsv"))
+    monkeypatch.setattr(app, "configure_timing_log", lambda: "log")
+    monkeypatch.setattr(app, "log_timing", lambda *a, **k: None)
+    monkeypatch.setenv("MOBIAN_SMOKE_TEST", "1")
+
+    assert app.main([]) == 0
+    assert captured["lookup"].local_lookup == captured["notebook"].find_complete_row
 
 
 def test_config_dir_uses_appdata(monkeypatch, tmp_path):

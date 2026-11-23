@@ -53,8 +53,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         model=settings.model,
         api_key=settings.api_key,
     )
-    lookup_service = LookupService(LLMClient(llm_config))
     notebook_service = NotebookService(TSVRepository(Path(settings.notebook_path)))
+    lookup_service = LookupService(
+        LLMClient(llm_config),
+        local_lookup=notebook_service.find_complete_row,
+    )
     window = MainWindow(settings_service, lookup_service, notebook_service)
     window.show()
 

@@ -23,11 +23,12 @@ from mobian.infra.timing import log_timing
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.services.lookup_service import LookupItem, LookupService, TooManySegmentsError
 from mobian.services.notebook_service import NotebookService
+from mobian.ui.candidate_panel import CandidatePanel
 from mobian.ui.canvas import Canvas
 from mobian.ui.notebook_view import NotebookView
 from mobian.ui.result_panel import ResultPanel
 from mobian.ui.settings_dialog import SettingsDialog
-from mobian.ui.worker import LookupWorker
+from mobian.ui.worker import LookupWorker, RecognitionWorker
 
 
 class MainWindow(QMainWindow):
@@ -43,7 +44,8 @@ class MainWindow(QMainWindow):
         self.lookup_service = lookup_service
         self.notebook_service = notebook_service
         self._items: list[LookupItem] = []
-        self._worker: LookupWorker | None = None
+        self._worker: LookupWorker | RecognitionWorker | None = None
+        self._query_png: bytes | None = None
         self.setWindowTitle("mobian 生僻字查询")
         self.resize(900, 700)
 
@@ -57,6 +59,11 @@ class MainWindow(QMainWindow):
         self.query_button.clicked.connect(self._on_query)
         self.clear_button.clicked.connect(self.canvas.clear)
         self.settings_button.clicked.connect(self._open_settings)
+
+        self.candidate_panel = CandidatePanel()
+        self.candidate_panel.candidateSelected.connect(self._on_candidate_selected)
+        self.candidate_panel.manualSubmitted.connect(self._on_candidate_selected)
+        self.candidate_panel.setVisible(False)
 
         self.result_panel = ResultPanel()
         self.result_panel.saveRequested.connect(self._on_save)
@@ -75,6 +82,7 @@ class MainWindow(QMainWindow):
         left_layout = QVBoxLayout(left)
         left_layout.addWidget(self.canvas, 3)
         left_layout.addLayout(mode_row)
+        left_layout.addWidget(self.candidate_panel)
 
         tabs = QTabWidget()
         tabs.addTab(self.result_panel, "查询结果")
@@ -106,11 +114,12 @@ class MainWindow(QMainWindow):
 
     def _rebuild_lookup(self) -> None:
         settings = self.settings_service.load()
-        self.lookup_service = LookupService(
-            LLMClient(LLMConfig(settings.base_url, settings.model, settings.api_key))
-        )
         notebook_service = NotebookService(TSVRepository(Path(settings.notebook_path)))
         self.notebook_service = notebook_service
+        self.lookup_service = LookupService(
+            LLMClient(LLMConfig(settings.base_url, settings.model, settings.api_key)),
+            local_lookup=notebook_service.find_complete_row,
+        )
         self.notebook_view.notebook_service = notebook_service
         self.notebook_view.refresh()
         self.statusBar().showMessage("设置已保存")
@@ -154,6 +163,47 @@ class MainWindow(QMainWindow):
             if self._worker is worker:
                 self._worker = None
                 self.query_button.setEnabled(True)
+                self.candidate_panel.set_busy(False)
+
+    def _launch_recognition(self, worker: RecognitionWorker, png: bytes) -> None:
+        self._query_png = png
+        worker.candidatesReady.connect(
+            lambda result, w=worker: self._on_candidates(w, result)
+        )
+        worker.failed.connect(
+            lambda error, w=worker: self._on_worker_failed(
+                w, partial(self._show_failure, "识别失败"), error
+            )
+        )
+        worker.finished.connect(lambda w=worker: self._on_finished(w))
+        self._worker = worker
+        self.query_button.setEnabled(False)
+        self.candidate_panel.set_busy(True)
+        worker.start()
+
+    def _on_candidates(self, worker: RecognitionWorker, result: Any) -> None:
+        if worker is not self._worker:
+            return
+        self._items = []
+        self.result_panel.set_items([])
+        self.candidate_panel.set_candidates(result.candidates)
+        self.candidate_panel.setVisible(True)
+        self.statusBar().showMessage(
+            f"识别到 {len(result.candidates)} 个候选，请选择或手动输入"
+        )
+
+    def _on_candidate_selected(self, char: str) -> None:
+        if self._worker is not None:
+            self.statusBar().showMessage("请等待当前查询完成")
+            return
+        source_png = self._query_png
+        service = self.lookup_service
+        self.candidate_panel.set_busy(True)
+        worker = LookupWorker(
+            service,
+            job=lambda: [service.lookup_confirmed(char, source_png)],
+        )
+        self._launch(worker, self._on_items, partial(self._show_failure, "查询失败"))
 
     def _on_query(self) -> None:
         mode = "multi" if self.mode_multi.isChecked() else "single"
@@ -174,13 +224,25 @@ class MainWindow(QMainWindow):
             return
         if self._worker is not None:
             return
-        worker = LookupWorker(self.lookup_service, png, mode)
-        self._launch(worker, self._on_items, self._on_failed)
+        if mode == "multi":
+            self.candidate_panel.clear()
+            self.candidate_panel.setVisible(False)
+            worker = LookupWorker(self.lookup_service, png, mode)
+            self._launch(worker, self._on_items, self._on_failed)
+            return
+        self.candidate_panel.clear()
+        self.candidate_panel.setVisible(False)
+        recognition_worker = RecognitionWorker(self.lookup_service, png)
+        self._launch_recognition(recognition_worker, png)
 
     def _on_items(self, items: list[LookupItem]) -> None:
         self._items = items
         self.result_panel.set_items(items)
-        self.statusBar().showMessage(f"完成 {len(items)} 个字")
+        warnings = [item.warning for item in items if item.warning]
+        if warnings:
+            self.statusBar().showMessage(warnings[0])
+        else:
+            self.statusBar().showMessage(f"完成 {len(items)} 个字")
 
     def _on_item_replaced(self, index: int, items: list[LookupItem], message: str) -> None:
         if not items or not 0 <= index < len(self._items):
@@ -210,11 +272,12 @@ class MainWindow(QMainWindow):
         )
         return answer == QMessageBox.StandardButton.Yes
 
-    def _on_finished(self, worker: LookupWorker) -> None:
+    def _on_finished(self, worker: LookupWorker | RecognitionWorker) -> None:
         if worker is not self._worker:
             return
         self._worker = None
         self.query_button.setEnabled(True)
+        self.candidate_panel.set_busy(False)
 
     def _on_save(self, rows: list[dict[str, str]]) -> None:
         try:
@@ -251,6 +314,8 @@ class MainWindow(QMainWindow):
                     entry=service.relookup(char, source_png),
                     error=None,
                     source_png=source_png,
+                    source="model",
+                    confirmed_char=char,
                 )
             ],
         )
@@ -266,20 +331,29 @@ class MainWindow(QMainWindow):
             return
         if not 0 <= index < len(self._items):
             return
-        source_png = self._items[index].source_png
-        if source_png is None:
-            return
+        item = self._items[index]
+        source_png = item.source_png
+        confirmed_char = item.confirmed_char
         service = self.lookup_service
-        worker = LookupWorker(
-            service,
-            job=lambda: [
-                LookupItem(
-                    entry=service.lookup_single(source_png),
-                    error=None,
-                    source_png=source_png,
-                )
-            ],
-        )
+        if confirmed_char is not None:
+
+            def job() -> list[LookupItem]:
+                return [service.lookup_confirmed(confirmed_char, source_png)]
+
+        else:
+            if source_png is None:
+                return
+
+            def job() -> list[LookupItem]:
+                return [
+                    LookupItem(
+                        entry=service.lookup_single(source_png),
+                        error=None,
+                        source_png=source_png,
+                    )
+                ]
+
+        worker = LookupWorker(service, job=job)
         self._launch(
             worker,
             lambda items: self._on_item_replaced(index, items, "已重试"),
