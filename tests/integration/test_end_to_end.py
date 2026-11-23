@@ -1,5 +1,6 @@
 import json
 import threading
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -42,6 +43,111 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+CANDIDATES = json.dumps(
+    {
+        "candidates": [
+            {"char": "龘", "confidence": 0.92, "evidence": "三龙叠形"},
+            {"char": "龖", "confidence": 0.31, "evidence": "双龙并列"},
+        ]
+    },
+    ensure_ascii=False,
+)
+
+DEFINITION = json.dumps(
+    {
+        "char": "龘",
+        "readings": [{"pinyin": "dá", "homophones": ["达"], "meanings": ["龙飞之貌"]}],
+        "classical_examples": ["龘龘，龙行貌。"],
+        "variants": [],
+        "proper_name_reading": "",
+    },
+    ensure_ascii=False,
+)
+
+
+def _chat_reply(content: str) -> bytes:
+    return json.dumps(
+        {"choices": [{"message": {"content": content}}]}, ensure_ascii=False
+    ).encode()
+
+
+def _make_handler(bodies: list[str], requests: list[str]):
+    class TwoStageHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers["Content-Length"])
+            requests.append(self.rfile.read(length).decode())
+            content = bodies[min(len(requests) - 1, len(bodies) - 1)]
+            body = _chat_reply(content)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    return TwoStageHandler
+
+
+@contextmanager
+def _running_server(handler):
+    server = HTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _base_url(server: HTTPServer) -> str:
+    return f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
+
+
+def test_local_hit_uses_only_the_recognition_request(tmp_path: Path):
+    requests: list[str] = []
+    handler = _make_handler([CANDIDATES, DEFINITION], requests)
+    with _running_server(handler) as server:
+        client = LLMClient(LLMConfig(_base_url(server), "fake", "sk-test"), timeout=5)
+        notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
+        notebook.save_rows([{"字": "龘", "拼音": "dá", "现代义项": "龙飞之貌"}])
+        lookup = LookupService(
+            client, prepare=lambda p: p, local_lookup=notebook.find_complete_row
+        )
+
+        result = lookup.recognize_single(b"fake-png")
+        assert result.candidates[0].char == "龘"
+        assert len(requests) == 1
+        assert "image_url" in requests[0]
+
+        item = lookup.lookup_confirmed(result.candidates[0].char, source_png=b"fake-png")
+        assert item.ok()
+        assert item.source == "local"
+        assert len(requests) == 1
+
+
+def test_local_miss_sends_recognition_then_text_request(tmp_path: Path):
+    requests: list[str] = []
+    handler = _make_handler([CANDIDATES, DEFINITION], requests)
+    with _running_server(handler) as server:
+        client = LLMClient(LLMConfig(_base_url(server), "fake", "sk-test"), timeout=5)
+        notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
+        lookup = LookupService(
+            client, prepare=lambda p: p, local_lookup=notebook.find_complete_row
+        )
+
+        result = lookup.recognize_single(b"fake-png")
+        item = lookup.lookup_confirmed(result.candidates[0].char, source_png=b"fake-png")
+
+        assert item.ok()
+        assert item.source == "model"
+        assert len(requests) == 2
+        assert "image_url" in requests[0]
+        assert "image_url" not in requests[1]
 
 
 def test_lookup_then_save_then_update_dedupes(tmp_path: Path):
