@@ -27,11 +27,13 @@ class Candidate:
     char: str
     confidence: float
     evidence: str = ""
+    source: str = "model"
 
 
 @dataclass
 class RecognitionResult:
     candidates: list[Candidate] = field(default_factory=list)
+    warning: str | None = None
 
 
 @dataclass
