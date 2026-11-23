@@ -48,7 +48,7 @@ class FakeLookup:
         self.confirmed_chars = []
         self.relookup_calls = []
 
-    def recognize_single(self, png):
+    def recognize_single(self, png, strokes=None):
         self.recognize_calls += 1
         return RecognitionResult([Candidate("龘", 0.9, "三个龙"), Candidate("龖", 0.1)])
 
@@ -126,7 +126,7 @@ def test_single_lookup_shows_result(qtbot):
 
 def test_failed_query_with_modal_warning_reenables_button(qtbot):
     class FailingLookup(FakeLookup):
-        def recognize_single(self, png):
+        def recognize_single(self, png, strokes=None):
             raise UserFacingError("没有识别到字")
 
     window = make_window(qtbot, FailingLookup())
@@ -662,8 +662,44 @@ def test_save_accepts_non_bmp_char(qtbot):
 
 
 class FakeRecognition:
-    def recognize_single(self, png):
+    def recognize_single(self, png, strokes=None):
         return RecognitionResult([Candidate("龘", 0.9)])
+
+
+def test_recognition_worker_passes_strokes(qtbot):
+    class FakeService:
+        def __init__(self):
+            self.calls = []
+
+        def recognize_single(self, png, strokes=None):
+            self.calls.append(("single", png, strokes))
+            return RecognitionResult([Candidate("龘", 1.0, source="local")])
+
+    service = FakeService()
+    worker = RecognitionWorker(service, b"png", strokes=[[(1.0, 1.0, 0.5)]])
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+    assert service.calls[0][2] == [[(1.0, 1.0, 0.5)]]
+
+
+def test_recognition_worker_uses_existing_candidates_for_model_retry(qtbot):
+    class FakeService:
+        def __init__(self):
+            self.calls = []
+
+        def recognize_with_model(self, png, existing_candidates):
+            self.calls.append((png, existing_candidates))
+            return RecognitionResult(existing_candidates)
+
+        def recognize_single(self, png, strokes=None):
+            raise AssertionError("should use existing candidates")
+
+    service = FakeService()
+    existing = [Candidate("甲", 1.0, source="local")]
+    worker = RecognitionWorker(service, b"png", existing_candidates=existing)
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+    assert service.calls == [(b"png", existing)]
 
 
 def test_recognition_worker_emits_candidates(qtbot):
@@ -677,7 +713,7 @@ def test_recognition_worker_emits_candidates(qtbot):
 
 def test_recognition_worker_reports_failure(qtbot):
     class Broken:
-        def recognize_single(self, png):
+        def recognize_single(self, png, strokes=None):
             raise UserFacingError("识别失败")
 
     failures = []

@@ -1,12 +1,13 @@
-import threading
+﻿import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
 from mobian.core.errors import map_exception
+from mobian.core.models import Candidate, Stroke
 from mobian.infra.timing import log_timing
 from mobian.services.lookup_service import LookupItem, LookupService
 
@@ -101,10 +102,18 @@ class RecognitionWorker(QObject):
     failed = Signal(object)
     finished = Signal()
 
-    def __init__(self, service: LookupService | None = None, png: bytes = b"") -> None:
+    def __init__(
+        self,
+        service: LookupService | None = None,
+        png: bytes = b"",
+        strokes: Sequence[Stroke] | None = None,
+        existing_candidates: list[Candidate] | None = None,
+    ) -> None:
         super().__init__()
         self.service = service
         self.png = png
+        self.strokes = strokes
+        self.existing_candidates = existing_candidates
         self.query_id = uuid.uuid4().hex[:8]
         self._cancelled = False
         self._thread: threading.Thread | None = None
@@ -133,7 +142,12 @@ class RecognitionWorker(QObject):
         try:
             if self.service is None:
                 raise RuntimeError("RecognitionWorker 需要 LookupService")
-            result = self.service.recognize_single(self.png)
+            if self.existing_candidates is not None:
+                result = self.service.recognize_with_model(
+                    self.png, self.existing_candidates
+                )
+            else:
+                result = self.service.recognize_single(self.png, self.strokes)
             if not self._cancelled:
                 self.candidatesReady.emit(result)
         except Exception as exc:
@@ -182,3 +196,4 @@ class ConnectionTestWorker(QObject):
             self.succeeded.emit(self.settings.model.strip())
         finally:
             self.finished.emit()
+
