@@ -1,6 +1,6 @@
 # Windows Ink + VLM 识别 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 单字查询先用 Windows Ink 对笔迹序列做本地识别，唯一候选直接展示；无候选/多候选时用现有 VLM 合并兜底；候选标注来源并支持“模型再找找”。
 
@@ -42,7 +42,7 @@
 - `RecognitionResult.warning: str | None = None`
 - `merge_candidates(local: list[Candidate], model: list[Candidate], limit: int = 3) -> list[Candidate]`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 from mobian.core.models import Candidate
@@ -77,22 +77,22 @@ def test_merge_prefers_local_on_duplicate():
     assert [x.char for x in merged] == ["甲", "乙"]
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/core/test_recognition.py -q`
 Expected: FAIL（`Candidate.source`/`RecognitionResult.warning`/`merge_candidates` 不存在）
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 - `models.py`：`Candidate.source` 默认 `"model"`；`RecognitionResult.warning` 默认 `None`。
 - `core/recognition.py`：按本地→模型顺序合并；按字去重，同字保留本地；模型非空时本地最多占 2 席，模型至少 1 席；截断 `limit`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/core/test_recognition.py -q`
 Expected: 全部 passed
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/mobian/core/models.py src/mobian/core/recognition.py tests/core/test_recognition.py
@@ -114,7 +114,7 @@ git commit -m "feat: merge local and model recognition candidates"
 - `WindowsInkRecognizer`：实现上述接口
 - 测试 helper：`_candidates_from_texts(texts: Sequence[str], max_candidates: int = 3) -> list[Candidate]`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 from mobian.infra.windows_ink import _candidates_from_texts
@@ -138,24 +138,24 @@ def test_invalid_and_duplicate_texts_are_dropped():
     ]
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/infra/test_windows_ink.py -q`
 Expected: FAIL（模块/依赖不存在）
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 - `pyproject.toml` 增加 Windows-only WinRT 投影依赖（`winrt-runtime`、`winrt-Windows.UI.Input.Inking`、`winrt-Windows.Foundation`、`winrt-Windows.Foundation.Collections`，版本以可安装的投影为准）；`uv sync` 成功。
 - `windows_ink.py`：延迟导入 WinRT；`WindowsInkRecognizer.__init__` 检测中文识别器，不可用抛 `LocalRecognizerUnavailable`；`recognize` 用 `InkStrokeBuilder` 构造笔迹，`RecognizeAsync` 取文本候选；异常/超时 → `LocalRecognitionError`。
 - `_candidates_from_texts`：过滤多码位/重复，`max_candidates=3`；唯一候选 confidence=1.0，多候选=0.6，空=[]；`source="local"`。
 - 不把本地内部歧义值当概率显示。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/infra/test_windows_ink.py -q`
 Expected: 全部 passed；在装有中文手写语言包的 Windows 上手工 smoke 一次
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add pyproject.toml src/mobian/infra/windows_ink.py tests/infra/test_windows_ink.py
@@ -175,7 +175,7 @@ git commit -m "feat: add Windows Ink recognizer"
 - `recognize_single(png: bytes, strokes: Sequence[Stroke] | None = None) -> RecognitionResult`
 - `recognize_with_model(png: bytes, existing_candidates: list[Candidate]) -> RecognitionResult`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 使用 fake 本地识别器：
 
@@ -209,24 +209,24 @@ def test_unique_local_candidate_skips_model():
 - 不传 strokes/无 local_recognizer → 与现有 VLM-only 行为一致。
 - `recognize_with_model(png, existing)`：强制 VLM，合并；VLM 失败返回 existing + warning。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/services/test_lookup_service.py -q`
 Expected: FAIL（构造参数/方法不存在）
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 - 构造函数保存 `local_recognizer`。
 - `recognize_single`：本地唯一候选直接返回；多/无候选走 VLM 并合并；本地不可用/异常转 warning；VLM 失败时本地有候选则返回本地+warning，否则抛。
 - `recognize_with_model`：VLM 合并 existing；失败保留 existing+warning。
 - 无 strokes/local 时行为不变。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/services/test_lookup_service.py -q`
 Expected: 全部 passed
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/mobian/services/lookup_service.py tests/services/test_lookup_service.py
@@ -245,7 +245,7 @@ git commit -m "feat: prefer local handwriting recognition"
 - `RecognitionWorker(service, png, strokes=None, existing_candidates=None)`
 - 初始调用 `recognize_single(png, strokes)`；`existing_candidates` 非空时调用 `recognize_with_model(png, existing_candidates)`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 先更新现有 fake 的 `recognize_single(self, png, strokes=None)`，避免 worker 传 strokes 时 TypeError。
 
@@ -268,21 +268,21 @@ def test_recognition_worker_passes_strokes(qtbot):
 
 追加：`existing_candidates` 时调用 `recognize_with_model`，不调用 `recognize_single`。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/ui/test_main_window.py -q -k recognition_worker`
 Expected: FAIL（语法/参数不支持）
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 扩展 worker 参数与 `_run` 分支；保留现有信号、取消、计时和异常映射。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/ui/test_main_window.py -q -k recognition_worker`
 Expected: 全部 passed
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/mobian/ui/worker.py tests/ui/test_main_window.py
@@ -302,7 +302,7 @@ git commit -m "feat: pass strokes through recognition worker"
 - `modelRequested = Signal()`；`model_button = QPushButton("模型再找找")`。
 - busy 时禁用 model 按钮；现有 candidate/manual 行为不变。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 更新现有候选按钮文本断言（旧断言只含字+百分比）；本地候选现在显示“本地识别”。
 
@@ -322,21 +322,21 @@ def test_candidate_shows_source_and_model_button(qtbot):
 
 追加：busy 时 model 按钮禁用。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/ui/test_candidate_panel.py -q`
 Expected: FAIL（来源/按钮不存在）
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 来源标签与按钮文本；新增 model 按钮/信号；`set_busy` 同时禁用 model 按钮；现有 clear/click/manual 不变。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/ui/test_candidate_panel.py -q`
 Expected: 全部 passed
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/mobian/ui/candidate_panel.py tests/ui/test_candidate_panel.py
@@ -359,7 +359,7 @@ git commit -m "feat: show candidate source and model retry"
 - warning 显示到状态栏；多字不调用 Windows Ink。
 - `MainWindow` 保存/重建 `local_recognizer`；`app.main` 构造并注入；不可用时提示并传 None。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 更新测试 fakes 的 `recognize_single` 接受 `strokes=None`；新增：
 
@@ -385,12 +385,12 @@ def test_model_retry_uses_existing_candidates(qtbot):
 
 追加：候选来源标签、warning 状态、多字不调用本地识别、配置门禁不被绕过。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/ui/test_main_window.py tests/test_app.py -q`
 Expected: FAIL（strokes/补找/注入未接入）
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 - 单字 `_on_query` 取 `strokes = self.canvas.strokes`，传给 worker；保存 `_query_strokes`/`_candidates`。
 - `_on_model_requested`：无 worker/无 png 时忽略；启动 `RecognitionWorker(..., existing_candidates=self._candidates)`；busy/结果更新。
@@ -398,12 +398,12 @@ Expected: FAIL（strokes/补找/注入未接入）
 - 多字隐藏候选面板，不传 strokes。
 - `app.main` 构造 `WindowsInkRecognizer`，异常时 None + 状态提示；`LookupService(..., local_recognizer=recognizer)`；`MainWindow` 保存 recognizer 供 `_rebuild_lookup` 使用。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/ui/test_main_window.py tests/test_app.py -q`
 Expected: 全部 passed
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/mobian/ui/main_window.py src/mobian/app.py tests/ui/test_main_window.py tests/test_app.py
@@ -419,11 +419,11 @@ git commit -m "feat: wire Windows Ink recognition flow"
 - Modify: `scripts/build.ps1`
 - Test: `tests/integration/test_end_to_end.py`
 
-- [ ] **Step 1: 更新 README**
+- [x] **Step 1: 更新 README**
 
 说明 Windows 中文手写语言包前提、本地识别/模型识别来源、“模型再找找”、本地不可用时 VLM-only 回退、多字不变。
 
-- [ ] **Step 2: 增加集成测试**
+- [x] **Step 2: 增加集成测试**
 
 fake 本地识别器 + 假 HTTP VLM：
 
@@ -433,11 +433,11 @@ fake 本地识别器 + 假 HTTP VLM：
 Run: `uv run pytest tests/integration/test_end_to_end.py -q`
 Expected: 全部 passed
 
-- [ ] **Step 3: 更新打包**
+- [x] **Step 3: 更新打包**
 
 `scripts/build.ps1` 收集 WinRT 模块；在安装中文手写语言包的 Windows 上构建并运行 exe，完成一次本地识别查询。
 
-- [ ] **Step 4: 完整门禁**
+- [x] **Step 4: 完整门禁**
 
 Run: `uv run pytest`
 Expected: 全部 passed
@@ -448,7 +448,7 @@ Expected: 无错误
 Run: `uv run mypy src`
 Expected: `Success: no issues found`
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add README.md scripts/build.ps1 tests/integration/test_end_to_end.py
