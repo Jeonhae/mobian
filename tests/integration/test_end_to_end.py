@@ -4,8 +4,10 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from mobian.core.models import Candidate
 from mobian.infra.llm_client import LLMClient, LLMConfig
 from mobian.infra.tsv_repository import TSVRepository
+from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.lookup_service import LookupService
 from mobian.services.notebook_service import NotebookService
 
@@ -148,6 +150,72 @@ def test_local_miss_sends_recognition_then_text_request(tmp_path: Path):
         assert len(requests) == 2
         assert "image_url" in requests[0]
         assert "image_url" not in requests[1]
+
+
+class FakeLocal:
+    def __init__(self, candidates=None, error=None):
+        self.candidates = list(candidates or [])
+        self.error = error
+
+    def recognize(self, strokes, *, max_candidates=3):
+        if self.error is not None:
+            raise self.error
+        return list(self.candidates)
+
+
+def test_windows_ink_unique_candidate_skips_vlm():
+    class NoVLM:
+        def recognize_image(self, png):
+            raise AssertionError("unique local candidate must not call VLM")
+
+    lookup = LookupService(
+        NoVLM(),
+        prepare=lambda p: p,
+        local_recognizer=FakeLocal([Candidate("甲", 1.0, source="local")]),
+    )
+    result = lookup.recognize_single(b"fake-png", [[(1.0, 1.0, 0.5)]])
+    assert [c.char for c in result.candidates] == ["甲"]
+    assert result.candidates[0].source == "local"
+    assert result.warning is None
+
+
+def test_windows_ink_ambiguous_candidates_merge_with_vlm():
+    requests: list[str] = []
+    handler = _make_handler([CANDIDATES], requests)
+    with _running_server(handler) as server:
+        client = LLMClient(LLMConfig(_base_url(server), "fake", "sk-test"), timeout=5)
+        lookup = LookupService(
+            client,
+            prepare=lambda p: p,
+            local_recognizer=FakeLocal([
+                Candidate("甲", 1.0, source="local"),
+                Candidate("乙", 0.6, source="local"),
+            ]),
+        )
+        result = lookup.recognize_single(b"fake-png", [[(1.0, 1.0, 0.5)]])
+
+    assert [c.char for c in result.candidates] == ["甲", "乙", "龘"]
+    assert len(requests) == 1
+    assert "image_url" in requests[0]
+
+
+def test_windows_ink_unavailable_falls_back_to_vlm():
+    requests: list[str] = []
+    handler = _make_handler([CANDIDATES], requests)
+    with _running_server(handler) as server:
+        client = LLMClient(LLMConfig(_base_url(server), "fake", "sk-test"), timeout=5)
+        lookup = LookupService(
+            client,
+            prepare=lambda p: p,
+            local_recognizer=FakeLocal(
+                error=LocalRecognizerUnavailable("未安装中文手写语言包")
+            ),
+        )
+        result = lookup.recognize_single(b"fake-png", [[(1.0, 1.0, 0.5)]])
+
+    assert [c.char for c in result.candidates] == ["龘", "龖"]
+    assert result.warning == "未安装中文手写语言包"
+    assert len(requests) == 1
 
 
 def test_lookup_then_save_then_update_dedupes(tmp_path: Path):
