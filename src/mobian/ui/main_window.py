@@ -221,6 +221,7 @@ class MainWindow(QMainWindow):
             return
         self._model_pending = True
         self.candidate_panel.set_model_pending(True)
+        self.candidate_panel.set_busy(False)
         manual = worker.existing_candidates is not None
         timeout = (
             getattr(self.lookup_service, "manual_model_timeout", 60.0)
@@ -321,7 +322,7 @@ class MainWindow(QMainWindow):
         if self._worker is not None:
             self.statusBar().showMessage("请等待当前查询完成")
             return
-        if self._query_png is None or not self._candidates:
+        if self._query_png is None:
             return
         if not self.settings_service.is_configured():
             self.statusBar().showMessage("请先在设置中配置模型端点")

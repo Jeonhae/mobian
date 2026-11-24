@@ -1,3 +1,4 @@
+import queue
 import threading
 import time
 import uuid
@@ -7,7 +8,7 @@ from typing import Any
 from PySide6.QtCore import QObject, Signal
 
 from mobian.core.errors import map_exception
-from mobian.core.models import Candidate, Stroke
+from mobian.core.models import Candidate, RecognitionResult, Stroke
 from mobian.infra.timing import log_timing
 from mobian.services.lookup_service import LookupItem, LookupService
 
@@ -97,6 +98,9 @@ class LookupWorker(QObject):
             self.finished.emit()
 
 
+MODEL_TIMEOUT_WARNING = "模型补充超时"
+
+
 class RecognitionWorker(QObject):
     localCandidatesReady = Signal(object)
     modelStarted = Signal()
@@ -133,6 +137,58 @@ class RecognitionWorker(QObject):
         if self._thread is not None:
             self._thread.join(timeout=timeout)
 
+    @staticmethod
+    def _timeout_warning(warning: str | None) -> str:
+        if warning and MODEL_TIMEOUT_WARNING not in warning:
+            return f"{warning}；{MODEL_TIMEOUT_WARNING}"
+        return warning or MODEL_TIMEOUT_WARNING
+
+    def _model_with_deadline(
+        self,
+        png: bytes,
+        existing: list[Candidate],
+        *,
+        timeout: float,
+        warning: str | None = None,
+    ) -> RecognitionResult | None:
+        service = self.service
+        if service is None:
+            raise RuntimeError("RecognitionWorker 需要 LookupService")
+        outcomes: queue.Queue[tuple[bool, Any]] = queue.Queue(maxsize=1)
+
+        def run() -> None:
+            try:
+                result = service.recognize_with_model(
+                    png,
+                    existing,
+                    timeout=timeout,
+                    warning=warning,
+                )
+            except Exception as exc:
+                outcomes.put((False, exc))
+            else:
+                outcomes.put((True, result))
+
+        threading.Thread(
+            target=run, daemon=True, name=f"model-{self.query_id}"
+        ).start()
+        deadline = time.monotonic() + timeout
+        while True:
+            if self._cancelled:
+                return None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return RecognitionResult(
+                    list(existing), warning=self._timeout_warning(warning)
+                )
+            try:
+                ok, payload = outcomes.get(timeout=min(remaining, 0.1))
+            except queue.Empty:
+                continue
+            if ok:
+                return payload
+            raise payload
+
     def _run(self) -> None:
         started = time.perf_counter()
         log_timing(
@@ -146,12 +202,12 @@ class RecognitionWorker(QObject):
                 raise RuntimeError("RecognitionWorker 需要 LookupService")
             if self.existing_candidates is not None:
                 self.modelStarted.emit()
-                result = self.service.recognize_with_model(
+                result = self._model_with_deadline(
                     self.png,
                     self.existing_candidates,
                     timeout=self.service.manual_model_timeout,
                 )
-                if not self._cancelled:
+                if result is not None and not self._cancelled:
                     self.candidatesReady.emit(result)
             else:
                 local = self.service.recognize_local(self.strokes)
@@ -164,13 +220,13 @@ class RecognitionWorker(QObject):
                     return
                 if not self._cancelled:
                     self.modelStarted.emit()
-                result = self.service.recognize_with_model(
+                result = self._model_with_deadline(
                     self.png,
                     local.candidates,
                     timeout=self.service.auto_model_timeout,
                     warning=local.warning,
                 )
-                if not self._cancelled:
+                if result is not None and not self._cancelled:
                     self.candidatesReady.emit(result)
         except Exception as exc:
             log_timing(
