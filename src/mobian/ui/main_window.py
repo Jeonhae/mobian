@@ -175,6 +175,8 @@ class MainWindow(QMainWindow):
                 self._worker = None
                 self.query_button.setEnabled(True)
                 self.candidate_panel.set_busy(False)
+                self._model_pending = False
+                self.candidate_panel.set_model_pending(False)
 
     def _launch_recognition(self, worker: RecognitionWorker, png: bytes) -> None:
         self._query_png = png
@@ -219,10 +221,18 @@ class MainWindow(QMainWindow):
             return
         self._model_pending = True
         self.candidate_panel.set_model_pending(True)
+        manual = worker.existing_candidates is not None
+        timeout = (
+            getattr(self.lookup_service, "manual_model_timeout", 60.0)
+            if manual
+            else getattr(self.lookup_service, "auto_model_timeout", 15.0)
+        )
         if self._candidates:
-            self.statusBar().showMessage("本地候选已显示，模型补充中（最长 15 秒）")
+            self.statusBar().showMessage(
+                f"本地候选已显示，模型补充中（最长 {timeout:g} 秒）"
+            )
         else:
-            self.statusBar().showMessage("模型识别中（最长 15 秒）")
+            self.statusBar().showMessage(f"模型识别中（最长 {timeout:g} 秒）")
 
     def _on_candidates(self, worker: RecognitionWorker, result: Any) -> None:
         if worker is not self._worker:
@@ -241,8 +251,22 @@ class MainWindow(QMainWindow):
                 f"识别到 {len(result.candidates)} 个候选，请选择或手动输入"
             )
 
+    def _cancel_model_supplement(self) -> None:
+        worker = self._worker
+        if isinstance(worker, RecognitionWorker):
+            worker.cancel()
+        self._worker = None
+        self._model_pending = False
+        self.candidate_panel.set_model_pending(False)
+        self.candidate_panel.set_busy(False)
+        self.query_button.setEnabled(True)
+        self.statusBar().showMessage("已取消模型补充")
+
     def _on_candidate_selected(self, char: str) -> None:
-        if self._worker is not None:
+        worker = self._worker
+        if isinstance(worker, RecognitionWorker):
+            self._cancel_model_supplement()
+        elif worker is not None:
             self.statusBar().showMessage("请等待当前查询完成")
             return
         source_png = self._query_png
@@ -291,6 +315,9 @@ class MainWindow(QMainWindow):
         self._launch_recognition(recognition_worker, png)
 
     def _on_model_requested(self) -> None:
+        if self._model_pending and isinstance(self._worker, RecognitionWorker):
+            self._cancel_model_supplement()
+            return
         if self._worker is not None:
             self.statusBar().showMessage("请等待当前查询完成")
             return
@@ -358,6 +385,8 @@ class MainWindow(QMainWindow):
         self._worker = None
         self.query_button.setEnabled(True)
         self.candidate_panel.set_busy(False)
+        self._model_pending = False
+        self.candidate_panel.set_model_pending(False)
 
     def _on_save(self, rows: list[dict[str, str]]) -> None:
         try:

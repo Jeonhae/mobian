@@ -1005,3 +1005,114 @@ def test_local_empty_shows_model_pending_status(qtbot):
     assert window.candidate_panel.isVisible()
     gate.set()
     qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+
+
+def test_candidate_selected_during_pending_cancels_model(qtbot):
+    gate = threading.Event()
+
+    class SlowLookup(FakeLookup):
+        def recognize_with_model(self, png, existing, *, timeout=None, warning=None):
+            gate.wait(2)
+            return RecognitionResult(existing)
+
+    lookup = SlowLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: len(window.candidate_panel.candidate_buttons) == 2,
+        timeout=2000,
+    )
+    qtbot.waitUntil(lambda: window._model_pending, timeout=2000)
+    window.candidate_panel.candidate_buttons[0].click()
+    qtbot.waitUntil(lambda: lookup.confirmed_chars == ["龘"], timeout=2000)
+    gate.set()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert lookup.confirmed_chars == ["龘"]
+
+
+def test_cancel_model_supplement_restores_query(qtbot):
+    gate = threading.Event()
+
+    class SlowLookup(FakeLookup):
+        def recognize_with_model(self, png, existing, *, timeout=None, warning=None):
+            gate.wait(2)
+            return RecognitionResult(existing)
+
+    lookup = SlowLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: window._model_pending, timeout=2000)
+    worker = window._worker
+    window.candidate_panel.model_button.click()
+    assert "已取消模型补充" in window.statusBar().currentMessage()
+    assert window.query_button.isEnabled()
+    assert len(window.candidate_panel.candidate_buttons) == 2
+    assert window.candidate_panel.model_button.text() == "模型再找找"
+    gate.set()
+    worker.wait(2.0)
+
+
+def test_model_timeout_warning_keeps_local(qtbot):
+    class TimeoutLookup(FakeLookup):
+        def recognize_with_model(self, png, existing, *, timeout=None, warning=None):
+            return RecognitionResult(list(existing), warning="模型补充超时")
+
+    lookup = TimeoutLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: "超时" in window.statusBar().currentMessage(), timeout=2000
+    )
+    assert len(window.candidate_panel.candidate_buttons) == 2
+    assert all(
+        "本地识别" in button.text()
+        for button in window.candidate_panel.candidate_buttons
+    )
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert window._model_pending is False
+    assert window.candidate_panel.model_button.text() == "模型再找找"
+
+
+def test_cancel_without_local_keeps_manual_input(qtbot):
+    gate = threading.Event()
+
+    class EmptyLookup(FakeLookup):
+        def recognize_local(self, strokes=None):
+            return RecognitionResult([])
+
+        def recognize_with_model(self, png, existing, *, timeout=None, warning=None):
+            gate.wait(2)
+            return RecognitionResult([])
+
+    lookup = EmptyLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: window._model_pending, timeout=2000)
+    worker = window._worker
+    window.candidate_panel.model_button.click()
+    assert "已取消模型补充" in window.statusBar().currentMessage()
+    assert window.candidate_panel.isVisible()
+    assert window.candidate_panel.manual_input.isEnabled()
+    assert window.candidate_panel.manual_button.isEnabled()
+    assert window.query_button.isEnabled()
+    window.candidate_panel.manual_input.setText("甲")
+    window.candidate_panel.manual_button.click()
+    qtbot.waitUntil(lambda: lookup.confirmed_chars == ["甲"], timeout=2000)
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    gate.set()
+    worker.wait(2.0)
+
+
+def test_manual_model_retry_status_shows_60_seconds(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    existing = [Candidate("龘", 1.0, source="local")]
+    worker = RecognitionWorker(lookup, b"png", existing_candidates=existing)
+    window._worker = worker
+    window._on_model_started(worker)
+    assert "60 秒" in window.statusBar().currentMessage()
+    assert window._model_pending is True
