@@ -1024,11 +1024,34 @@ def test_candidate_selected_during_pending_cancels_model(qtbot):
         timeout=2000,
     )
     qtbot.waitUntil(lambda: window._model_pending, timeout=2000)
+    worker = window._worker
     window.candidate_panel.candidate_buttons[0].click()
     qtbot.waitUntil(lambda: lookup.confirmed_chars == ["龘"], timeout=2000)
     gate.set()
+    worker.wait(2.0)
     qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
     assert lookup.confirmed_chars == ["龘"]
+    assert window.result_panel._items
+    assert window.result_panel._items[0].confirmed_char == "龘"
+
+
+def test_candidate_selected_before_model_started_cancels_worker(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    window._query_png = b"png"
+    window._candidates = [Candidate("龘", 1.0, source="local")]
+    worker = RecognitionWorker(lookup, b"png", strokes=[[(1.0, 1.0, 0.5)]])
+    window._worker = worker
+    assert window._model_pending is False
+
+    window._on_candidate_selected("龘")
+
+    assert worker._cancelled is True
+    assert window._worker is not worker
+    qtbot.waitUntil(lambda: lookup.confirmed_chars == ["龘"], timeout=2000)
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert window.result_panel._items
+    assert window.result_panel._items[0].confirmed_char == "龘"
 
 
 def test_cancel_model_supplement_restores_query(qtbot):
@@ -1115,4 +1138,14 @@ def test_manual_model_retry_status_shows_60_seconds(qtbot):
     window._worker = worker
     window._on_model_started(worker)
     assert "60 秒" in window.statusBar().currentMessage()
+    assert window._model_pending is True
+
+
+def test_auto_model_supplement_status_shows_15_seconds(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    worker = RecognitionWorker(lookup, b"png", strokes=[[(1.0, 1.0, 0.5)]])
+    window._worker = worker
+    window._on_model_started(worker)
+    assert "15 秒" in window.statusBar().currentMessage()
     assert window._model_pending is True
