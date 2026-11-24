@@ -41,12 +41,14 @@ class MainWindow(QMainWindow):
         parent: QWidget | None = None,
         *,
         local_recognizer: Any | None = None,
+        dictionary: Any | None = None,
     ) -> None:
         super().__init__(parent)
         self.settings_service = settings_service
         self.lookup_service = lookup_service
         self.notebook_service = notebook_service
         self.local_recognizer = local_recognizer
+        self.dictionary = dictionary
         self._items: list[LookupItem] = []
         self._worker: LookupWorker | RecognitionWorker | None = None
         self._query_png: bytes | None = None
@@ -128,6 +130,7 @@ class MainWindow(QMainWindow):
             LLMClient(LLMConfig(settings.base_url, settings.model, settings.api_key)),
             local_lookup=notebook_service.find_complete_row,
             local_recognizer=self.local_recognizer,
+            dictionary=self.dictionary,
         )
         self.notebook_view.notebook_service = notebook_service
         self.notebook_view.refresh()
@@ -419,15 +422,7 @@ class MainWindow(QMainWindow):
         service = self.lookup_service
         worker = LookupWorker(
             service,
-            job=lambda: [
-                LookupItem(
-                    entry=service.relookup(char, source_png),
-                    error=None,
-                    source_png=source_png,
-                    source="model",
-                    confirmed_char=char,
-                )
-            ],
+            job=lambda: [service.relookup_item(char, source_png)],
         )
         self._launch(
             worker,

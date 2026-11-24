@@ -94,9 +94,16 @@ class FakeLookup:
     def lookup_segments(self, segments):
         return [LookupItem(RareCharEntry("甲", [Reading("x", [], ["义"])], updated_at="t"), None, b"a")]
 
-    def relookup(self, char, source_png=None):
+    def relookup_item(self, char, source_png=None):
         self.relookup_calls.append(char)
-        return RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+        return LookupItem(
+            entry=entry,
+            error=None,
+            source_png=source_png,
+            source="model-unverified",
+            confirmed_char=char,
+        )
 
 
 class FakeNotebook:
@@ -407,7 +414,7 @@ def test_mixed_batch_status_reports_failures(qtbot):
     assert "完成 1 个字" in status
 
 
-def test_relookup_forces_model(qtbot):
+def test_relookup_uses_relookup_item_source(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
     draw_stroke(qtbot, window.canvas)
@@ -421,10 +428,10 @@ def test_relookup_forces_model(qtbot):
     qtbot.waitUntil(
         lambda: lookup.relookup_calls == ["乙"]
         and window.result_panel._items
-        and window.result_panel._items[0].source == "model",
+        and window.result_panel._items[0].source == "model-unverified",
         timeout=2000,
     )
-    assert window.result_panel._items[0].source == "model"
+    assert window.result_panel._items[0].source == "model-unverified"
 
 
 def test_multi_still_uses_one_shot_lookup(qtbot):
@@ -464,16 +471,36 @@ def test_rebuild_lookup_uses_saved_settings(qtbot):
     assert window.lookup_service.client.config.model == "m"
 
 
+def test_rebuild_lookup_retains_dictionary(qtbot):
+    dictionary = object()
+    window = MainWindow(
+        FakeSettings(), FakeLookup(), FakeNotebook(), dictionary=dictionary
+    )
+    qtbot.addWidget(window)
+
+    window._rebuild_lookup()
+
+    assert window.dictionary is dictionary
+    assert window.lookup_service.dictionary is dictionary
+
+
 class GatedRelookup(FakeLookup):
     def __init__(self):
         super().__init__()
         self.started = threading.Event()
         self.release = threading.Event()
 
-    def relookup(self, char, source_png=None):
+    def relookup_item(self, char, source_png=None):
         self.started.set()
         self.release.wait(2.0)
-        return RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+        return LookupItem(
+            entry=entry,
+            error=None,
+            source_png=source_png,
+            source="model-unverified",
+            confirmed_char=char,
+        )
 
 
 class GatedRetry(FakeLookup):
@@ -489,7 +516,7 @@ class GatedRetry(FakeLookup):
 
 
 class FailingRelookup(FakeLookup):
-    def relookup(self, char, source_png=None):
+    def relookup_item(self, char, source_png=None):
         raise UserFacingError("重查服务失败")
 
 

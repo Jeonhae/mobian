@@ -55,7 +55,13 @@ class FieldEditor(QPlainTextEdit):
 
 
 class ResultCard(QGroupBox):
-    _SOURCE_TEXT = {"local": "来源：本地生词本", "model": "来源：模型"}
+    _SOURCE_TEXT = {
+        "local": "来源：本地生词本",
+        "authoritative+model": "来源：权威字库 + 模型解释",
+        "authoritative": "来源：权威字库（模型解释失败）",
+        "model-unverified": "来源：模型解释（未校验）",
+        "model": "来源：模型",
+    }
 
     def __init__(self, item: LookupItem, index: int, panel: "ResultPanel") -> None:
         super().__init__(f"结果 {index + 1}")

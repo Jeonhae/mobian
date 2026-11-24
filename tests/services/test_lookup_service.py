@@ -411,6 +411,74 @@ def test_relookup_keeps_user_char_when_dictionary_char_differs(caplog):
     assert "权威字库字符" in caplog.text
 
 
+def test_relookup_item_uses_authoritative_source():
+    client = FakeClient()
+    client.explain_text = lambda char, facts: JUE_JSON
+    item = LookupService(
+        client, dictionary=FakeDictionary(jue_entry())
+    ).relookup_item("㺷", b"png")
+    assert item.ok()
+    assert item.source == "authoritative+model"
+    assert item.confirmed_char == "㺷"
+    assert item.source_png == b"png"
+    assert item.entry.readings[0].pinyin == "xù"
+    assert item.entry.readings[0].meanings == ["同珬，玉名"]
+
+
+def test_relookup_item_keeps_dictionary_when_model_fails():
+    class BrokenExplain(FakeClient):
+        def explain_text(self, char, facts):
+            raise UserFacingError("模型解释失败")
+
+    item = LookupService(
+        BrokenExplain(), dictionary=FakeDictionary(jue_entry())
+    ).relookup_item("㺷")
+    assert item.ok()
+    assert item.source == "authoritative"
+    assert item.entry.readings[0].meanings == ["jade"]
+    assert item.warning and "模型解释失败" in item.warning
+
+
+def test_relookup_item_unknown_char_marks_model_unverified():
+    dictionary = FakeDictionary(None)
+    item = LookupService(FakeClient(), dictionary=dictionary).relookup_item("甲")
+    assert item.ok()
+    assert item.source == "model-unverified"
+    assert item.confirmed_char == "甲"
+    assert dictionary.calls == ["甲"]
+
+
+def test_relookup_item_skips_local_notebook():
+    local = {"字": "甲", "拼音": "jiǎ", "现代义项": "义"}
+    item = LookupService(
+        FakeClient(),
+        local_lookup=lambda char: local,
+        dictionary=FakeDictionary(None),
+    ).relookup_item("甲")
+    assert item.source == "model-unverified"
+    assert item.row is None
+
+
+def test_relookup_item_dictionary_error_falls_back_unverified():
+    dictionary = FakeDictionary(error=UnihanDataError("bad data"))
+    item = LookupService(FakeClient(), dictionary=dictionary).relookup_item("甲")
+    assert item.ok()
+    assert item.source == "model-unverified"
+    assert item.warning
+
+
+def test_relookup_item_returns_error_item_with_confirmed_char():
+    class Broken(FakeClient):
+        def lookup_text(self, char):
+            raise UserFacingError("释义失败")
+
+    item = LookupService(Broken(), dictionary=FakeDictionary(None)).relookup_item("乙")
+    assert not item.ok()
+    assert item.error is not None
+    assert item.confirmed_char == "乙"
+    assert item.source == "model-unverified"
+
+
 class FakeLocal:
     def __init__(self, candidates=None, error=None):
         self.candidates = list(candidates or [])

@@ -386,6 +386,52 @@ class LookupService:
             warning=warning,
         )
 
+    def relookup_item(
+        self, char: str, source_png: bytes | None = None
+    ) -> LookupItem:
+        dictionary_entry, dictionary_warning = self._authoritative_lookup(char)
+        warning = dictionary_warning
+        if dictionary_warning:
+            _LOGGER.warning("权威字库查询失败，使用未校验模型解释：%s", dictionary_warning)
+        if dictionary_entry is not None:
+            entry, merge_warning, used_model = self._explain_authoritative(
+                dictionary_entry.char, dictionary_entry
+            )
+            if merge_warning:
+                _LOGGER.warning("权威字库模型解释失败：%s", merge_warning)
+            char_warning = self._dictionary_char_warning(dictionary_entry, char)
+            if char_warning:
+                _LOGGER.warning("%s", char_warning)
+            return LookupItem(
+                entry=entry.with_char(char),
+                error=None,
+                source_png=source_png,
+                source="authoritative+model" if used_model else "authoritative",
+                confirmed_char=char,
+                warning=self._combine_warnings(
+                    warning, merge_warning, char_warning
+                ),
+            )
+        try:
+            entry = self._lookup_model(char, source_png)
+        except UserFacingError as exc:
+            return LookupItem(
+                entry=None,
+                error=exc,
+                source_png=source_png,
+                source="model-unverified",
+                confirmed_char=char,
+                warning=warning,
+            )
+        return LookupItem(
+            entry=entry.with_char(char),
+            error=None,
+            source_png=source_png,
+            source="model-unverified",
+            confirmed_char=char,
+            warning=warning,
+        )
+
     def relookup(self, char: str, source_png: bytes | None = None) -> RareCharEntry:
         dictionary_entry, dictionary_warning = self._authoritative_lookup(char)
         if dictionary_warning:

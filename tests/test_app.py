@@ -1,13 +1,12 @@
 from pathlib import Path
 
 from mobian import app
+from mobian.infra.unihan import UnihanDataError
 from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.settings_service import Settings
 
 
-def test_main_injects_local_lookup(monkeypatch):
-    captured = {}
-
+def _install_fakes(monkeypatch, captured):
     class FakeQApplication:
         def __init__(self, argv):
             pass
@@ -41,10 +40,22 @@ def test_main_injects_local_lookup(monkeypatch):
     class FakeRecognizer:
         pass
 
+    class FakeDictionary:
+        def __init__(self, *args, **kwargs):
+            captured["dictionary"] = self
+
     class FakeLookupService:
-        def __init__(self, client, *, local_lookup=None, local_recognizer=None):
+        def __init__(
+            self,
+            client,
+            *,
+            local_lookup=None,
+            local_recognizer=None,
+            dictionary=None,
+        ):
             self.local_lookup = local_lookup
             self.local_recognizer = local_recognizer
+            self.dictionary = dictionary
             captured["lookup"] = self
 
     class FakeWindow:
@@ -55,8 +66,10 @@ def test_main_injects_local_lookup(monkeypatch):
             notebook_service,
             *,
             local_recognizer=None,
+            dictionary=None,
         ):
             self.local_recognizer = local_recognizer
+            self.dictionary = dictionary
             captured["window"] = self
 
         def show(self):
@@ -75,6 +88,7 @@ def test_main_injects_local_lookup(monkeypatch):
     monkeypatch.setattr(app, "LLMConfig", lambda *a, **k: object())
     monkeypatch.setattr(app, "LLMClient", lambda *a, **k: object())
     monkeypatch.setattr(app, "LookupService", FakeLookupService)
+    monkeypatch.setattr(app, "UnihanDictionary", FakeDictionary)
     monkeypatch.setattr(app, "WindowsInkRecognizer", FakeRecognizer)
     monkeypatch.setattr(app, "NotebookService", FakeNotebookService)
     monkeypatch.setattr(app, "TSVRepository", lambda *a, **k: object())
@@ -84,12 +98,22 @@ def test_main_injects_local_lookup(monkeypatch):
     monkeypatch.setattr(app, "log_timing", lambda *a, **k: None)
     monkeypatch.setenv("MOBIAN_SMOKE_TEST", "1")
 
+
+def test_main_injects_local_lookup(monkeypatch):
+    captured = {}
+    _install_fakes(monkeypatch, captured)
+
     assert app.main([]) == 0
     assert captured["lookup"].local_lookup == captured["notebook"].find_complete_row
     assert (
         captured["lookup"].local_recognizer
         is captured["window"].local_recognizer
         is not None
+    )
+    assert (
+        captured["lookup"].dictionary
+        is captured["window"].dictionary
+        is captured["dictionary"]
     )
     assert "message" not in captured
 
@@ -103,6 +127,22 @@ def test_main_injects_local_lookup(monkeypatch):
     assert captured["lookup"].local_recognizer is None
     assert captured["window"].local_recognizer is None
     assert "不可用" in captured["message"]
+
+
+def test_main_tolerates_unihan_data_error(monkeypatch):
+    captured = {}
+    _install_fakes(monkeypatch, captured)
+
+    class BrokenDictionary:
+        def __init__(self, *args, **kwargs):
+            raise UnihanDataError("bad data")
+
+    monkeypatch.setattr(app, "UnihanDictionary", BrokenDictionary)
+
+    assert app.main([]) == 0
+    assert captured["lookup"].dictionary is None
+    assert captured["window"].dictionary is None
+    assert "权威字库不可用" in captured["message"]
 
 
 def test_config_dir_uses_appdata(monkeypatch, tmp_path):

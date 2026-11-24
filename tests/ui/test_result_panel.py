@@ -40,6 +40,45 @@ def test_model_source_label(qtbot):
     assert "模型" in card.source_label.text()
 
 
+def test_result_panel_labels_authoritative_sources(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    item = LookupItem(
+        entry=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])], updated_at="t"),
+        error=None,
+        source_png=None,
+        source="authoritative+model",
+    )
+    panel.set_items([item])
+    assert "权威字库 + 模型解释" in panel._cards[0].source_label.text()
+
+
+def test_result_panel_labels_authoritative_without_model(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    item = LookupItem(
+        entry=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])], updated_at="t"),
+        error=None,
+        source_png=None,
+        source="authoritative",
+    )
+    panel.set_items([item])
+    assert "权威字库（模型解释失败）" in panel._cards[0].source_label.text()
+
+
+def test_result_panel_labels_unverified_model(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    item = LookupItem(
+        entry=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])], updated_at="t"),
+        error=None,
+        source_png=None,
+        source="model-unverified",
+    )
+    panel.set_items([item])
+    assert "模型解释（未校验）" in panel._cards[0].source_label.text()
+
+
 def test_multi_item_without_source_has_no_label(qtbot):
     from mobian.ui.result_panel import ResultCard
 
