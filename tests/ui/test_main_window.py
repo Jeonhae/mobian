@@ -59,7 +59,7 @@ class FakeLookup:
         self.recognize_strokes = strokes
         return RecognitionResult([
             Candidate("龘", 1.0, "三个龙", source="local"),
-            Candidate("龖", 0.1),
+            Candidate("龖", 0.6, source="local"),
         ])
 
     def recognize_with_model(
@@ -67,7 +67,10 @@ class FakeLookup:
     ):
         self.model_retry_called = True
         self.model_retry_existing = existing_candidates
-        return RecognitionResult(list(existing_candidates))
+        return RecognitionResult([
+            Candidate(c.char, c.confidence, c.evidence, source="model")
+            for c in existing_candidates
+        ])
 
     def lookup_confirmed(self, char, source_png=None):
         self.confirmed_chars.append(char)
@@ -111,6 +114,7 @@ class FakeNotebook:
 def make_window(qtbot, lookup=None, notebook=None):
     window = MainWindow(FakeSettings(), lookup or FakeLookup(), notebook or FakeNotebook())
     qtbot.addWidget(window)
+    window.show()
     return window
 
 
@@ -151,13 +155,26 @@ def test_single_query_passes_strokes(qtbot):
 
 
 def test_candidate_shows_source_in_panel(qtbot):
-    window = make_window(qtbot)
+    gate = threading.Event()
+
+    class GatedLookup(FakeLookup):
+        def recognize_with_model(self, png, existing, *, timeout=None, warning=None):
+            gate.wait(2)
+            return super().recognize_with_model(
+                png, existing, timeout=timeout, warning=warning
+            )
+
+    window = make_window(qtbot, GatedLookup())
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
     qtbot.waitUntil(
         lambda: len(window.candidate_panel.candidate_buttons) == 2, timeout=2000
     )
     assert "本地识别" in window.candidate_panel.candidate_buttons[0].text()
+    assert "本地识别" in window.candidate_panel.candidate_buttons[1].text()
+    gate.set()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert "模型识别" in window.candidate_panel.candidate_buttons[0].text()
     assert "模型识别" in window.candidate_panel.candidate_buttons[1].text()
 
 
@@ -942,3 +959,49 @@ def test_recognition_worker_cancel_after_local_skips_final(qtbot):
     gate.set()
     qtbot.waitUntil(lambda: finished == [True], timeout=2000)
     assert finals == []
+
+
+def test_local_candidates_visible_while_model_pending(qtbot):
+    gate = threading.Event()
+
+    class SlowLookup(FakeLookup):
+        def recognize_with_model(self, png, existing, *, timeout=None, warning=None):
+            self.model_retry_called = True
+            gate.wait(2)
+            return RecognitionResult(existing)
+
+    lookup = SlowLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: len(window.candidate_panel.candidate_buttons) == 2,
+        timeout=2000,
+    )
+    assert "模型补充中" in window.statusBar().currentMessage()
+    assert window.candidate_panel.candidate_buttons[0].isEnabled()
+    gate.set()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+
+
+def test_local_empty_shows_model_pending_status(qtbot):
+    gate = threading.Event()
+
+    class EmptyLookup(FakeLookup):
+        def recognize_local(self, strokes=None):
+            return RecognitionResult([])
+
+        def recognize_with_model(self, png, existing, *, timeout=None, warning=None):
+            gate.wait(2)
+            return RecognitionResult([])
+
+    window = make_window(qtbot, EmptyLookup())
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: "模型识别中" in window.statusBar().currentMessage(),
+        timeout=2000,
+    )
+    assert window.candidate_panel.isVisible()
+    gate.set()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)

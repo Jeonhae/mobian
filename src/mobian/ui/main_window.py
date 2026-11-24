@@ -52,6 +52,7 @@ class MainWindow(QMainWindow):
         self._query_png: bytes | None = None
         self._query_strokes: list[Stroke] | None = None
         self._candidates: list[Candidate] = []
+        self._model_pending = False
         self.setWindowTitle("mobian 生僻字查询")
         self.resize(900, 700)
 
@@ -177,6 +178,12 @@ class MainWindow(QMainWindow):
 
     def _launch_recognition(self, worker: RecognitionWorker, png: bytes) -> None:
         self._query_png = png
+        worker.localCandidatesReady.connect(
+            lambda result, w=worker: self._on_local_candidates(w, result)
+        )
+        worker.modelStarted.connect(
+            lambda w=worker: self._on_model_started(w)
+        )
         worker.candidatesReady.connect(
             lambda result, w=worker: self._on_candidates(w, result)
         )
@@ -191,9 +198,37 @@ class MainWindow(QMainWindow):
         self.candidate_panel.set_busy(True)
         worker.start()
 
+    def _on_local_candidates(self, worker: RecognitionWorker, result: Any) -> None:
+        if worker is not self._worker:
+            return
+        self._items = []
+        self._candidates = list(result.candidates)
+        self.result_panel.set_items([])
+        self.candidate_panel.set_candidates(result.candidates)
+        self.candidate_panel.setVisible(True)
+        self.candidate_panel.set_busy(False)
+        if result.warning:
+            self.statusBar().showMessage(result.warning)
+        elif result.candidates:
+            self.statusBar().showMessage("本地候选已显示，等待模型补充…")
+        else:
+            self.statusBar().showMessage("本地无候选，模型识别中…")
+
+    def _on_model_started(self, worker: RecognitionWorker) -> None:
+        if worker is not self._worker:
+            return
+        self._model_pending = True
+        self.candidate_panel.set_model_pending(True)
+        if self._candidates:
+            self.statusBar().showMessage("本地候选已显示，模型补充中（最长 15 秒）")
+        else:
+            self.statusBar().showMessage("模型识别中（最长 15 秒）")
+
     def _on_candidates(self, worker: RecognitionWorker, result: Any) -> None:
         if worker is not self._worker:
             return
+        self._model_pending = False
+        self.candidate_panel.set_model_pending(False)
         self._items = []
         self._candidates = list(result.candidates)
         self.result_panel.set_items([])
