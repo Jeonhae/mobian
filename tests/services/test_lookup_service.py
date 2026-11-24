@@ -23,13 +23,15 @@ class FakeClient:
         self.seen = []
         self.hint_calls = []
         self.recognize_seen = []
+        self.recognize_timeouts = []
 
     def lookup_image(self, png):
         self.seen.append(png)
         return self.replies.pop(0)
 
-    def recognize_image(self, png):
+    def recognize_image(self, png, timeout=None):
         self.recognize_seen.append(png)
+        self.recognize_timeouts.append(timeout)
         return '{"candidates":[{"char":"龘","confidence":0.9},{"char":"龖","confidence":0.1}]}'
 
     def lookup_text(self, char):
@@ -303,7 +305,7 @@ def test_vlm_failure_keeps_local_candidates():
     local = FakeLocal([local_candidate("甲"), local_candidate("乙")])
 
     class Broken(FakeClient):
-        def recognize_image(self, png):
+        def recognize_image(self, png, timeout=None):
             raise UserFacingError("模型失败")
 
     service = LookupService(Broken(), local_recognizer=local, prepare=lambda p: p)
@@ -316,7 +318,7 @@ def test_vlm_failure_without_local_raises():
     local = FakeLocal([])
 
     class Broken(FakeClient):
-        def recognize_image(self, png):
+        def recognize_image(self, png, timeout=None):
             raise UserFacingError("模型失败")
 
     service = LookupService(Broken(), local_recognizer=local, prepare=lambda p: p)
@@ -335,11 +337,72 @@ def test_recognize_with_model_failure_keeps_existing():
     existing = [local_candidate("甲")]
 
     class Broken(FakeClient):
-        def recognize_image(self, png):
+        def recognize_image(self, png, timeout=None):
             raise UserFacingError("模型失败")
 
     service = LookupService(Broken(), prepare=lambda p: p)
     result = service.recognize_with_model(b"png", existing)
     assert [c.char for c in result.candidates] == ["甲"]
     assert result.warning
+
+
+def test_recognize_local_returns_candidates_without_model():
+    local = FakeLocal([local_candidate("甲"), local_candidate("乙")])
+    client = FakeClient()
+    service = LookupService(client, local_recognizer=local, prepare=lambda p: p)
+    result = service.recognize_local([[(1.0, 1.0, 0.5)]])
+    assert [c.char for c in result.candidates] == ["甲", "乙"]
+    assert client.recognize_seen == []
+
+
+def test_recognize_local_warns_without_model_when_unavailable():
+    local = FakeLocal(error=LocalRecognizerUnavailable("未安装中文手写语言包"))
+    client = FakeClient()
+    service = LookupService(client, local_recognizer=local, prepare=lambda p: p)
+    result = service.recognize_local([[(1.0, 1.0, 0.5)]])
+    assert result.candidates == []
+    assert result.warning == "未安装中文手写语言包"
+    assert client.recognize_seen == []
+
+
+def test_recognize_with_model_forwards_timeout():
+    service = LookupService(
+        FakeClient(), auto_model_timeout=15.0, prepare=lambda p: p
+    )
+    service.recognize_with_model(
+        b"png", [local_candidate("甲")], timeout=15.0
+    )
+    assert service.client.recognize_timeouts == [15.0]
+
+
+def test_recognize_with_model_timeout_keeps_existing_and_warning():
+    existing = [local_candidate("甲")]
+
+    class TimeoutClient(FakeClient):
+        def recognize_image(self, png, timeout=None):
+            raise UserFacingError("请求超时")
+
+    service = LookupService(TimeoutClient(), prepare=lambda p: p)
+    result = service.recognize_with_model(b"png", existing, timeout=15.0)
+    assert [c.char for c in result.candidates] == ["甲"]
+    assert result.warning
+
+
+def test_recognize_with_model_failure_without_existing_returns_warning():
+    class TimeoutClient(FakeClient):
+        def recognize_image(self, png, timeout=None):
+            raise UserFacingError("请求超时")
+
+    service = LookupService(TimeoutClient(), prepare=lambda p: p)
+    result = service.recognize_with_model(b"png", [], timeout=15.0)
+    assert result.candidates == []
+    assert result.warning
+
+
+def test_recognize_with_model_preserves_local_warning():
+    service = LookupService(FakeClient(), prepare=lambda p: p)
+    result = service.recognize_with_model(
+        b"png", [local_candidate("甲")], warning="本地识别不可用"
+    )
+    assert "本地识别不可用" in result.warning
 

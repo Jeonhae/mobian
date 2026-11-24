@@ -2,6 +2,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import cast
 
 from mobian.core.errors import UnsupportedContentError, UserFacingError, map_exception
 from mobian.core.models import Candidate, RareCharEntry, RecognitionResult, Stroke
@@ -12,6 +13,9 @@ from mobian.infra.llm_client import LLMClient
 from mobian.infra.timing import log_timing
 from mobian.infra.windows_ink import LocalHandwritingRecognizer
 from mobian.services.notebook_service import LocalCacheUnavailable
+
+AUTO_MODEL_TIMEOUT = 15.0
+MANUAL_MODEL_TIMEOUT = 60.0
 
 
 @dataclass
@@ -53,6 +57,8 @@ class LookupService:
         max_segments: int = 12,
         local_lookup: Callable[[str], dict[str, str] | None] = lambda _: None,
         local_recognizer: LocalHandwritingRecognizer | None = None,
+        auto_model_timeout: float = AUTO_MODEL_TIMEOUT,
+        manual_model_timeout: float = MANUAL_MODEL_TIMEOUT,
     ) -> None:
         self.client = client
         self.now = now
@@ -61,6 +67,8 @@ class LookupService:
         self.max_segments = max_segments
         self.local_lookup = local_lookup
         self.local_recognizer = local_recognizer
+        self.auto_model_timeout = auto_model_timeout
+        self.manual_model_timeout = manual_model_timeout
 
     def _prepare(self, png: bytes, *, mode: str, index: int | None = None) -> bytes:
         started = time.perf_counter()
@@ -132,16 +140,44 @@ class LookupService:
         except Exception:
             return [], "本地手写识别失败"
 
-    def _model_recognize(self, png: bytes) -> RecognitionResult:
+    def _model_recognize(
+        self, png: bytes, *, timeout: float | None = None
+    ) -> RecognitionResult:
         prepared = self._prepare(png, mode="recognize")
-        return self._parse_candidates(self.client.recognize_image(prepared))
+        if timeout is None:
+            return self._parse_candidates(self.client.recognize_image(prepared))
+        timed_recognize = cast(Callable[..., str], self.client.recognize_image)
+        return self._parse_candidates(timed_recognize(prepared, timeout=timeout))
+
+    @staticmethod
+    def _combine_warnings(*warnings: str | None) -> str | None:
+        combined: list[str] = []
+        for warning in warnings:
+            if warning and warning not in combined:
+                combined.append(warning)
+        return "；".join(combined) if combined else None
+
+    def recognize_local(
+        self, strokes: Sequence[Stroke] | None
+    ) -> RecognitionResult:
+        started = time.perf_counter()
+        candidates, warning = self._local_recognize(strokes)
+        log_timing(
+            "local_recognize",
+            (time.perf_counter() - started) * 1000,
+            candidates=len(candidates),
+            warned=bool(warning),
+        )
+        return RecognitionResult(candidates, warning=warning)
 
     def recognize_single(
         self,
         png: bytes,
         strokes: Sequence[Stroke] | None = None,
     ) -> RecognitionResult:
-        local, warning = self._local_recognize(strokes)
+        local_result = self.recognize_local(strokes)
+        local = local_result.candidates
+        warning = local_result.warning
         if len(local) == 1:
             return RecognitionResult(local, warning=warning)
         try:
@@ -149,7 +185,9 @@ class LookupService:
         except Exception as exc:
             mapped = exc if isinstance(exc, UserFacingError) else map_exception(exc)
             if local:
-                return RecognitionResult(local, warning=mapped.message)
+                return RecognitionResult(
+                    local, warning=self._combine_warnings(warning, mapped.message)
+                )
             if mapped is exc:
                 raise
             raise mapped from exc
@@ -162,18 +200,21 @@ class LookupService:
         self,
         png: bytes,
         existing_candidates: list[Candidate],
+        *,
+        timeout: float | None = None,
+        warning: str | None = None,
     ) -> RecognitionResult:
         try:
-            model = self._model_recognize(png)
+            model = self._model_recognize(png, timeout=timeout)
         except Exception as exc:
             mapped = exc if isinstance(exc, UserFacingError) else map_exception(exc)
-            if existing_candidates:
-                return RecognitionResult(existing_candidates, warning=mapped.message)
-            if mapped is exc:
-                raise
-            raise mapped from exc
+            return RecognitionResult(
+                list(existing_candidates),
+                warning=self._combine_warnings(warning, mapped.message),
+            )
         return RecognitionResult(
-            merge_candidates(existing_candidates, model.candidates)
+            merge_candidates(existing_candidates, model.candidates),
+            warning=self._combine_warnings(warning, model.warning),
         )
 
     def segment(self, png: bytes) -> SegmentationResult:
