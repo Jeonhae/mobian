@@ -20,6 +20,7 @@ class CandidatePanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._busy = False
+        self._model_pending = False
         self.candidate_buttons: list[QPushButton] = []
 
         layout = QVBoxLayout(self)
@@ -75,6 +76,15 @@ class CandidatePanel(QWidget):
         self.manual_input.setEnabled(not busy)
         self.manual_button.setEnabled(not busy)
         self.model_button.setEnabled(not busy)
+
+    def set_model_pending(self, pending: bool) -> None:
+        self._model_pending = pending
+        if pending:
+            self.model_button.setText("取消模型补充")
+            self.model_button.setToolTip("停止等待后台模型结果")
+        else:
+            self.model_button.setText("模型再找找")
+            self.model_button.setToolTip("在现有候选基础上让模型再找找")
 
     def clear(self) -> None:
         self._clear_candidates()

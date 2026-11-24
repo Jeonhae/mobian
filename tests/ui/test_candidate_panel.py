@@ -91,3 +91,32 @@ def test_clear_resets_candidates_and_manual_input(qtbot):
     assert panel.candidate_buttons == []
     assert panel.manual_input.text() == ""
     assert panel.error_label.text() == ""
+
+
+def test_model_pending_changes_button_and_keeps_candidates_enabled(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_candidates([Candidate("龘", 1.0, source="local")])
+    panel.set_model_pending(True)
+    assert panel.model_button.text() == "取消模型补充"
+    assert panel.candidate_buttons[0].isEnabled()
+    with qtbot.waitSignal(panel.modelRequested, timeout=1000):
+        panel.model_button.click()
+
+
+def test_model_pending_false_restores_button(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_model_pending(True)
+    panel.set_model_pending(False)
+    assert panel.model_button.text() == "模型再找找"
+
+
+def test_model_pending_does_not_reenable_busy_controls(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_candidates([Candidate("龘", 0.8)])
+    panel.set_busy(True)
+    panel.set_model_pending(True)
+    assert not panel.model_button.isEnabled()
+    assert not panel.candidate_buttons[0].isEnabled()
