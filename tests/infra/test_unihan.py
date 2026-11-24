@@ -1,0 +1,133 @@
+import gzip
+import json
+from pathlib import Path
+
+import pytest
+
+from mobian.infra.unihan import UnihanDataError, UnihanDictionary
+
+
+def write_data(path: Path, entries=None, meta=None):
+    payload = {
+        "meta": (
+            {"source": "Unihan", "source_version": "test"} if meta is None else meta
+        ),
+        "entries": (
+            {
+                "㺷": {
+                    "char": "㺷",
+                    "readings": ["xù"],
+                    "definitions": ["(same as 珬) a kind of jade"],
+                    "total_strokes": 9,
+                    "radical_stroke": "96.4-6",
+                }
+            }
+            if entries is None
+            else entries
+        ),
+    }
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False)
+
+
+def write_raw_gzip(path: Path, text: str) -> None:
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        f.write(text)
+
+
+def test_lookup_returns_entry(tmp_path):
+    path = tmp_path / "unihan.json.gz"
+    write_data(path)
+    entry = UnihanDictionary(data_path=path).lookup("㺷")
+    assert entry is not None
+    assert entry.readings == ("xù",)
+    assert entry.source_version == "test"
+
+
+def test_lookup_unknown_char_returns_none(tmp_path):
+    path = tmp_path / "unihan.json.gz"
+    write_data(path)
+    assert UnihanDictionary(data_path=path).lookup("甲") is None
+
+
+def test_missing_data_raises_unihan_data_error(tmp_path):
+    with pytest.raises(UnihanDataError):
+        UnihanDictionary(data_path=tmp_path / "missing.json.gz").lookup("㺷")
+
+
+def test_bad_entries_are_skipped_without_breaking_good_ones(tmp_path):
+    path = tmp_path / "unihan.json.gz"
+    write_data(
+        path,
+        entries={
+            "㺷": {
+                "char": "㺷",
+                "readings": ["xù"],
+                "definitions": ["(same as 珬) a kind of jade"],
+                "total_strokes": 9,
+                "radical_stroke": "96.4-6",
+            },
+            "甲乙": {
+                "char": "甲乙",
+                "readings": ["jiǎ"],
+                "definitions": ["multi-character key"],
+            },
+            "坏": {"char": "坏", "readings": [], "definitions": ["empty readings"]},
+            "空": {"char": "空", "readings": ["kōng"], "definitions": []},
+            "型": {"char": "型", "readings": "xíng", "definitions": ["wrong type"]},
+            "笔": {
+                "char": "笔",
+                "readings": ["bǐ"],
+                "definitions": ["wrong stroke type"],
+                "total_strokes": "9",
+            },
+            "负": {
+                "char": "负",
+                "readings": ["fù"],
+                "definitions": ["non-positive strokes"],
+                "total_strokes": 0,
+            },
+        },
+    )
+
+    dictionary = UnihanDictionary(data_path=path)
+
+    assert dictionary.lookup("㺷") is not None
+    for char in ("甲乙", "坏", "空", "型", "笔", "负"):
+        assert dictionary.lookup(char) is None
+
+
+def test_corrupt_json_raises_unihan_data_error(tmp_path):
+    path = tmp_path / "unihan.json.gz"
+    write_raw_gzip(path, "not json")
+    with pytest.raises(UnihanDataError):
+        UnihanDictionary(data_path=path).lookup("㺷")
+
+
+def test_invalid_meta_shape_raises_unihan_data_error(tmp_path):
+    path = tmp_path / "unihan.json.gz"
+    write_data(path, entries={"㺷": {"char": "㺷"}}, meta=[])
+    with pytest.raises(UnihanDataError):
+        UnihanDictionary(data_path=path).lookup("㺷")
+
+
+def test_invalid_entries_shape_raises_unihan_data_error(tmp_path):
+    path = tmp_path / "unihan.json.gz"
+    write_data(path, entries=[])
+    with pytest.raises(UnihanDataError):
+        UnihanDictionary(data_path=path).lookup("㺷")
+
+
+def test_non_object_top_level_raises_unihan_data_error(tmp_path):
+    path = tmp_path / "unihan.json.gz"
+    write_raw_gzip(path, json.dumps(["not", "an", "object"]))
+    with pytest.raises(UnihanDataError):
+        UnihanDictionary(data_path=path).lookup("㺷")
+
+
+def test_construction_is_lazy(tmp_path):
+    dictionary = UnihanDictionary(data_path=tmp_path / "missing.json.gz")
+    assert dictionary.lookup("") is None
+    assert dictionary.lookup("甲乙") is None
+    with pytest.raises(UnihanDataError):
+        dictionary.lookup("㺷")

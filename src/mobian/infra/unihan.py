@@ -1,0 +1,121 @@
+import gzip
+import json
+import logging
+from importlib import resources
+from pathlib import Path
+
+from mobian.core.dictionary import DictionaryEntry
+
+_LOGGER = logging.getLogger("mobian.unihan")
+_DEFAULT_DATA_RESOURCE = "data/unihan.json.gz"
+
+
+class UnihanDataError(RuntimeError):
+    pass
+
+
+class UnihanDictionary:
+    def __init__(self, data_path: Path | None = None) -> None:
+        self._data_path = data_path
+        self._entries: dict[str, DictionaryEntry] | None = None
+
+    def lookup(self, char: str) -> DictionaryEntry | None:
+        if not isinstance(char, str) or len(char) != 1:
+            return None
+        return self._ensure_loaded().get(char)
+
+    def _ensure_loaded(self) -> dict[str, DictionaryEntry]:
+        if self._entries is None:
+            self._entries = self._load()
+        return self._entries
+
+    def _read_bytes(self) -> bytes:
+        if self._data_path is None:
+            resource = resources.files("mobian").joinpath(_DEFAULT_DATA_RESOURCE)
+            try:
+                return resource.read_bytes()
+            except (OSError, ModuleNotFoundError) as exc:
+                raise UnihanDataError("无法读取内置 Unihan 数据文件") from exc
+        try:
+            return self._data_path.read_bytes()
+        except OSError as exc:
+            raise UnihanDataError(f"无法读取 Unihan 数据文件：{self._data_path}") from exc
+
+    def _load(self) -> dict[str, DictionaryEntry]:
+        raw = self._read_bytes()
+        try:
+            payload = json.loads(gzip.decompress(raw).decode("utf-8"))
+        except (OSError, EOFError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise UnihanDataError("Unihan 数据文件无法解析") from exc
+        if not isinstance(payload, dict):
+            raise UnihanDataError("Unihan 数据顶层必须是对象")
+        meta = payload.get("meta")
+        entries_data = payload.get("entries")
+        if not isinstance(meta, dict) or not isinstance(entries_data, dict):
+            raise UnihanDataError("Unihan 数据缺少有效的 meta 或 entries")
+        source = meta.get("source", "Unihan")
+        source_version = meta.get("source_version", "")
+        if not isinstance(source, str) or not isinstance(source_version, str):
+            raise UnihanDataError("Unihan meta 字段类型无效")
+
+        entries: dict[str, DictionaryEntry] = {}
+        for key, record in entries_data.items():
+            entry = self._parse_entry(
+                key, record, source=source, source_version=source_version
+            )
+            if entry is not None:
+                entries[entry.char] = entry
+        return entries
+
+    def _parse_entry(
+        self,
+        key: object,
+        record: object,
+        *,
+        source: str,
+        source_version: str,
+    ) -> DictionaryEntry | None:
+        if not isinstance(key, str) or len(key) != 1:
+            _LOGGER.warning("跳过无效的 Unihan 记录键：%r", key)
+            return None
+        if not isinstance(record, dict):
+            _LOGGER.warning("跳过无效的 Unihan 记录：%r", key)
+            return None
+        char = record.get("char", key)
+        if not isinstance(char, str) or len(char) != 1 or char != key:
+            _LOGGER.warning("跳过字符不一致的 Unihan 记录：%r", key)
+            return None
+        readings = _string_tuple(record.get("readings"))
+        definitions = _string_tuple(record.get("definitions"))
+        if not readings or not definitions:
+            _LOGGER.warning("跳过缺少读音或释义的 Unihan 记录：%r", char)
+            return None
+        total_strokes = record.get("total_strokes")
+        if total_strokes is not None and (
+            isinstance(total_strokes, bool) or not isinstance(total_strokes, int)
+        ):
+            _LOGGER.warning("跳过笔画类型无效的 Unihan 记录：%r", char)
+            return None
+        radical_stroke = record.get("radical_stroke")
+        if radical_stroke is not None and not isinstance(radical_stroke, str):
+            _LOGGER.warning("跳过部首笔画类型无效的 Unihan 记录：%r", char)
+            return None
+        try:
+            return DictionaryEntry(
+                char=char,
+                readings=readings,
+                definitions=definitions,
+                total_strokes=total_strokes,
+                radical_stroke=radical_stroke,
+                source=source,
+                source_version=source_version,
+            )
+        except ValueError as exc:
+            _LOGGER.warning("跳过无效的 Unihan 记录 %r：%s", char, exc)
+            return None
+
+
+def _string_tuple(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        return ()
+    return tuple(item for item in value if item.strip())
