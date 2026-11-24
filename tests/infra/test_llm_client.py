@@ -131,6 +131,17 @@ def test_recognize_image_sends_image_and_recognition_prompt():
     assert any(part["type"] == "image_url" for part in content)
 
 
+def test_recognize_image_uses_given_timeout():
+    seen = {}
+
+    def handler(request):
+        seen["timeout"] = request.extensions["timeout"]
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    make_client(handler).recognize_image(PNG, timeout=15.0)
+    assert seen["timeout"]["read"] == 15.0
+
+
 def test_lookup_text_uses_text_prompt_not_vision_prompt():
     seen = {}
 

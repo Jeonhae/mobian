@@ -2,7 +2,6 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import cast
 
 from mobian.core.errors import UnsupportedContentError, UserFacingError, map_exception
 from mobian.core.models import Candidate, RareCharEntry, RecognitionResult, Stroke
@@ -144,10 +143,9 @@ class LookupService:
         self, png: bytes, *, timeout: float | None = None
     ) -> RecognitionResult:
         prepared = self._prepare(png, mode="recognize")
-        if timeout is None:
-            return self._parse_candidates(self.client.recognize_image(prepared))
-        timed_recognize = cast(Callable[..., str], self.client.recognize_image)
-        return self._parse_candidates(timed_recognize(prepared, timeout=timeout))
+        return self._parse_candidates(
+            self.client.recognize_image(prepared, timeout=timeout)
+        )
 
     @staticmethod
     def _combine_warnings(*warnings: str | None) -> str | None:

@@ -137,7 +137,7 @@ class LLMClient:
         ]
         return self._post(messages, image_bytes=len(png))
 
-    def recognize_image(self, png: bytes) -> str:
+    def recognize_image(self, png: bytes, *, timeout: float | None = None) -> str:
         data_url = "data:image/png;base64," + base64.b64encode(png).decode()
         messages: list[dict] = [
             {"role": "system", "content": RECOGNITION_SYSTEM_PROMPT},
@@ -149,7 +149,7 @@ class LLMClient:
                 ],
             },
         ]
-        return self._post(messages, image_bytes=len(png))
+        return self._post(messages, timeout=timeout, image_bytes=len(png))
 
     def lookup_text(self, char: str) -> str:
         messages: list[dict] = [

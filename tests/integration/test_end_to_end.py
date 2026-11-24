@@ -165,7 +165,7 @@ class FakeLocal:
 
 def test_windows_ink_unique_candidate_skips_vlm():
     class NoVLM:
-        def recognize_image(self, png):
+        def recognize_image(self, png, timeout=None):
             raise AssertionError("unique local candidate must not call VLM")
 
     lookup = LookupService(
