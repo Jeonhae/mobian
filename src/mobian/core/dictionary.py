@@ -1,3 +1,4 @@
+import unicodedata
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -40,25 +41,29 @@ class AuthoritativeDictionary(Protocol):
         ...
 
 
+def _normalize_pinyin(value: str) -> str:
+    return unicodedata.normalize("NFC", value).strip()
+
+
 def merge_dictionary_explanation(
     entry: DictionaryEntry,
     explanation: RareCharEntry,
 ) -> tuple[RareCharEntry, str | None, bool]:
     allowed_readings: list[str] = []
     for dictionary_reading in entry.readings:
-        normalized = dictionary_reading.strip()
+        normalized = _normalize_pinyin(dictionary_reading)
         if normalized not in allowed_readings:
             allowed_readings.append(normalized)
     allowed = set(allowed_readings)
 
     model_readings: dict[str, Reading] = {}
-    dropped: list[str] = []
+    rejected: list[str] = []
     for model_reading in explanation.readings:
-        normalized = model_reading.pinyin.strip()
+        normalized = _normalize_pinyin(model_reading.pinyin)
         if normalized in allowed:
             model_readings.setdefault(normalized, model_reading)
-        elif normalized not in dropped:
-            dropped.append(normalized)
+        elif normalized not in rejected:
+            rejected.append(normalized)
 
     used_model = False
     merged_readings: list[Reading] = []
@@ -77,13 +82,27 @@ def merge_dictionary_explanation(
             Reading(pinyin=pinyin, homophones=homophones, meanings=meanings)
         )
 
-    warning = "模型读音与字库不一致，已采用字库" if dropped else None
+    proper_name_reading = ""
+    if explanation.proper_name_reading.strip():
+        normalized_proper = _normalize_pinyin(explanation.proper_name_reading)
+        if normalized_proper in allowed:
+            proper_name_reading = normalized_proper
+            used_model = True
+        elif normalized_proper not in rejected:
+            rejected.append(normalized_proper)
+
+    examples = list(explanation.examples)
+    variants = list(explanation.variants)
+    if examples or variants:
+        used_model = True
+
+    warning = "模型读音与字库不一致，已采用字库" if rejected else None
     merged = RareCharEntry(
         char=entry.char,
         readings=merged_readings,
-        examples=list(explanation.examples),
-        variants=list(explanation.variants),
-        proper_name_reading=explanation.proper_name_reading,
+        examples=examples,
+        variants=variants,
+        proper_name_reading=proper_name_reading,
         updated_at=explanation.updated_at,
     )
     return merged, warning, used_model
