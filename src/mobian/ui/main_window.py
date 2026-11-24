@@ -48,7 +48,11 @@ class MainWindow(QMainWindow):
         self.lookup_service = lookup_service
         self.notebook_service = notebook_service
         self.local_recognizer = local_recognizer
-        self.dictionary = dictionary
+        self.dictionary = (
+            dictionary
+            if dictionary is not None
+            else getattr(lookup_service, "dictionary", None)
+        )
         self._items: list[LookupItem] = []
         self._worker: LookupWorker | RecognitionWorker | None = None
         self._query_png: bytes | None = None
@@ -358,8 +362,16 @@ class MainWindow(QMainWindow):
     def _on_item_replaced(self, index: int, items: list[LookupItem], message: str) -> None:
         if not items or not 0 <= index < len(self._items):
             return
-        self._items[index] = items[0]
-        self.result_panel.replace_item(index, items[0])
+        item = items[0]
+        self._items[index] = item
+        self.result_panel.replace_item(index, item)
+        if not item.ok():
+            error_message = getattr(item.error, "message", None) or "查询失败"
+            self.statusBar().showMessage(f"{message}失败：{error_message}")
+            return
+        if item.warning:
+            self.statusBar().showMessage(item.warning)
+            return
         self.statusBar().showMessage(message)
 
     def _show_failure(self, title: str, error: Any) -> None:

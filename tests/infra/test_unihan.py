@@ -187,3 +187,17 @@ def test_construction_is_lazy(tmp_path):
     assert dictionary.lookup("甲乙") is None
     with pytest.raises(UnihanDataError):
         dictionary.lookup("㺷")
+
+
+def test_ensure_loaded_loads_entries(tmp_path):
+    path = tmp_path / "unihan.json.gz"
+    write_data(path)
+    dictionary = UnihanDictionary(data_path=path)
+    dictionary.ensure_loaded()
+    assert dictionary.lookup("㺷") is not None
+
+
+def test_ensure_loaded_raises_for_missing_data(tmp_path):
+    dictionary = UnihanDictionary(data_path=tmp_path / "missing.json.gz")
+    with pytest.raises(UnihanDataError):
+        dictionary.ensure_loaded()

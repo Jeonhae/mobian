@@ -80,7 +80,7 @@ class FakeLookup:
                               source="local", row=LOCAL_ROW, confirmed_char=char)
         entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
         return LookupItem(entry=entry, error=None, source_png=source_png,
-                          source="model", confirmed_char=char)
+                          source="model-unverified", confirmed_char=char)
 
     def lookup_multi(self, png):
         self.multi_calls += 1
@@ -484,6 +484,26 @@ def test_rebuild_lookup_retains_dictionary(qtbot):
     assert window.lookup_service.dictionary is dictionary
 
 
+def test_window_inherits_dictionary_from_lookup_service(qtbot):
+    lookup = FakeLookup()
+    dictionary = object()
+    lookup.dictionary = dictionary
+    window = MainWindow(FakeSettings(), lookup, FakeNotebook())
+    qtbot.addWidget(window)
+    assert window.dictionary is dictionary
+
+
+def test_explicit_dictionary_overrides_service_dictionary(qtbot):
+    lookup = FakeLookup()
+    lookup.dictionary = object()
+    explicit = object()
+    window = MainWindow(
+        FakeSettings(), lookup, FakeNotebook(), dictionary=explicit
+    )
+    qtbot.addWidget(window)
+    assert window.dictionary is explicit
+
+
 class GatedRelookup(FakeLookup):
     def __init__(self):
         super().__init__()
@@ -651,6 +671,95 @@ def test_relookup_failure_surfaces_warning(qtbot, monkeypatch):
     assert "重查服务失败" in warnings[0][2]
     qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
     assert window.query_button.isEnabled()
+
+
+class ErrorRelookup(FakeLookup):
+    def relookup_item(self, char, source_png=None):
+        self.relookup_calls.append(char)
+        return LookupItem(
+            entry=None,
+            error=UserFacingError("重查接口失败"),
+            source_png=source_png,
+            source="model-unverified",
+            confirmed_char=char,
+        )
+
+
+class WarningRelookup(FakeLookup):
+    def relookup_item(self, char, source_png=None):
+        self.relookup_calls.append(char)
+        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+        return LookupItem(
+            entry=entry,
+            error=None,
+            source_png=source_png,
+            source="authoritative+model",
+            confirmed_char=char,
+            warning="权威字库字符为 甲，已保留 乙",
+        )
+
+
+class ErrorRetry(FakeLookup):
+    def lookup_confirmed(self, char, source_png=None):
+        return LookupItem(
+            entry=None,
+            error=UserFacingError("重试接口失败"),
+            source_png=source_png,
+            source="model-unverified",
+            confirmed_char=char,
+        )
+
+
+def test_relookup_error_item_reports_failure_status(qtbot):
+    lookup = ErrorRelookup()
+    window = make_window(qtbot, lookup)
+    window._items = [make_item()]
+    window.result_panel.set_items(window._items)
+    window.result_panel.set_edited_char(0, "乙")
+
+    window.result_panel.request_relookup(0)
+
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    status = window.statusBar().currentMessage()
+    assert "重查失败" in status
+    assert "重查接口失败" in status
+    assert not window._items[0].ok()
+    assert lookup.relookup_calls == ["乙"]
+
+
+def test_relookup_warning_item_is_surfaced(qtbot):
+    lookup = WarningRelookup()
+    window = make_window(qtbot, lookup)
+    window._items = [make_item()]
+    window.result_panel.set_items(window._items)
+    window.result_panel.set_edited_char(0, "乙")
+
+    window.result_panel.request_relookup(0)
+
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert window.statusBar().currentMessage() == "权威字库字符为 甲，已保留 乙"
+
+
+def test_retry_error_item_reports_failure_status(qtbot):
+    lookup = ErrorRetry()
+    window = make_window(qtbot, lookup)
+    window._items = [
+        LookupItem(
+            entry=None,
+            error=UserFacingError("失败"),
+            source_png=b"png",
+            confirmed_char="甲",
+        )
+    ]
+    window.result_panel.set_items(window._items)
+
+    window.result_panel.request_retry(0)
+
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    status = window.statusBar().currentMessage()
+    assert "重试失败" in status
+    assert "重试接口失败" in status
+    assert not window._items[0].ok()
 
 
 def test_retry_failure_surfaces_warning(qtbot, monkeypatch):

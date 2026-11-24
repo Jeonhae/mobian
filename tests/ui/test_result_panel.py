@@ -31,13 +31,13 @@ def test_local_row_is_displayed_with_source_label(qtbot):
     assert panel.edited_rows()[0]["字"] == "甲"
 
 
-def test_model_source_label(qtbot):
+def test_unknown_source_falls_back_to_source_name(qtbot):
     from mobian.ui.result_panel import ResultCard
 
-    card = ResultCard(make_item(source="model"), 0, None)
+    card = ResultCard(make_item(source="legacy-model"), 0, None)
     qtbot.addWidget(card)
     assert card.source_label is not None
-    assert "模型" in card.source_label.text()
+    assert card.source_label.text() == "来源：legacy-model"
 
 
 def test_result_panel_labels_authoritative_sources(qtbot):

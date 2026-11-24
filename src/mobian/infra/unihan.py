@@ -20,6 +20,9 @@ class UnihanDictionary:
         self._data_path = data_path
         self._entries: dict[str, DictionaryEntry] | None = None
 
+    def ensure_loaded(self) -> None:
+        self._ensure_loaded()
+
     def lookup(self, char: str) -> DictionaryEntry | None:
         if not isinstance(char, str) or len(char) != 1 or not char.strip():
             return None

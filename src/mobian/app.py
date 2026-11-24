@@ -60,8 +60,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         local_recognizer = WindowsInkRecognizer()
     except LocalRecognizerUnavailable:
         local_recognizer = None
+    dictionary: UnihanDictionary | None
     try:
-        dictionary: UnihanDictionary | None = UnihanDictionary()
+        dictionary = UnihanDictionary()
+        dictionary.ensure_loaded()
     except UnihanDataError:
         dictionary = None
     lookup_service = LookupService(
@@ -77,10 +79,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         local_recognizer=local_recognizer,
         dictionary=dictionary,
     )
+    warnings: list[str] = []
     if local_recognizer is None and settings_service.is_configured():
-        window.statusBar().showMessage("Windows 手写识别不可用，将仅使用模型识别")
+        warnings.append("Windows 手写识别不可用，将仅使用模型识别")
     if dictionary is None:
-        window.statusBar().showMessage(DICTIONARY_UNAVAILABLE_WARNING)
+        warnings.append(DICTIONARY_UNAVAILABLE_WARNING)
+    if warnings:
+        window.statusBar().showMessage("；".join(warnings))
     window.show()
 
     if os.environ.get("MOBIAN_SMOKE_TEST") == "1":

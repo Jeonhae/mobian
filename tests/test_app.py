@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from mobian import app
-from mobian.infra.unihan import UnihanDataError
+from mobian.infra.unihan import UnihanDataError, UnihanDictionary
 from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.settings_service import Settings
 
@@ -43,6 +43,9 @@ def _install_fakes(monkeypatch, captured):
     class FakeDictionary:
         def __init__(self, *args, **kwargs):
             captured["dictionary"] = self
+
+        def ensure_loaded(self):
+            captured["dictionary_loaded"] = True
 
     class FakeLookupService:
         def __init__(
@@ -115,6 +118,7 @@ def test_main_injects_local_lookup(monkeypatch):
         is captured["window"].dictionary
         is captured["dictionary"]
     )
+    assert captured["dictionary_loaded"] is True
     assert "message" not in captured
 
     class UnavailableRecognizer:
@@ -143,6 +147,42 @@ def test_main_tolerates_unihan_data_error(monkeypatch):
     assert captured["lookup"].dictionary is None
     assert captured["window"].dictionary is None
     assert "权威字库不可用" in captured["message"]
+
+
+def test_main_tolerates_missing_unihan_data(monkeypatch, tmp_path):
+    captured = {}
+    _install_fakes(monkeypatch, captured)
+    missing = tmp_path / "missing.json.gz"
+    monkeypatch.setattr(
+        app, "UnihanDictionary", lambda: UnihanDictionary(data_path=missing)
+    )
+
+    assert app.main([]) == 0
+    assert not missing.exists()
+    assert captured["lookup"].dictionary is None
+    assert captured["window"].dictionary is None
+    assert "权威字库不可用" in captured["message"]
+
+
+def test_main_combines_startup_warnings(monkeypatch):
+    captured = {}
+    _install_fakes(monkeypatch, captured)
+
+    class UnavailableRecognizer:
+        def __init__(self):
+            raise LocalRecognizerUnavailable("未安装中文手写语言包")
+
+    class BrokenDictionary:
+        def __init__(self, *args, **kwargs):
+            raise UnihanDataError("bad data")
+
+    monkeypatch.setattr(app, "WindowsInkRecognizer", UnavailableRecognizer)
+    monkeypatch.setattr(app, "UnihanDictionary", BrokenDictionary)
+
+    assert app.main([]) == 0
+    message = captured["message"]
+    assert "Windows 手写识别不可用" in message
+    assert "权威字库不可用" in message
 
 
 def test_config_dir_uses_appdata(monkeypatch, tmp_path):
