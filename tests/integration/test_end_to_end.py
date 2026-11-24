@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from mobian.core.errors import UserFacingError
 from mobian.core.models import Candidate
 from mobian.infra.llm_client import LLMClient, LLMConfig
 from mobian.infra.tsv_repository import TSVRepository
@@ -216,6 +217,54 @@ def test_windows_ink_unavailable_falls_back_to_vlm():
     assert [c.char for c in result.candidates] == ["龘", "龖"]
     assert result.warning == "未安装中文手写语言包"
     assert len(requests) == 1
+
+
+def test_local_stage_returns_before_model_is_called():
+    calls: list[float | None] = []
+
+    class BlockingClient:
+        def recognize_image(self, png, *, timeout=None):
+            calls.append(timeout)
+            raise AssertionError("local stage must not call the model")
+
+        def lookup_text(self, char):
+            raise AssertionError("not used")
+
+    local = FakeLocal(
+        [
+            Candidate("甲", 1.0, source="local"),
+            Candidate("乙", 0.6, source="local"),
+        ]
+    )
+    service = LookupService(
+        BlockingClient(), prepare=lambda p: p, local_recognizer=local
+    )
+
+    result = service.recognize_local([[(1.0, 1.0, 0.5)]])
+
+    assert [c.char for c in result.candidates] == ["甲", "乙"]
+    assert calls == []
+
+
+def test_model_timeout_keeps_existing_local_candidates():
+    class TimeoutClient:
+        def recognize_image(self, png, *, timeout=None):
+            raise UserFacingError("请求超时")
+
+        def lookup_text(self, char):
+            raise AssertionError("not used")
+
+    existing = [
+        Candidate("甲", 1.0, source="local"),
+        Candidate("乙", 0.6, source="local"),
+    ]
+    service = LookupService(TimeoutClient(), prepare=lambda p: p)
+
+    result = service.recognize_with_model(b"fake-png", existing, timeout=15.0)
+
+    assert result.candidates == existing
+    assert result.warning is not None
+    assert "请求超时" in result.warning
 
 
 def test_lookup_then_save_then_update_dedupes(tmp_path: Path):
