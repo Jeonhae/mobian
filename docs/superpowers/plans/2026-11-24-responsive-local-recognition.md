@@ -1,6 +1,6 @@
 # 本地识别渐进展示 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 让单字手写识别先展示 Windows Ink 本地候选，再在后台用 VLM 补充；自动补充严格 15 秒超时，支持取消和补充期间选择本地候选。
 
@@ -56,7 +56,7 @@
 - `recognize_with_model(png: bytes, existing_candidates: list[Candidate], *, timeout: float | None = None, warning: str | None = None) -> RecognitionResult`
 - 保留 `recognize_single(png, strokes=None) -> RecognitionResult` 的既有异常行为。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 在 `tests/services/test_lookup_service.py` 的 `FakeClient` 中把 `recognize_image` 改为接受并记录 timeout：
 
@@ -131,12 +131,12 @@ def test_recognize_with_model_preserves_local_warning():
     assert "本地识别不可用" in result.warning
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/services/test_lookup_service.py -q`
 Expected: FAIL，`recognize_local` 不存在或 timeout 不被接受。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 在 `lookup_service.py` 增加模块常量：
 
@@ -166,12 +166,12 @@ def recognize_local(
 
 `recognize_single` 改用 `recognize_local()`，但保留其现有行为：本地唯一候选直接返回；本地无候选且模型失败时仍抛 `UserFacingError`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/services/test_lookup_service.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/services/lookup_service.py tests/services/test_lookup_service.py
@@ -189,7 +189,7 @@ git commit -m "feat: split local and model recognition stages"
 **Interfaces:**
 - `LLMClient.recognize_image(png: bytes, *, timeout: float | None = None) -> str`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 在 `tests/infra/test_llm_client.py` 追加：
 
@@ -205,21 +205,21 @@ def test_recognize_image_uses_given_timeout():
     assert seen["timeout"]["read"] == 15.0
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/infra/test_llm_client.py -q -k recognize_image`
 Expected: FAIL，`recognize_image()` 不接受 timeout。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 把 `recognize_image` 签名改为 `def recognize_image(self, png: bytes, *, timeout: float | None = None) -> str:`，在 `_post(...)` 调用中传 `timeout=timeout`。不改变现有默认调用行为。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/infra/test_llm_client.py -q -k recognize_image`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/infra/llm_client.py tests/infra/test_llm_client.py
@@ -241,7 +241,7 @@ git commit -m "feat: allow per-request recognition timeout"
 - 本地多/空候选使用 `service.recognize_with_model(..., timeout=service.auto_model_timeout, warning=local.warning)`。
 - `existing_candidates` 非空时使用 `service.manual_model_timeout`。
 
-- [ ] **Step 1: 写失败测试并更新旧 fake**
+- [x] **Step 1: 写失败测试并更新旧 fake**
 
 更新 `FakeRecognition` 和 worker 测试 fake，使它们实现 `recognize_local`/`recognize_with_model`；旧 `recognize_single` 测试 fake 可以保留但不能作为新 worker 路径。追加：
 
@@ -314,12 +314,12 @@ def test_recognition_worker_existing_candidates_uses_manual_timeout(qtbot):
 
 再增加取消测试：本地候选已发出后调用 `worker.cancel()`，释放模型 gate，断言没有最终 `candidatesReady`，但 `finished` 仍发出。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/ui/test_main_window.py -q -k recognition_worker`
 Expected: FAIL，缺少新信号或仍调用 `recognize_single`。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 增加两个信号，并重写 `_run`：
 
@@ -346,12 +346,12 @@ if not self._cancelled:
 
 `existing_candidates` 非空时代码路径：发 `modelStarted`，调用 `recognize_with_model(..., timeout=self.service.manual_model_timeout)`，发最终结果。保留 `failed`/`finished`、计时和取消检查；`finally` 始终发 `finished`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/ui/test_main_window.py -q -k recognition_worker`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/ui/worker.py tests/ui/test_main_window.py
@@ -371,7 +371,7 @@ git commit -m "feat: stream local recognition results"
 - pending 时 `model_button.text() == "取消模型补充"`，点击仍发 `modelRequested`。
 - pending 时非 busy 的候选按钮保持可点击；`set_busy(True)` 仍禁用所有控件。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_model_pending_changes_button_and_keeps_candidates_enabled(qtbot):
@@ -393,21 +393,21 @@ def test_model_pending_false_restores_button(qtbot):
     assert panel.model_button.text() == "模型再找找"
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/ui/test_candidate_panel.py -q`
 Expected: FAIL，`set_model_pending` 不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 增加 `_model_pending` 状态和 `set_model_pending`：pending 时把按钮文字改为“取消模型补充”，tooltip 改为“停止等待后台模型结果”；否则恢复“模型再找找”和原 tooltip。`set_busy` 继续统一控制 enabled；不要在 `set_model_pending` 中强制启用 busy 控件。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/ui/test_candidate_panel.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/ui/candidate_panel.py tests/ui/test_candidate_panel.py
@@ -427,7 +427,7 @@ git commit -m "feat: add model supplement pending state"
 - 连接 `RecognitionWorker.localCandidatesReady` 和 `modelStarted`。
 - 本地候选展示后 `candidate_panel.set_busy(False)`；pending 状态由 `_on_model_started` 设置。
 
-- [ ] **Step 1: 写失败测试并更新 FakeLookup**
+- [x] **Step 1: 写失败测试并更新 FakeLookup**
 
 把 `FakeLookup` 的识别入口改为：
 
@@ -494,12 +494,12 @@ def test_local_empty_shows_model_pending_status(qtbot):
     qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/ui/test_main_window.py -q -k "local_candidates or local_empty"`
 Expected: FAIL，worker 仍走 `recognize_single`，没有本地阶段信号。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 在 `_launch_recognition` 连接新信号：
 
@@ -518,12 +518,12 @@ worker.modelStarted.connect(
 
 最终 `_on_candidates` 设置 `_model_pending=False`、`candidate_panel.set_model_pending(False)`，再按现有 warning/候选数量更新状态。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/ui/test_main_window.py -q -k "local_candidates or local_empty"`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/ui/main_window.py tests/ui/test_main_window.py
@@ -544,7 +544,7 @@ git commit -m "feat: show local candidates before model"
 - pending 时 `_on_candidate_selected` 取消/忽略当前补充，再启动释义查询。
 - `_on_finished` 清理 `_model_pending` 和面板 pending 状态。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 使用带 gate 的 `SlowLookup`；在本地候选出现、模型未返回时：
 
@@ -578,12 +578,12 @@ def test_candidate_selected_during_pending_cancels_model(qtbot):
 - `test_model_timeout_warning_keeps_local`：`recognize_with_model` 返回 `RecognitionResult(existing, warning="模型补充超时")`，等待最终状态包含“超时”，候选仍为本地候选。
 - `test_cancel_without_local_keeps_manual_input`：本地空候选 pending 时取消，候选面板仍可见、手动输入可用。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/ui/test_main_window.py -q -k "pending or cancel_model or timeout_warning"`
 Expected: FAIL，选候选仍提示“请等待当前查询完成”，模型按钮仍执行补找。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 增加 `_cancel_model_supplement`：若当前 worker 是 `RecognitionWorker` 则 `cancel()`；清空 `_worker` 和 `_model_pending`；恢复 panel pending/busy、查询按钮；状态“已取消模型补充”。
 
@@ -591,12 +591,12 @@ Expected: FAIL，选候选仍提示“请等待当前查询完成”，模型按
 
 `_on_candidate_selected` 开头：若 `_model_pending` 且当前 worker 是识别 worker，调用取消并继续启动 `LookupWorker`；否则保留“请等待当前查询完成”的防并发逻辑。最终 `_on_finished` 和 `_on_candidates` 都清理 `_model_pending`/panel pending。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/ui/test_main_window.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/ui/main_window.py tests/ui/test_main_window.py
@@ -615,7 +615,7 @@ git commit -m "feat: cancel model supplement on selection"
 **Interfaces:**
 - 不新增生产接口；验证 Task 1–6 的组合行为。
 
-- [ ] **Step 1: 增加集成测试**
+- [x] **Step 1: 增加集成测试**
 
 在 `tests/integration/test_end_to_end.py` 增加一个 fake 本地识别器 + 阻塞模型客户端的测试：
 
@@ -643,7 +643,7 @@ def test_local_stage_returns_before_model_is_called():
 
 再增加模型超时测试：fake client 抛 `UserFacingError("请求超时")`，`recognize_with_model(..., timeout=15.0)` 返回现有本地候选 + warning。
 
-- [ ] **Step 2: 更新 README**
+- [x] **Step 2: 更新 README**
 
 说明：
 
@@ -653,7 +653,7 @@ def test_local_stage_returns_before_model_is_called():
 - “模型再找找”是 60 秒手动补找。
 - 多字模式不变。
 
-- [ ] **Step 3: 运行完整门禁**
+- [x] **Step 3: 运行完整门禁**
 
 Run:
 
@@ -665,7 +665,7 @@ uv run mypy src
 
 Expected: 全部通过，`mypy` 输出 `Success: no issues found`。
 
-- [ ] **Step 4: 构建并手工 smoke**
+- [x] **Step 4: 构建并手工 smoke**
 
 Run: `powershell -ExecutionPolicy Bypass -File scripts/build.ps1`
 Expected: 生成 `dist/mobian/mobian.exe`。
@@ -678,7 +678,7 @@ Expected: 生成 `dist/mobian/mobian.exe`。
 - 点“取消模型补充”应恢复查询按钮，候选保留。
 - 记录实际观察结果。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tests/integration/test_end_to_end.py README.md

@@ -1,7 +1,7 @@
 # 本地识别渐进展示设计
 
 日期：2026-11-24
-状态：待确认
+状态：已确认
 相关文档：`openspec/changes/responsive-local-recognition/`
 
 ## Intent
