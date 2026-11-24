@@ -147,7 +147,7 @@ def test_local_miss_sends_recognition_then_text_request(tmp_path: Path):
         item = lookup.lookup_confirmed(result.candidates[0].char, source_png=b"fake-png")
 
         assert item.ok()
-        assert item.source == "model"
+        assert item.source == "model-unverified"
         assert len(requests) == 2
         assert "image_url" in requests[0]
         assert "image_url" not in requests[1]

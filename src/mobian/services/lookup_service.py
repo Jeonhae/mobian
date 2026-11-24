@@ -1,8 +1,14 @@
+import logging
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
+from mobian.core.dictionary import (
+    AuthoritativeDictionary,
+    DictionaryEntry,
+    merge_dictionary_explanation,
+)
 from mobian.core.errors import UnsupportedContentError, UserFacingError, map_exception
 from mobian.core.models import Candidate, RareCharEntry, RecognitionResult, Stroke
 from mobian.core.recognition import merge_candidates
@@ -15,6 +21,9 @@ from mobian.services.notebook_service import LocalCacheUnavailable
 
 AUTO_MODEL_TIMEOUT = 15.0
 MANUAL_MODEL_TIMEOUT = 60.0
+DICTIONARY_UNAVAILABLE_WARNING = "权威字库不可用，模型解释未校验"
+
+_LOGGER = logging.getLogger("mobian.lookup")
 
 
 @dataclass
@@ -58,6 +67,7 @@ class LookupService:
         local_recognizer: LocalHandwritingRecognizer | None = None,
         auto_model_timeout: float = AUTO_MODEL_TIMEOUT,
         manual_model_timeout: float = MANUAL_MODEL_TIMEOUT,
+        dictionary: AuthoritativeDictionary | None = None,
     ) -> None:
         self.client = client
         self.now = now
@@ -68,6 +78,7 @@ class LookupService:
         self.local_recognizer = local_recognizer
         self.auto_model_timeout = auto_model_timeout
         self.manual_model_timeout = manual_model_timeout
+        self.dictionary = dictionary
 
     def _prepare(self, png: bytes, *, mode: str, index: int | None = None) -> bytes:
         started = time.perf_counter()
@@ -267,6 +278,59 @@ class LookupService:
         except Exception as exc:
             raise map_exception(exc) from exc
 
+    def _lookup_authoritative(self, char: str) -> DictionaryEntry | None:
+        if self.dictionary is None:
+            return None
+        return self.dictionary.lookup(char)
+
+    def _authoritative_lookup(
+        self, char: str
+    ) -> tuple[DictionaryEntry | None, str | None]:
+        try:
+            return self._lookup_authoritative(char), None
+        except Exception:
+            return None, DICTIONARY_UNAVAILABLE_WARNING
+
+    @staticmethod
+    def _dictionary_facts(entry: DictionaryEntry) -> str:
+        lines = [
+            f"读音：{'、'.join(entry.readings)}",
+            f"定义：{'；'.join(entry.definitions)}",
+        ]
+        if entry.total_strokes is not None:
+            lines.append(f"总笔画：{entry.total_strokes}")
+        if entry.radical_stroke:
+            lines.append(f"部首笔画：{entry.radical_stroke}")
+        return "\n".join(lines)
+
+    def _dictionary_only_entry(self, entry: DictionaryEntry) -> RareCharEntry:
+        timestamp = self.now() if self.now else datetime.now().astimezone()
+        empty = RareCharEntry(
+            char=entry.char,
+            readings=[],
+            updated_at=timestamp.isoformat(timespec="seconds"),
+        )
+        merged, _, _ = merge_dictionary_explanation(entry, empty)
+        return merged
+
+    def _explain_authoritative(
+        self, char: str, entry: DictionaryEntry
+    ) -> tuple[RareCharEntry, str | None, bool]:
+        facts = self._dictionary_facts(entry)
+        try:
+            explanation = self._parse(self.client.explain_text(char, facts))
+            return merge_dictionary_explanation(entry, explanation)
+        except UserFacingError as exc:
+            return self._dictionary_only_entry(entry), exc.message, False
+        except Exception as exc:
+            mapped = map_exception(exc)
+            return self._dictionary_only_entry(entry), mapped.message, False
+
+    def _dictionary_char_warning(self, entry: DictionaryEntry, char: str) -> str | None:
+        if entry.char == char:
+            return None
+        return f"权威字库字符为 {entry.char}，已保留 {char}"
+
     def lookup_confirmed(self, char: str, source_png: bytes | None = None) -> LookupItem:
         warning: str | None = None
         try:
@@ -284,6 +348,24 @@ class LookupService:
                 confirmed_char=char,
                 warning=warning,
             )
+        dictionary_entry, dictionary_warning = self._authoritative_lookup(char)
+        warning = self._combine_warnings(warning, dictionary_warning)
+        if dictionary_entry is not None:
+            entry, merge_warning, used_model = self._explain_authoritative(
+                dictionary_entry.char, dictionary_entry
+            )
+            return LookupItem(
+                entry=entry.with_char(char),
+                error=None,
+                source_png=source_png,
+                source="authoritative+model" if used_model else "authoritative",
+                confirmed_char=char,
+                warning=self._combine_warnings(
+                    warning,
+                    merge_warning,
+                    self._dictionary_char_warning(dictionary_entry, char),
+                ),
+            )
         try:
             entry = self._lookup_model(char, source_png)
         except UserFacingError as exc:
@@ -291,7 +373,7 @@ class LookupService:
                 entry=None,
                 error=exc,
                 source_png=source_png,
-                source="model",
+                source="model-unverified",
                 confirmed_char=char,
                 warning=warning,
             )
@@ -299,12 +381,25 @@ class LookupService:
             entry=entry.with_char(char),
             error=None,
             source_png=source_png,
-            source="model",
+            source="model-unverified",
             confirmed_char=char,
             warning=warning,
         )
 
     def relookup(self, char: str, source_png: bytes | None = None) -> RareCharEntry:
+        dictionary_entry, dictionary_warning = self._authoritative_lookup(char)
+        if dictionary_warning:
+            _LOGGER.warning("权威字库查询失败，使用未校验模型解释：%s", dictionary_warning)
+        if dictionary_entry is not None:
+            entry, model_warning, _ = self._explain_authoritative(
+                dictionary_entry.char, dictionary_entry
+            )
+            if model_warning:
+                _LOGGER.warning("权威字库模型解释失败：%s", model_warning)
+            char_warning = self._dictionary_char_warning(dictionary_entry, char)
+            if char_warning:
+                _LOGGER.warning("%s", char_warning)
+            return entry.with_char(char)
         try:
             entry = self._parse(self.client.lookup_text(char))
         except UnsupportedContentError:

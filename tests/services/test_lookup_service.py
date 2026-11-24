@@ -1,12 +1,15 @@
 import io
+import logging
 from datetime import datetime, timezone
 
 import pytest
 from PIL import Image, ImageDraw
 
+from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import UnsupportedContentError, UserFacingError
 from mobian.core.models import Candidate, RareCharEntry, Reading
 from mobian.infra.image_renderer import SegmentationResult, render_strokes
+from mobian.infra.unihan import UnihanDataError
 from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.lookup_service import LookupItem, LookupService, TooManySegmentsError
 from mobian.services.notebook_service import LocalCacheUnavailable
@@ -41,6 +44,42 @@ class FakeClient:
         self.seen.append(png)
         self.hint_calls.append((png, char))
         return JSON
+
+
+JUE_JSON = (
+    '{"char":"㺷","readings":[{"pinyin":"xù","homophones":[],'
+    '"meanings":["同珬，玉名"]}],"classical_examples":[],'
+    '"variants":[],"proper_name_reading":""}'
+)
+JUE_CONFLICT_JSON = (
+    '{"char":"㺷","readings":[{"pinyin":"yù","homophones":[],'
+    '"meanings":["犬名"]}],"classical_examples":[],'
+    '"variants":[],"proper_name_reading":""}'
+)
+
+
+class FakeDictionary:
+    def __init__(self, entry=None, error=None):
+        self.entry = entry
+        self.error = error
+        self.calls = []
+
+    def lookup(self, char):
+        self.calls.append(char)
+        if self.error:
+            raise self.error
+        return self.entry
+
+
+def jue_entry():
+    return DictionaryEntry(
+        char="㺷",
+        readings=("xù",),
+        definitions=("jade",),
+        total_strokes=9,
+        radical_stroke="96.4-6",
+        source_version="test",
+    )
 
 
 def fixed_now():
@@ -212,7 +251,11 @@ def test_lookup_confirmed_uses_local_row_without_model():
 def test_lookup_confirmed_falls_back_to_text_model():
     service = LookupService(FakeClient(), local_lookup=lambda char: None)
     item = service.lookup_confirmed("甲")
-    assert item.ok() and item.source == "model" and item.confirmed_char == "甲"
+    assert (
+        item.ok()
+        and item.source == "model-unverified"
+        and item.confirmed_char == "甲"
+    )
 
 
 def test_lookup_confirmed_carries_warning_when_local_cache_unreadable():
@@ -221,7 +264,7 @@ def test_lookup_confirmed_carries_warning_when_local_cache_unreadable():
 
     service = LookupService(FakeClient(), local_lookup=broken)
     item = service.lookup_confirmed("甲")
-    assert item.ok() and item.warning and item.source == "model"
+    assert item.ok() and item.warning and item.source == "model-unverified"
 
 
 def test_lookup_confirmed_falls_back_to_image_hint():
@@ -232,7 +275,7 @@ def test_lookup_confirmed_falls_back_to_image_hint():
     client = TextUnsupported()
     service = LookupService(client, local_lookup=lambda char: None)
     item = service.lookup_confirmed("甲", source_png=b"img")
-    assert item.ok() and item.source == "model"
+    assert item.ok() and item.source == "model-unverified"
     assert client.hint_calls and client.hint_calls[0][1] == "甲"
 
 
@@ -246,6 +289,126 @@ def test_lookup_confirmed_returns_error_item_with_confirmed_char():
     assert not item.ok()
     assert item.error is not None
     assert item.confirmed_char == "乙"
+
+
+def test_lookup_confirmed_uses_authoritative_facts_and_explanation():
+    dictionary = FakeDictionary(jue_entry())
+    seen = {}
+
+    def explain(char, facts):
+        seen["char"] = char
+        seen["facts"] = facts
+        return JUE_JSON
+
+    client = FakeClient()
+    client.explain_text = explain
+    item = LookupService(client, dictionary=dictionary).lookup_confirmed("㺷")
+    assert item.source == "authoritative+model"
+    assert item.entry.readings[0].pinyin == "xù"
+    assert item.entry.readings[0].meanings == ["同珬，玉名"]
+    assert seen["char"] == "㺷"
+    assert "xù" in seen["facts"]
+    assert "jade" in seen["facts"]
+    assert "9" in seen["facts"]
+    assert dictionary.calls == ["㺷"]
+
+
+def test_lookup_confirmed_drops_model_reading_conflict():
+    client = FakeClient()
+    client.explain_text = lambda char, facts: JUE_CONFLICT_JSON
+    item = LookupService(
+        client, dictionary=FakeDictionary(jue_entry())
+    ).lookup_confirmed("㺷")
+    assert item.source == "authoritative"
+    assert item.entry.readings[0].pinyin == "xù"
+    assert item.warning
+
+
+def test_lookup_confirmed_local_row_skips_dictionary_and_model():
+    local = {"字": "甲", "拼音": "jiǎ", "现代义项": "义"}
+    dictionary = FakeDictionary(jue_entry())
+    client = FakeClient()
+
+    def unexpected(*args):
+        raise AssertionError("model called")
+
+    client.lookup_text = unexpected
+    client.explain_text = unexpected
+    service = LookupService(
+        client, local_lookup=lambda char: local, dictionary=dictionary
+    )
+    item = service.lookup_confirmed("甲")
+    assert item.source == "local" and item.row == local
+    assert dictionary.calls == []
+
+
+def test_lookup_confirmed_unknown_char_marks_model_unverified():
+    dictionary = FakeDictionary(None)
+    item = LookupService(
+        FakeClient(), dictionary=dictionary
+    ).lookup_confirmed("甲")
+    assert item.ok() and item.source == "model-unverified"
+    assert dictionary.calls == ["甲"]
+
+
+def test_lookup_confirmed_keeps_dictionary_facts_when_model_fails():
+    class BrokenExplain(FakeClient):
+        def explain_text(self, char, facts):
+            raise UserFacingError("模型解释失败")
+
+    item = LookupService(
+        BrokenExplain(), dictionary=FakeDictionary(jue_entry())
+    ).lookup_confirmed("㺷")
+    assert item.ok()
+    assert item.source == "authoritative"
+    assert item.entry.readings[0].pinyin == "xù"
+    assert item.entry.readings[0].meanings == ["jade"]
+    assert item.warning and "模型解释失败" in item.warning
+
+
+def test_lookup_confirmed_dictionary_error_falls_back_unverified():
+    dictionary = FakeDictionary(error=UnihanDataError("bad data"))
+    item = LookupService(
+        FakeClient(), dictionary=dictionary
+    ).lookup_confirmed("甲")
+    assert item.ok()
+    assert item.source == "model-unverified"
+    assert item.warning
+
+
+def test_relookup_uses_authoritative_dictionary_and_keeps_user_char():
+    client = FakeClient()
+    client.explain_text = lambda char, facts: JUE_JSON
+    entry = LookupService(
+        client, dictionary=FakeDictionary(jue_entry())
+    ).relookup("㺷")
+    assert entry.char == "㺷"
+    assert entry.readings[0].pinyin == "xù"
+    assert entry.readings[0].meanings == ["同珬，玉名"]
+
+
+def test_relookup_keeps_dictionary_when_model_fails():
+    class BrokenExplain(FakeClient):
+        def explain_text(self, char, facts):
+            raise UserFacingError("模型解释失败")
+
+    entry = LookupService(
+        BrokenExplain(), dictionary=FakeDictionary(jue_entry())
+    ).relookup("㺷")
+    assert entry.char == "㺷"
+    assert entry.readings[0].pinyin == "xù"
+    assert entry.readings[0].meanings == ["jade"]
+
+
+def test_relookup_keeps_user_char_when_dictionary_char_differs(caplog):
+    client = FakeClient()
+    client.explain_text = lambda char, facts: JUE_JSON
+    service = LookupService(client, dictionary=FakeDictionary(jue_entry()))
+    with caplog.at_level(logging.WARNING):
+        entry = service.relookup("甲")
+    assert entry.char == "甲"
+    assert entry.readings[0].pinyin == "xù"
+    assert "权威字库字符" in caplog.text
 
 
 class FakeLocal:
