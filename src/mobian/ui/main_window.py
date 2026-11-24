@@ -1,4 +1,4 @@
-﻿import time
+import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -165,6 +165,8 @@ class MainWindow(QMainWindow):
         on_failed: Callable[[Any], None],
         error: Any,
     ) -> None:
+        if worker is not self._worker:
+            return
         try:
             on_failed(error)
         finally:

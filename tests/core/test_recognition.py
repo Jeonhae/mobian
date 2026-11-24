@@ -28,3 +28,10 @@ def test_merge_prefers_local_on_duplicate():
     merged = merge_candidates([c("甲", "local")], [c("甲"), c("乙")])
     assert merged[0].source == "local"
     assert [x.char for x in merged] == ["甲", "乙"]
+
+
+def test_merge_keeps_all_local_when_model_only_duplicates():
+    local = [c("甲", "local"), c("乙", "local"), c("丙", "local")]
+    merged = merge_candidates(local, [c("甲"), c("乙")])
+    assert [x.char for x in merged] == ["甲", "乙", "丙"]
+    assert [x.source for x in merged] == ["local", "local", "local"]

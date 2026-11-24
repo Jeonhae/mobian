@@ -70,7 +70,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         notebook_service,
         local_recognizer=local_recognizer,
     )
-    if local_recognizer is None:
+    if local_recognizer is None and settings_service.is_configured():
         window.statusBar().showMessage("Windows 手写识别不可用，将仅使用模型识别")
     window.show()
 

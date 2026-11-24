@@ -28,7 +28,7 @@ class CandidatePanel(QWidget):
         layout.addLayout(self._candidates_layout)
 
         self.model_button = QPushButton("模型再找找")
-        self.model_button.setToolTip("忽略本地候选，让模型重新识别")
+        self.model_button.setToolTip("在现有候选基础上让模型再找找")
         self.model_button.clicked.connect(self.modelRequested.emit)
         model_row = QHBoxLayout()
         model_row.addWidget(self.model_button)

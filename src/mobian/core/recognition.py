@@ -11,7 +11,9 @@ def merge_candidates(
 
     merged: list[Candidate] = []
     seen: set[str] = set()
-    local_limit = limit if not model else max(0, limit - 1)
+    local_chars = {candidate.char for candidate in local}
+    has_new_model = any(candidate.char not in local_chars for candidate in model)
+    local_limit = max(0, limit - 1) if has_new_model else limit
 
     for candidate in local:
         if candidate.char in seen:

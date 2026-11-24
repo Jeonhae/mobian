@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from mobian import app
+from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.settings_service import Settings
 
 
@@ -23,6 +24,9 @@ def test_main_injects_local_lookup(monkeypatch):
     class FakeSettingsService:
         def __init__(self, *args, **kwargs):
             pass
+
+        def is_configured(self):
+            return True
 
         def load(self):
             return Settings("https://x/v1", "m", "sk", "C:/nb.tsv")
@@ -88,6 +92,17 @@ def test_main_injects_local_lookup(monkeypatch):
         is not None
     )
     assert "message" not in captured
+
+    class UnavailableRecognizer:
+        def __init__(self):
+            raise LocalRecognizerUnavailable("未安装中文手写语言包")
+
+    monkeypatch.setattr(app, "WindowsInkRecognizer", UnavailableRecognizer)
+    captured.clear()
+    assert app.main([]) == 0
+    assert captured["lookup"].local_recognizer is None
+    assert captured["window"].local_recognizer is None
+    assert "不可用" in captured["message"]
 
 
 def test_config_dir_uses_appdata(monkeypatch, tmp_path):

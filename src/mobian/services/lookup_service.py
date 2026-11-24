@@ -1,4 +1,4 @@
-﻿import time
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -150,6 +150,8 @@ class LookupService:
             mapped = exc if isinstance(exc, UserFacingError) else map_exception(exc)
             if local:
                 return RecognitionResult(local, warning=mapped.message)
+            if mapped is exc:
+                raise
             raise mapped from exc
         return RecognitionResult(
             merge_candidates(local, model.candidates),
@@ -167,6 +169,8 @@ class LookupService:
             mapped = exc if isinstance(exc, UserFacingError) else map_exception(exc)
             if existing_candidates:
                 return RecognitionResult(existing_candidates, warning=mapped.message)
+            if mapped is exc:
+                raise
             raise mapped from exc
         return RecognitionResult(
             merge_candidates(existing_candidates, model.candidates)

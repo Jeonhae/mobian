@@ -34,12 +34,13 @@ def _candidates_from_texts(
             continue
         seen.add(char)
         chars.append(char)
-        if len(chars) >= max_candidates:
-            break
     if not chars:
         return []
     confidence = 1.0 if len(chars) == 1 else 0.6
-    return [Candidate(char, confidence, source="local") for char in chars]
+    return [
+        Candidate(char, confidence, source="local")
+        for char in chars[:max_candidates]
+    ]
 
 
 class WindowsInkRecognizer:
