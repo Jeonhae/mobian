@@ -98,6 +98,8 @@ class LookupWorker(QObject):
 
 
 class RecognitionWorker(QObject):
+    localCandidatesReady = Signal(object)
+    modelStarted = Signal()
     candidatesReady = Signal(object)
     failed = Signal(object)
     finished = Signal()
@@ -143,13 +145,33 @@ class RecognitionWorker(QObject):
             if self.service is None:
                 raise RuntimeError("RecognitionWorker 需要 LookupService")
             if self.existing_candidates is not None:
+                self.modelStarted.emit()
                 result = self.service.recognize_with_model(
-                    self.png, self.existing_candidates
+                    self.png,
+                    self.existing_candidates,
+                    timeout=self.service.manual_model_timeout,
                 )
+                if not self._cancelled:
+                    self.candidatesReady.emit(result)
             else:
-                result = self.service.recognize_single(self.png, self.strokes)
-            if not self._cancelled:
-                self.candidatesReady.emit(result)
+                local = self.service.recognize_local(self.strokes)
+                if not self._cancelled:
+                    self.localCandidatesReady.emit(local)
+                if self._cancelled:
+                    return
+                if len(local.candidates) == 1:
+                    self.candidatesReady.emit(local)
+                    return
+                if not self._cancelled:
+                    self.modelStarted.emit()
+                result = self.service.recognize_with_model(
+                    self.png,
+                    local.candidates,
+                    timeout=self.service.auto_model_timeout,
+                    warning=local.warning,
+                )
+                if not self._cancelled:
+                    self.candidatesReady.emit(result)
         except Exception as exc:
             log_timing(
                 "worker_error",
