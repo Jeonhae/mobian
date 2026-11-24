@@ -472,11 +472,14 @@ def test_local_candidates_visible_while_model_pending(qtbot):
 
 
 def test_local_empty_shows_model_pending_status(qtbot):
+    gate = threading.Event()
+
     class EmptyLookup(FakeLookup):
         def recognize_local(self, strokes):
             return RecognitionResult([])
 
         def recognize_with_model(self, png, existing, *, timeout=None, warning=None):
+            gate.wait(2)
             return RecognitionResult([])
 
     window = make_window(qtbot, EmptyLookup())
@@ -487,6 +490,8 @@ def test_local_empty_shows_model_pending_status(qtbot):
         timeout=2000,
     )
     assert window.candidate_panel.isVisible()
+    gate.set()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
 ```
 
 - [ ] **Step 2: 运行确认失败**
