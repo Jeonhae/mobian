@@ -153,3 +153,17 @@ def test_lookup_text_uses_text_prompt_not_vision_prompt():
     system = seen["body"]["messages"][0]["content"]
     assert "解释" in system
     assert "识别图中的字" not in system
+
+
+def test_explain_text_sends_dictionary_facts_and_constraints():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    assert make_client(handler).explain_text("㺷", "读音：xù\n定义：jade") == "{}"
+    text = json.dumps(seen["body"], ensure_ascii=False)
+    assert "㺷" in text
+    assert "xù" in text
+    assert "不得新增" in text or "不能新增" in text

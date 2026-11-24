@@ -43,6 +43,18 @@ TEXT_SYSTEM_PROMPT = (
     "char 必须恰好一个字；不要编造；例句尽量注明出处。"
 )
 
+DICTIONARY_SYSTEM_PROMPT = (
+    "你是中文古籍与文字学助手。只能依据给定字库事实解释，不得新增或改写读音，"
+    "只输出 JSON，不要 Markdown。"
+    'JSON 结构：{"char":字符串,"readings":[{"pinyin":字符串,'
+    '"homophones":字符串数组,"meanings":字符串数组}],'
+    '"classical_examples":字符串数组,"variants":字符串数组,'
+    '"proper_name_reading":字符串}。'
+    "所有字段都必须出现；数组字段即使只有一项也用数组。"
+    "char 必须恰好一个字；readings 的拼音必须来自字库，不得新增或改写；"
+    "可以把字库定义翻译整理成中文，但不得编造读音或义项。"
+)
+
 def _make_test_png() -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", (8, 8), "white").save(buffer, format="PNG")
@@ -155,6 +167,13 @@ class LLMClient:
         messages: list[dict] = [
             {"role": "system", "content": TEXT_SYSTEM_PROMPT},
             {"role": "user", "content": f"请解释这个字：{char}"},
+        ]
+        return self._post(messages, text_only=True)
+
+    def explain_text(self, char: str, facts: str) -> str:
+        messages: list[dict] = [
+            {"role": "system", "content": DICTIONARY_SYSTEM_PROMPT},
+            {"role": "user", "content": f"字符：{char}\n字库事实：\n{facts}"},
         ]
         return self._post(messages, text_only=True)
 
