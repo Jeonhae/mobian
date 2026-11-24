@@ -1,0 +1,84 @@
+# Unihan 内置数据
+
+`unihan.json.gz` 是 mobian 离线查询生僻字时使用的权威字库快照，由 Unicode 官方
+Unihan 数据生成。运行时由 `mobian.infra.unihan.UnihanDictionary` 通过
+`importlib.resources` 读取，不需要网络。
+
+## 数据来源
+
+| 项目 | 值 |
+|---|---|
+| 数据源 | Unicode Unihan Database |
+| 版本 | Unicode 18.0.0 |
+| 下载 URL | https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip |
+| 许可证 | Unicode License V3 |
+| 许可证链接 | https://www.unicode.org/license.txt |
+| 生成文件 | `src/mobian/data/unihan.json.gz` |
+
+本仓库内置的数据只保留同时具备 `kMandarin`（读音）和 `kDefinition`（释义）的
+字符，共 22,169 条。数据文件本身受 Unicode License V3 约束；使用、复制或分发
+该数据时请遵守许可证条款。
+
+## 字段映射
+
+构建脚本从 Unihan 压缩包中的 `Unihan_Readings.txt` 和
+`Unihan_IRGSources.txt` 读取以下字段：
+
+| Unihan 字段 | JSON 字段 | 说明 |
+|---|---|---|
+| `kMandarin` | `readings` | 普通话拼音列表；同一行内的多个空格分隔值会拆分 |
+| `kDefinition` | `definitions` | 英文释义列表，每个 `kDefinition` 行对应一条 |
+| `kTotalStrokes` | `total_strokes` | 总笔画数（正整数）；无效值会被跳过 |
+| `kRSUnicode` | `radical_stroke` | 部首与笔画信息，保留原始字符串（如 `96.5`） |
+
+输出结构：
+
+```json
+{
+  "meta": {
+    "source": "Unihan",
+    "source_version": "18.0.0",
+    "source_url": "https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip",
+    "license": "Unicode License V3",
+    "license_url": "https://www.unicode.org/license.txt",
+    "generated_at": "YYYY-MM-DDTHH:MM:SSZ"
+  },
+  "entries": {
+    "㺷": {
+      "char": "㺷",
+      "readings": ["xù"],
+      "definitions": ["(same as 珬) a kind of jade (jade decorative article for a horse)"],
+      "total_strokes": 9,
+      "radical_stroke": "96.5"
+    }
+  }
+}
+```
+
+## 重新生成
+
+1. 下载固定版本的官方压缩包：
+
+   ```powershell
+   curl.exe -L --fail -o Unihan.zip "https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip"
+   ```
+
+2. 运行构建脚本（使用项目环境，避免 `uv sync` 改动）：
+
+   ```powershell
+   uv run --no-sync python scripts/build_unihan_data.py `
+     --input Unihan.zip `
+     --output src/mobian/data/unihan.json.gz `
+     --source-version "18.0.0" `
+     --source-url "https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip"
+   ```
+
+3. 运行回归测试：
+
+   ```powershell
+   uv run --no-sync pytest tests/infra/test_unihan_data.py tests/infra/test_unihan.py -q
+   ```
+
+升级 Unicode 版本时，必须同时更新本 README 中的版本、URL、生成命令和上方
+`meta.source_version`，然后重新生成并提交 `unihan.json.gz`。构建过程会跳过
+格式错误的行并输出 warning；缺失读数或释义的记录不会写入数据文件。
