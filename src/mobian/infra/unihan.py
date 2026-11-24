@@ -1,6 +1,7 @@
 import gzip
 import json
 import logging
+import zlib
 from importlib import resources
 from pathlib import Path
 
@@ -20,7 +21,7 @@ class UnihanDictionary:
         self._entries: dict[str, DictionaryEntry] | None = None
 
     def lookup(self, char: str) -> DictionaryEntry | None:
-        if not isinstance(char, str) or len(char) != 1:
+        if not isinstance(char, str) or len(char) != 1 or not char.strip():
             return None
         return self._ensure_loaded().get(char)
 
@@ -31,8 +32,8 @@ class UnihanDictionary:
 
     def _read_bytes(self) -> bytes:
         if self._data_path is None:
-            resource = resources.files("mobian").joinpath(_DEFAULT_DATA_RESOURCE)
             try:
+                resource = resources.files("mobian").joinpath(_DEFAULT_DATA_RESOURCE)
                 return resource.read_bytes()
             except (OSError, ModuleNotFoundError) as exc:
                 raise UnihanDataError("无法读取内置 Unihan 数据文件") from exc
@@ -45,7 +46,13 @@ class UnihanDictionary:
         raw = self._read_bytes()
         try:
             payload = json.loads(gzip.decompress(raw).decode("utf-8"))
-        except (OSError, EOFError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (
+            OSError,
+            EOFError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            zlib.error,
+        ) as exc:
             raise UnihanDataError("Unihan 数据文件无法解析") from exc
         if not isinstance(payload, dict):
             raise UnihanDataError("Unihan 数据顶层必须是对象")
@@ -87,7 +94,7 @@ class UnihanDictionary:
             return None
         readings = _string_tuple(record.get("readings"))
         definitions = _string_tuple(record.get("definitions"))
-        if not readings or not definitions:
+        if readings is None or definitions is None:
             _LOGGER.warning("跳过缺少读音或释义的 Unihan 记录：%r", char)
             return None
         total_strokes = record.get("total_strokes")
@@ -115,7 +122,9 @@ class UnihanDictionary:
             return None
 
 
-def _string_tuple(value: object) -> tuple[str, ...]:
+def _string_tuple(value: object) -> tuple[str, ...] | None:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        return ()
-    return tuple(item for item in value if item.strip())
+        return None
+    if not value or any(not item.strip() for item in value):
+        return None
+    return tuple(value)

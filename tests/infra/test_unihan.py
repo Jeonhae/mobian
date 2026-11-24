@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from mobian.infra import unihan
 from mobian.infra.unihan import UnihanDataError, UnihanDictionary
 
 
@@ -87,13 +88,34 @@ def test_bad_entries_are_skipped_without_breaking_good_ones(tmp_path):
                 "definitions": ["non-positive strokes"],
                 "total_strokes": 0,
             },
+            "亏": {
+                "char": "亏",
+                "readings": ["kuī"],
+                "definitions": ["negative strokes"],
+                "total_strokes": -3,
+            },
+            "错": {
+                "char": "误",
+                "readings": ["cuò"],
+                "definitions": ["mismatched char"],
+            },
+            "白": {
+                "char": "白",
+                "readings": ["", "bái"],
+                "definitions": ["blank reading"],
+            },
+            "黑": {
+                "char": "黑",
+                "readings": ["hēi"],
+                "definitions": ["", "black"],
+            },
         },
     )
 
     dictionary = UnihanDictionary(data_path=path)
 
     assert dictionary.lookup("㺷") is not None
-    for char in ("甲乙", "坏", "空", "型", "笔", "负"):
+    for char in ("甲乙", "坏", "空", "型", "笔", "负", "亏", "错", "误", "白", "黑"):
         assert dictionary.lookup(char) is None
 
 
@@ -102,6 +124,39 @@ def test_corrupt_json_raises_unihan_data_error(tmp_path):
     write_raw_gzip(path, "not json")
     with pytest.raises(UnihanDataError):
         UnihanDictionary(data_path=path).lookup("㺷")
+
+
+def test_corrupt_gzip_body_raises_unihan_data_error(tmp_path):
+    path = tmp_path / "unihan.json.gz"
+    path.write_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff" + b"\xff" * 8)
+    with pytest.raises(UnihanDataError):
+        UnihanDictionary(data_path=path).lookup("㺷")
+
+
+def test_default_data_path_missing_raises_unihan_data_error(monkeypatch):
+    monkeypatch.setattr(
+        unihan, "_DEFAULT_DATA_RESOURCE", "data/__missing_unihan_test__.json.gz"
+    )
+    with pytest.raises(UnihanDataError):
+        UnihanDictionary().lookup("㺷")
+
+
+def test_resource_lookup_failure_raises_unihan_data_error(monkeypatch):
+    def fail(_package: str):
+        raise OSError("package resources unavailable")
+
+    monkeypatch.setattr(unihan.resources, "files", fail)
+    with pytest.raises(UnihanDataError):
+        UnihanDictionary().lookup("㺷")
+
+
+def test_meta_source_override_propagates(tmp_path):
+    path = tmp_path / "unihan.json.gz"
+    write_data(path, meta={"source": "Unihan-Test", "source_version": "v2"})
+    entry = UnihanDictionary(data_path=path).lookup("㺷")
+    assert entry is not None
+    assert entry.source == "Unihan-Test"
+    assert entry.source_version == "v2"
 
 
 def test_invalid_meta_shape_raises_unihan_data_error(tmp_path):
@@ -128,6 +183,7 @@ def test_non_object_top_level_raises_unihan_data_error(tmp_path):
 def test_construction_is_lazy(tmp_path):
     dictionary = UnihanDictionary(data_path=tmp_path / "missing.json.gz")
     assert dictionary.lookup("") is None
+    assert dictionary.lookup(" ") is None
     assert dictionary.lookup("甲乙") is None
     with pytest.raises(UnihanDataError):
         dictionary.lookup("㺷")
