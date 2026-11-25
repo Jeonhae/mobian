@@ -310,7 +310,13 @@ class MainWindow(QMainWindow):
             self.candidate_panel.setVisible(False)
             self._query_strokes = None
             self._candidates = []
-            worker = LookupWorker(self.lookup_service, png, mode)
+            worker = LookupWorker(
+                self.lookup_service,
+                png,
+                mode,
+                strokes=list(self.canvas.strokes),
+                canvas_size=(self.canvas.width(), self.canvas.height()),
+            )
             self._launch(worker, self._on_items, self._on_failed)
             return
         self.candidate_panel.clear()

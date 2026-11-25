@@ -26,6 +26,8 @@ class LookupWorker(QObject):
         *,
         segments: list[bytes] | None = None,
         job: Callable[[], list[LookupItem]] | None = None,
+        strokes: Sequence[Stroke] | None = None,
+        canvas_size: tuple[int, int] | None = None,
     ) -> None:
         super().__init__()
         self.service = service
@@ -33,6 +35,8 @@ class LookupWorker(QObject):
         self.mode = mode
         self.segments = segments
         self.job = job
+        self.strokes = strokes
+        self.canvas_size = canvas_size
         self.query_id = uuid.uuid4().hex[:8]
         self._cancelled = False
         self._thread: threading.Thread | None = None
@@ -69,7 +73,9 @@ class LookupWorker(QObject):
                 if self.segments is not None:
                     items = self.service.lookup_segments(self.segments)
                 elif self.mode == "multi":
-                    items = self.service.lookup_multi(self.png)
+                    items = self.service.lookup_multi(
+                        self.png, self.strokes, self.canvas_size
+                    )
                 else:
                     items = [
                         LookupItem(

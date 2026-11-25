@@ -50,6 +50,8 @@ class FakeLookup:
         self.model_retry_called = False
         self.model_retry_existing = None
         self.multi_calls = 0
+        self.multi_strokes = None
+        self.multi_canvas_size = None
         self.confirmed_chars = []
         self.relookup_calls = []
 
@@ -83,8 +85,10 @@ class FakeLookup:
         return LookupItem(entry=entry, error=None, source_png=source_png,
                           source="model-unverified", confirmed_char=char)
 
-    def lookup_multi(self, png):
+    def lookup_multi(self, png, strokes=None, canvas_size=None):
         self.multi_calls += 1
+        self.multi_strokes = strokes
+        self.multi_canvas_size = canvas_size
         return [LookupItem(RareCharEntry("甲", [Reading("x", [], ["义"])], updated_at="t"), None, png)]
 
     def lookup_single(self, png):
@@ -218,7 +222,7 @@ def test_recognition_warning_shows_in_status(qtbot):
     )
 
 
-def test_multi_does_not_pass_strokes(qtbot):
+def test_multi_does_not_use_local_recognition(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
     draw_stroke(qtbot, window.canvas)
@@ -227,6 +231,60 @@ def test_multi_does_not_pass_strokes(qtbot):
     qtbot.waitUntil(lambda: lookup.multi_calls == 1, timeout=2000)
     assert lookup.recognize_strokes is None
     assert not window.candidate_panel.isVisible()
+
+
+def test_multi_query_passes_strokes_and_canvas_size(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: lookup.multi_calls == 1, timeout=2000)
+    assert lookup.multi_strokes
+    assert lookup.multi_canvas_size == (
+        window.canvas.width(),
+        window.canvas.height(),
+    )
+
+
+def test_lookup_worker_multi_passes_strokes_and_canvas_size(qtbot):
+    class FakeService:
+        def __init__(self):
+            self.args = None
+
+        def lookup_multi(self, png, strokes=None, canvas_size=None):
+            self.args = (png, strokes, canvas_size)
+            return []
+
+    service = FakeService()
+    strokes = [[(1.0, 2.0, 0.5)]]
+    worker = LookupWorker(
+        service, b"png", "multi", strokes=strokes, canvas_size=(200, 100)
+    )
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+    assert service.args == (b"png", strokes, (200, 100))
+
+
+def test_lookup_worker_single_path_unchanged(qtbot):
+    class FakeService:
+        def __init__(self):
+            self.lookup_args = None
+
+        def lookup_single(self, png):
+            self.lookup_args = png
+            return RareCharEntry("甲", [Reading("x", [], ["义"])], updated_at="t")
+
+        def lookup_multi(self, *args, **kwargs):
+            raise AssertionError("single mode must not call lookup_multi")
+
+    service = FakeService()
+    worker = LookupWorker(
+        service, b"png", "single", strokes=[[(1.0, 2.0, 0.5)]], canvas_size=(200, 100)
+    )
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+    assert service.lookup_args == b"png"
 
 
 def test_model_retry_respects_config_gate(qtbot):
@@ -306,7 +364,7 @@ def test_worker_cancel_sets_flag(qtbot):
 
 
 class TooManyLookup(FakeLookup):
-    def lookup_multi(self, png):
+    def lookup_multi(self, png, strokes=None, canvas_size=None):
         raise TooManySegmentsError([b"a", b"b"])
 
 
@@ -561,7 +619,7 @@ class FailingRetry(FakeLookup):
 
 
 class FailingSegmentsLookup(FakeLookup):
-    def lookup_multi(self, png):
+    def lookup_multi(self, png, strokes=None, canvas_size=None):
         raise TooManySegmentsError([b"a", b"b"])
 
     def lookup_segments(self, segments):
