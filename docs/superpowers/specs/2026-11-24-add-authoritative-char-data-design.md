@@ -1,7 +1,7 @@
 # 权威字库校验设计
 
 日期：2026-11-24
-状态：待确认
+状态：已确认
 相关文档：`openspec/changes/add-authoritative-char-data/`
 
 ## Intent

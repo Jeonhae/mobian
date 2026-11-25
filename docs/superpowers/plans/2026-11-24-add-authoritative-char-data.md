@@ -1,6 +1,6 @@
 # 权威字库校验 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 用离线 Unihan 数据提供生僻字读音和基本释义事实，模型只生成受约束的中文解释；冲突、模型失败和字库未收录都明确标注。
 
@@ -59,7 +59,7 @@
 - `UnihanDictionary(data_path: Path | None = None)`
 - `UnihanDataError(RuntimeError)`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 # tests/core/test_dictionary.py
@@ -137,12 +137,12 @@ def test_missing_data_raises_unihan_data_error(tmp_path):
 
 再加坏记录测试：entries 中一条多字符/空读音记录应被跳过，不影响好记录查询。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/core/test_dictionary.py tests/infra/test_unihan.py -q`
 Expected: FAIL，模块/类型不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `core/dictionary.py` 定义 frozen dataclass、`__post_init__` 校验和 Protocol。`infra/unihan.py`：
 
@@ -153,12 +153,12 @@ Expected: FAIL，模块/类型不存在。
 - 单条记录不是单字符、readings/definitions 类型错误、空值时跳过并记录 warning。
 - `lookup(char)` 对空/多字符返回 `None`，不做模型补全。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/core/test_dictionary.py tests/infra/test_unihan.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/core/dictionary.py src/mobian/infra/unihan.py tests/core/test_dictionary.py tests/infra/test_unihan.py
@@ -180,7 +180,7 @@ git commit -m "feat: load authoritative dictionary entries"
 - 输出结构：Task 1 的 `meta`/`entries` JSON。
 - 生成字段：`kMandarin` -> `readings`，`kDefinition` -> `definitions`，`kTotalStrokes` -> `total_strokes`，`kRSUnicode` -> `radical_stroke`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 用一个小型 fixture zip 验证构建脚本。测试通过 `subprocess.run` 运行脚本，避免依赖 `scripts` 是否是可导入包：
 
@@ -235,12 +235,12 @@ def test_real_unihan_contains_jue_char():
     assert any("jade" in definition.lower() for definition in entry.definitions)
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/infra/test_unihan_data.py -q`
 Expected: FAIL，脚本/数据文件不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 编写脚本，解析 Unihan 两个文本文件的 `U+XXXX\tfield\tvalue` 行，按字符聚合；只保留需要的字段；输出 gzip JSON，meta 包含 `source`、`source_version`、`source_url`、`license`、`generated_at`。坏行跳过并报告 warning。
 
@@ -253,12 +253,12 @@ uv run python scripts/build_unihan_data.py --input Unihan.zip --output src/mobia
 
 在 `src/mobian/data/README.md` 记录：数据来源、Unicode 版本、下载 URL、Unicode License v3 文本/链接、生成命令和字段含义。提交 `unihan.json.gz`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/infra/test_unihan_data.py -q`
 Expected: PASS，`㺷` 包含 `xù` 和 jade 定义。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add scripts/build_unihan_data.py src/mobian/data tests/infra/test_unihan_data.py
@@ -280,7 +280,7 @@ git commit -m "feat: bundle Unihan authoritative data"
 - `merge_dictionary_explanation(entry: DictionaryEntry, explanation: RareCharEntry) -> tuple[RareCharEntry, str | None, bool]`
 - 合并结果保留字库每个读音；模型读音不在字库集合中的丢弃；返回 warning 和 `used_model` 标志。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 在 `tests/infra/test_llm_client.py` 用 MockTransport 捕获请求：
 
@@ -336,12 +336,12 @@ def test_merge_keeps_model_meanings_when_reading_matches():
     assert used_model is True
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/infra/test_llm_client.py tests/core/test_dictionary.py -q`
 Expected: FAIL，`explain_text`/`merge_dictionary_explanation` 不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `llm_client.py` 增加 `DICTIONARY_SYSTEM_PROMPT` 和 `explain_text`；消息中传入 `char` 与 `facts`，明确“只能依据字库事实解释，不得新增或改写读音”。继续调用 `_post(..., text_only=True)`。
 
@@ -353,12 +353,12 @@ Expected: FAIL，`explain_text`/`merge_dictionary_explanation` 不存在。
 - 最终 char 固定为字库 char；没有匹配模型内容时仍返回字库事实。
 - examples/variants/proper_name 可保留模型值作为解释性内容；不得改变字库读音/定义。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/infra/test_llm_client.py tests/core/test_dictionary.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/infra/llm_client.py src/mobian/core/dictionary.py tests/infra/test_llm_client.py tests/core/test_dictionary.py
@@ -378,7 +378,7 @@ git commit -m "feat: constrain model explanations to dictionary facts"
 - `LookupItem.source`: `local`、`authoritative+model`、`authoritative`、`model-unverified`
 - `lookup_confirmed` 和 `relookup` 共用字库/模型校验。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 使用 fake dictionary 和 fake client：
 
@@ -440,12 +440,12 @@ def test_lookup_confirmed_drops_model_reading_conflict():
 - 字典 lookup 抛 `UnihanDataError`：source=`model-unverified`，warning。
 - `relookup("㺷")` 最终 char 为 `㺷`，读音 `xù`。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/services/test_lookup_service.py -q`
 Expected: FAIL，dictionary 参数/source 不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 在 `LookupService.__init__` 保存 `dictionary`。新增辅助：
 
@@ -463,12 +463,12 @@ def _explain_authoritative(self, char, entry) -> tuple[RareCharEntry, str | None
 
 `relookup` 复用同样的字典/模型逻辑，但最终 char 使用用户传入的 `char`；如果字典 char 不同，记录 warning 并保留用户修正字。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/services/test_lookup_service.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/services/lookup_service.py tests/services/test_lookup_service.py
@@ -489,7 +489,7 @@ git commit -m "feat: prefer authoritative dictionary facts"
 - `app.main` 构造 `UnihanDictionary`；失败时传 `None` 并记录 warning。
 - `ResultCard._SOURCE_TEXT` 映射四种来源。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 `tests/test_app.py` 更新 fake `FakeLookupService` 接受 `dictionary`，断言注入同一个对象；增加 `UnihanDictionary` 抛 `UnihanDataError` 时 `dictionary is None` 且 app 仍返回 0。
 
@@ -522,12 +522,12 @@ def test_result_panel_labels_unverified_model(qtbot):
     assert "模型解释（未校验）" in panel._cards[0].source_label.text()
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/test_app.py tests/ui/test_result_panel.py -q`
 Expected: FAIL，dictionary 注入/来源文案不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `app.main`：
 
@@ -542,12 +542,12 @@ except UnihanDataError:
 
 `ResultPanel._SOURCE_TEXT` 增加四个值；未知来源继续回退为 `来源：{source}`。不在来源文案中写模型置信度。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/test_app.py tests/ui/test_result_panel.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/app.py src/mobian/ui/result_panel.py tests/test_app.py tests/ui/test_result_panel.py
@@ -567,7 +567,7 @@ git commit -m "feat: show authoritative dictionary sources"
 **Interfaces:**
 - 不新增生产接口；验证 Task 1–5 的组合行为和数据打包。
 
-- [ ] **Step 1: 增加 㺷 集成测试**
+- [x] **Step 1: 增加 㺷 集成测试**
 
 使用真实 `UnihanDictionary()` + fake model：
 
@@ -594,18 +594,18 @@ def test_jue_keeps_authoritative_reading_when_model_hallucinates():
     assert any("jade" in meaning.lower() for meaning in item.entry.readings[0].meanings)
 ```
 
-- [ ] **Step 2: 更新打包脚本和 README**
+- [x] **Step 2: 更新打包脚本和 README**
 
 `scripts/build.ps1` 的 PyInstaller 命令增加 `--collect-data mobian`。README 说明：
 
 - Unihan 来源、版本、许可证
 - 本地生词本、权威字库、模型解释的优先级
-- 模型失败时显示英文原文并标记“权威字库（模型解释失败）”
+- 模型失败时显示英文原文并标记“权威字库（未采用模型解释）”
 - 字库未收录时“模型解释（未校验）”
 - `build_unihan_data.py` 的更新方式
 - 数据不保证中文释义是权威原文，中文表达由模型整理
 
-- [ ] **Step 3: 完整门禁**
+- [x] **Step 3: 完整门禁**
 
 Run:
 
@@ -617,18 +617,18 @@ uv run mypy src
 
 Expected: 全部通过，mypy 输出 `Success: no issues found`。
 
-- [ ] **Step 4: 构建并 smoke exe**
+- [x] **Step 4: 构建并 smoke exe**
 
 Run: `powershell -ExecutionPolicy Bypass -File scripts/build.ps1`
 
 启动 `dist/mobian/mobian.exe`，查询 `㺷`：
 
 - 结果读音必须是 `xù`
-- 来源必须是“权威字库 + 模型解释”或“权威字库（模型解释失败）”
+- 来源必须是“权威字库 + 模型解释”或“权威字库（未采用模型解释）”
 - 模型失败时仍能看到字库英文定义
 - 记录实际结果
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tests/integration/test_end_to_end.py scripts/build.ps1 README.md
