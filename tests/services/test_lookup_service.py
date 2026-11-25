@@ -522,6 +522,8 @@ def test_lookup_confirmed_dictionary_miss_carries_model_explanation():
     ).lookup_confirmed("甲")
     assert item.authoritative is None
     assert item.explanation is not None
+    assert item.explanation.char == "甲"
+    assert item.explanation.readings[0].pinyin == "dá"
     assert item.source == "model-unverified"
 
 
@@ -542,6 +544,8 @@ def test_relookup_item_dictionary_miss_carries_model_explanation():
     ).relookup_item("甲")
     assert item.authoritative is None
     assert item.explanation is not None
+    assert item.explanation.char == "甲"
+    assert item.explanation.readings[0].pinyin == "dá"
     assert item.source == "model-unverified"
 
 
@@ -555,6 +559,7 @@ def test_lookup_confirmed_reading_only_dictionary_warns_missing_definition():
     )
     item = LookupService(client, dictionary=FakeDictionary(entry)).lookup_confirmed("㐃")
     assert item.authoritative is entry
+    assert item.authoritative.definitions == ()
     assert item.explanation is not None
     assert item.warning and "字库未提供释义；模型解释未校验" in item.warning
 
@@ -569,8 +574,31 @@ def test_relookup_item_reading_only_dictionary_warns_missing_definition():
     )
     item = LookupService(client, dictionary=FakeDictionary(entry)).relookup_item("㐃")
     assert item.authoritative is entry
+    assert item.authoritative.definitions == ()
     assert item.explanation is not None
     assert item.warning and "字库未提供释义；模型解释未校验" in item.warning
+
+
+def test_reading_only_facts_mark_missing_definition():
+    entry = DictionaryEntry("㐃", ("qí",), ())
+    seen = {}
+    client = FakeClient()
+
+    def explain(char, facts):
+        seen["facts"] = facts
+        return (
+            '{"char":"㐃","readings":[{"pinyin":"qí","homophones":[],'
+            '"meanings":["模型释义"]}],"classical_examples":[],'
+            '"variants":[],"proper_name_reading":""}'
+        )
+
+    client.explain_text = explain
+    item = LookupService(client, dictionary=FakeDictionary(entry)).lookup_confirmed("㐃")
+    assert item.authoritative is entry
+    assert item.authoritative.definitions == ()
+    assert "未提供" in seen["facts"]
+    assert item.explanation is not None
+    assert item.entry.readings[0].pinyin == "qí"
 
 
 def test_dictionary_usage_logs_source_and_version(monkeypatch):

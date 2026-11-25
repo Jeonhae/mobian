@@ -304,9 +304,10 @@ class LookupService:
 
     @staticmethod
     def _dictionary_facts(entry: DictionaryEntry) -> str:
+        definitions = "；".join(entry.definitions) if entry.has_definitions else "未提供"
         lines = [
             f"读音：{'、'.join(entry.readings)}",
-            f"定义：{'；'.join(entry.definitions)}",
+            f"定义：{definitions}",
         ]
         if entry.total_strokes is not None:
             lines.append(f"总笔画：{entry.total_strokes}")
@@ -415,7 +416,7 @@ class LookupService:
             source="model-unverified",
             confirmed_char=char,
             warning=warning,
-            explanation=entry,
+            explanation=entry.with_char(char),
         )
 
     def relookup_item(
@@ -467,7 +468,7 @@ class LookupService:
             source="model-unverified",
             confirmed_char=char,
             warning=warning,
-            explanation=entry,
+            explanation=entry.with_char(char),
         )
 
     def relookup(self, char: str, source_png: bytes | None = None) -> RareCharEntry:
