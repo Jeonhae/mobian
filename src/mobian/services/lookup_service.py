@@ -13,7 +13,13 @@ from mobian.core.errors import UnsupportedContentError, UserFacingError, map_exc
 from mobian.core.models import Candidate, RareCharEntry, RecognitionResult, Stroke
 from mobian.core.recognition import merge_candidates
 from mobian.core.validation import ModelOutputError, parse_candidates, parse_entry
-from mobian.infra.image_renderer import SegmentationResult, prepare_for_model, segment_png
+from mobian.infra.image_renderer import (
+    SegmentationResult,
+    StrokeSegmentationResult,
+    prepare_for_model,
+    segment_png,
+    segment_strokes,
+)
 from mobian.infra.llm_client import LLMClient
 from mobian.infra.timing import log_timing
 from mobian.infra.windows_ink import LocalHandwritingRecognizer
@@ -23,6 +29,8 @@ AUTO_MODEL_TIMEOUT = 15.0
 MANUAL_MODEL_TIMEOUT = 60.0
 DICTIONARY_UNAVAILABLE_WARNING = "权威字库不可用，模型解释未校验"
 READING_ONLY_WARNING = "字库未提供释义；模型解释未校验"
+MULTI_FALLBACK_WARNING = "多字本地识别不可用或失败，已改用模型识别"
+MULTI_CANDIDATE_WARNING = "本地识别有多个候选，已采用第一个，可按字重查"
 
 _LOGGER = logging.getLogger("mobian.lookup")
 
@@ -68,6 +76,9 @@ class LookupService:
         max_segments: int = 12,
         local_lookup: Callable[[str], dict[str, str] | None] = lambda _: None,
         local_recognizer: LocalHandwritingRecognizer | None = None,
+        stroke_segmenter: Callable[
+            [Sequence[Stroke], tuple[int, int]], StrokeSegmentationResult
+        ] = segment_strokes,
         auto_model_timeout: float = AUTO_MODEL_TIMEOUT,
         manual_model_timeout: float = MANUAL_MODEL_TIMEOUT,
         dictionary: AuthoritativeDictionary | None = None,
@@ -79,6 +90,7 @@ class LookupService:
         self.max_segments = max_segments
         self.local_lookup = local_lookup
         self.local_recognizer = local_recognizer
+        self.stroke_segmenter = stroke_segmenter
         self.auto_model_timeout = auto_model_timeout
         self.manual_model_timeout = manual_model_timeout
         self.dictionary = dictionary
@@ -255,11 +267,65 @@ class LookupService:
                 )
         return items
 
-    def lookup_multi(self, png: bytes) -> list[LookupItem]:
+    def _lookup_multi_vlm(
+        self, png: bytes, warning: str | None = MULTI_FALLBACK_WARNING
+    ) -> list[LookupItem]:
         result = self.segmenter(png)
         if result.excessive or len(result.segments) > self.max_segments:
             raise TooManySegmentsError(result.segments)
-        return self.lookup_segments(result.segments)
+        items = self.lookup_segments(result.segments)
+        for item in items:
+            item.source = "model-unverified"
+            item.warning = self._combine_warnings(item.warning, warning)
+        return items
+
+    def _local_multi(
+        self,
+        strokes: Sequence[Stroke],
+        canvas_size: tuple[int, int],
+    ) -> list[LookupItem] | None:
+        assert self.local_recognizer is not None
+        try:
+            result = self.stroke_segmenter(strokes, canvas_size)
+        except Exception:
+            return None
+        if result.excessive or len(result.segments) > self.max_segments:
+            raise TooManySegmentsError([segment.png for segment in result.segments])
+        if not result.segments:
+            return None
+        picks: list[tuple[str, str | None, bytes]] = []
+        for segment in result.segments:
+            try:
+                candidates = self.local_recognizer.recognize(
+                    segment.strokes, max_candidates=3
+                )
+            except Exception:
+                return None
+            if not candidates:
+                return None
+            candidate_warning = (
+                MULTI_CANDIDATE_WARNING if len(candidates) > 1 else None
+            )
+            picks.append((candidates[0].char, candidate_warning, segment.png))
+        items: list[LookupItem] = []
+        for char, candidate_warning, source_png in picks:
+            item = self.lookup_confirmed(char, source_png)
+            item.warning = self._combine_warnings(item.warning, candidate_warning)
+            items.append(item)
+        return items
+
+    def lookup_multi(
+        self,
+        png: bytes,
+        strokes: Sequence[Stroke] | None = None,
+        canvas_size: tuple[int, int] | None = None,
+    ) -> list[LookupItem]:
+        if self.local_recognizer is None or not strokes or canvas_size is None:
+            return self._lookup_multi_vlm(png)
+        items = self._local_multi(strokes, canvas_size)
+        if items is None:
+            return self._lookup_multi_vlm(png)
+        return items
 
     def _prepare_hint(self, source_png: bytes) -> bytes:
         try:

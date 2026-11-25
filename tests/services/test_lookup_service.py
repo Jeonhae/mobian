@@ -8,7 +8,13 @@ from PIL import Image, ImageDraw
 from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import UnsupportedContentError, UserFacingError
 from mobian.core.models import Candidate, RareCharEntry, Reading
-from mobian.infra.image_renderer import SegmentationResult, render_strokes
+from mobian.infra.image_renderer import (
+    SegmentationResult,
+    StrokeSegment,
+    StrokeSegmentationError,
+    StrokeSegmentationResult,
+    render_strokes,
+)
 from mobian.infra.unihan import UnihanDataError
 from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.lookup_service import LookupItem, LookupService, TooManySegmentsError
@@ -827,4 +833,202 @@ def test_recognize_with_model_preserves_local_warning():
         b"png", [local_candidate("甲")], warning="本地识别不可用"
     )
     assert "本地识别不可用" in result.warning
+
+
+class FakeSegmenter:
+    def __init__(self, segments, excessive=False):
+        self.result = StrokeSegmentationResult(segments, excessive)
+
+    def __call__(self, strokes, size):
+        return self.result
+
+
+class FakeInk:
+    def __init__(self, results):
+        self.results = iter(results)
+        self.calls = []
+
+    def recognize(self, strokes, *, max_candidates=3):
+        self.calls.append(list(strokes))
+        return next(self.results)
+
+
+def test_multi_prefers_local_top_candidate_without_vlm():
+    segments = [
+        StrokeSegment(([(10, 10, 0.5)],), b"png-1"),
+        StrokeSegment(([(100, 10, 0.5)],), b"png-2"),
+    ]
+    ink = FakeInk(
+        [
+            [Candidate("甲", 1.0, source="local"), Candidate("由", 0.6, source="local")],
+            [Candidate("乙", 1.0, source="local")],
+        ]
+    )
+    client = FakeClient()
+    service = LookupService(
+        client,
+        local_recognizer=ink,
+        stroke_segmenter=FakeSegmenter(segments),
+        local_lookup=lambda char: {"字": char, "拼音": "x", "现代义项": "义"},
+        prepare=lambda p: p,
+    )
+    items = service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
+    assert [item.confirmed_char for item in items] == ["甲", "乙"]
+    assert items[0].warning
+    assert "本地识别有多个候选" in items[0].warning
+    assert not items[1].warning
+    assert items[0].source_png == b"png-1"
+    assert items[1].source_png == b"png-2"
+    assert len(ink.calls) == 2
+    assert ink.calls[0] == [[(10, 10, 0.5)]]
+    assert ink.calls[1] == [[(100, 10, 0.5)]]
+    assert client.seen == []
+
+
+def test_multi_passes_segment_png_to_lookup_confirmed(monkeypatch):
+    segments = [
+        StrokeSegment(([(10, 10, 0.5)],), b"png-1"),
+        StrokeSegment(([(100, 10, 0.5)],), b"png-2"),
+    ]
+    ink = FakeInk([[Candidate("甲", 1.0)], [Candidate("乙", 1.0)]])
+    calls = []
+
+    def fake_lookup(char, source_png=None):
+        calls.append((char, source_png))
+        return LookupItem(
+            entry=None,
+            error=None,
+            source_png=source_png,
+            source="local",
+            row={"字": char},
+            confirmed_char=char,
+        )
+
+    service = LookupService(
+        FakeClient(),
+        local_recognizer=ink,
+        stroke_segmenter=FakeSegmenter(segments),
+        prepare=lambda p: p,
+    )
+    monkeypatch.setattr(service, "lookup_confirmed", fake_lookup)
+    items = service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
+    assert calls == [("甲", b"png-1"), ("乙", b"png-2")]
+    assert [item.confirmed_char for item in items] == ["甲", "乙"]
+
+
+def test_multi_empty_local_candidates_fall_back_entire_batch():
+    segments = [
+        StrokeSegment(([(10, 10, 0.5)],), b"png-1"),
+        StrokeSegment(([(100, 10, 0.5)],), b"png-2"),
+    ]
+    ink = FakeInk([[Candidate("甲", 1.0)], []])
+    client = FakeClient([JSON])
+    confirmed = []
+
+    def local_lookup(char):
+        confirmed.append(char)
+        return {"字": char, "拼音": "x", "现代义项": "义"}
+
+    service = LookupService(
+        client,
+        local_recognizer=ink,
+        stroke_segmenter=FakeSegmenter(segments),
+        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
+        local_lookup=local_lookup,
+        prepare=lambda p: p,
+    )
+    items = service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
+    assert confirmed == []
+    assert len(items) == 1
+    assert items[0].source_png == b"vlm"
+    assert items[0].source == "model-unverified"
+    assert items[0].warning
+    assert "多字本地识别不可用或失败，已改用模型识别" in items[0].warning
+    assert client.seen
+
+
+def test_multi_local_exception_falls_back_to_vlm():
+    segments = [StrokeSegment(([(10, 10, 0.5)],), b"png-1")]
+
+    class BrokenInk:
+        def recognize(self, strokes, *, max_candidates=3):
+            raise UserFacingError("ink broke")
+
+    client = FakeClient([JSON])
+    service = LookupService(
+        client,
+        local_recognizer=BrokenInk(),
+        stroke_segmenter=FakeSegmenter(segments),
+        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
+        local_lookup=lambda char: (_ for _ in ()).throw(AssertionError("local called")),
+        prepare=lambda p: p,
+    )
+    items = service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
+    assert len(items) == 1
+    assert items[0].source == "model-unverified"
+    assert items[0].warning and "多字本地识别不可用或失败" in items[0].warning
+
+
+def test_multi_stroke_segmentation_error_falls_back_to_vlm():
+    class BrokenSegmenter:
+        def __call__(self, strokes, size):
+            raise StrokeSegmentationError("bad grouping")
+
+    client = FakeClient([JSON])
+    service = LookupService(
+        client,
+        local_recognizer=FakeInk([]),
+        stroke_segmenter=BrokenSegmenter(),
+        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
+        prepare=lambda p: p,
+    )
+    items = service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
+    assert len(items) == 1
+    assert items[0].source_png == b"vlm"
+    assert items[0].source == "model-unverified"
+    assert items[0].warning
+
+
+def test_multi_without_local_recognizer_falls_back_to_vlm():
+    client = FakeClient([JSON])
+    service = LookupService(
+        client,
+        stroke_segmenter=FakeSegmenter([]),
+        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
+        prepare=lambda p: p,
+    )
+    items = service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
+    assert items[0].source == "model-unverified"
+    assert items[0].warning and "多字本地识别不可用或失败" in items[0].warning
+
+
+def test_multi_without_strokes_or_size_falls_back_to_vlm():
+    client = FakeClient([JSON, JSON])
+    service = LookupService(
+        client,
+        local_recognizer=FakeInk([[Candidate("甲", 1.0)]]),
+        stroke_segmenter=FakeSegmenter([]),
+        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
+        local_lookup=lambda char: (_ for _ in ()).throw(AssertionError("local called")),
+        prepare=lambda p: p,
+    )
+    no_strokes = service.lookup_multi(b"png", None, (200, 100))
+    no_size = service.lookup_multi(b"png", [[(1, 1, 0.5)]], None)
+    for items in (no_strokes, no_size):
+        assert len(items) == 1
+        assert items[0].source == "model-unverified"
+        assert items[0].warning and "多字本地识别不可用或失败" in items[0].warning
+
+
+def test_multi_excessive_stroke_segments_raise():
+    segments = [StrokeSegment(([(10, 10, 0.5)],), b"a"), StrokeSegment(([(100, 10, 0.5)],), b"b")]
+    service = LookupService(
+        FakeClient(),
+        local_recognizer=FakeInk([]),
+        stroke_segmenter=FakeSegmenter(segments, excessive=True),
+    )
+    with pytest.raises(TooManySegmentsError) as exc:
+        service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
+    assert exc.value.count == len(segments)
+    assert exc.value.segments == [b"a", b"b"]
 
