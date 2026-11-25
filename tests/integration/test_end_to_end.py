@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from mobian.core.errors import UserFacingError
-from mobian.core.models import Candidate
+from mobian.core.models import TSV_HEADER, Candidate
 from mobian.infra.llm_client import LLMClient, LLMConfig
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.infra.unihan import UnihanDictionary
@@ -319,3 +319,48 @@ def test_jue_keeps_authoritative_reading_when_model_hallucinates():
     joined = " ".join(reading.meanings)
     assert "jade" in joined.lower()
     assert "珬" in joined
+
+
+def test_reading_only_entry_keeps_fact_and_model_explanation():
+    char = "\U00020003"
+
+    class FakeClient:
+        def explain_text(self, target, facts):
+            assert target == char
+            assert "qiě" in facts
+            assert "未提供" in facts
+            return json.dumps(
+                {
+                    "char": char,
+                    "readings": [
+                        {"pinyin": "qiě", "homophones": [], "meanings": ["模型释义"]}
+                    ],
+                    "classical_examples": [],
+                    "variants": [],
+                    "proper_name_reading": "",
+                },
+                ensure_ascii=False,
+            )
+
+    service = LookupService(
+        FakeClient(), prepare=lambda p: p, dictionary=UnihanDictionary()
+    )
+    item = service.lookup_confirmed(char)
+
+    assert item.ok()
+    assert item.source == "authoritative+model"
+    assert item.authoritative is not None
+    assert item.authoritative.char == char
+    assert item.authoritative.readings == ("qiě",)
+    assert item.authoritative.definitions == ()
+    assert item.authoritative.has_definitions is False
+    assert item.explanation is not None
+    assert item.explanation.readings[0].meanings == ["模型释义"]
+    assert item.entry is not None
+    assert item.entry.readings[0].pinyin == "qiě"
+    assert item.warning and "字库未提供释义" in item.warning
+
+    row = item.display_row()
+    assert set(row) == set(TSV_HEADER)
+    assert row["拼音"] == "qiě"
+    assert "模型释义" in row["现代义项"]

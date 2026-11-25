@@ -53,9 +53,20 @@ uv run python -m mobian
 
 字库定义来自 Unicode Unihan 的 `kDefinition` 字段，原文为英文；中文字义表达由模型整理，不保证是权威中文原文。模型读音与字库不一致时，采用字库读音并在状态栏提示。
 
+内置快照共 44,355 条：只要字有 `kMandarin` 读音就会收录，`kDefinition` 释义可选。只有读音、没有释义的字符也会命中字库；此时字库事实区显示读音和“字库未提供释义”，中文释义来自可编辑的模型解释区，并提示“字库未提供释义；模型解释未校验”。只有 `kDefinition`、没有读音的 1,141 条记录暂不收录。
+
+### 结果卡片：事实与解释
+
+字库命中时，结果卡片分为“字库事实（只读）”和“模型解释（可编辑）”两部分：
+
+- 事实区显示字、拼音、字库释义、结构/笔画、来源/版本，不能直接编辑。
+- 解释区只包含同音字、现代义项、文言语境例句、异体通假和专名读音；编辑解释不会改动字库事实。
+- 修正识别字使用事实区下方的独立输入框，点“按字重查”按新字重新查询，而不是修改事实。
+- 保存时仍生成现有 8 列 TSV：字、拼音来自字库事实，其余解释列来自模型解释或你的编辑；字库只有读音时释义列可以为空。
+
 ### 数据来源与更新
 
-内置权威字库来自 Unicode Unihan Database（当前版本 Unicode 18.0.0，许可证 Unicode License V3），详细字段与许可证见 `src/mobian/data/README.md`；完整许可证文本见 `src/mobian/data/LICENSE-Unicode.txt`。运行时通过 `importlib.resources` 读取打包的 `unihan.json.gz`，无需联网。
+内置权威字库来自 Unicode Unihan Database（当前版本 Unicode 18.0.0，许可证 Unicode License V3），详细字段、覆盖率与许可证见 `src/mobian/data/README.md`；完整许可证文本见 `src/mobian/data/LICENSE-Unicode.txt`。运行时通过 `importlib.resources` 读取打包的 `unihan.json.gz`，无需联网。
 
 重新生成数据：
 
@@ -72,7 +83,7 @@ uv run --no-sync python scripts/build_unihan_data.py `
 
 ## 生词本列
 
-字、拼音、同音字、现代义项、文言语境例句、异体通假、专名读音、更新时间。
+最终保存为 8 列 TSV：字、拼音、同音字、现代义项、文言语境例句、异体通假、专名读音、更新时间。字库命中时，字/拼音来自字库事实，其余解释列来自模型解释或手动编辑；本地生词本和模型未校验记录沿用原有 8 列字段。
 
 ## 打包
 
@@ -82,4 +93,4 @@ uv run --no-sync python scripts/build_unihan_data.py `
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 ```
 
-脚本会收集 WinRT 投影模块。构建后请运行 `dist/mobian/mobian.exe`，完成一次本地识别查询以确认打包正常。
+脚本通过 `--collect-data mobian` 收集内置字库数据，并收集 WinRT 投影模块。构建后请运行 `dist/mobian/mobian.exe`，查询 `㺷`（有读音和释义）和 `U+20003`（只有读音），确认事实区、解释区和数据读取正常。
