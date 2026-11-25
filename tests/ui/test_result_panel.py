@@ -352,3 +352,102 @@ def test_model_only_edited_row_uses_existing_fields(qtbot):
     row = panel.edited_rows()[0]
     assert row["字"] == "甲"
     assert row["现代义项"] == "改后"
+
+
+def test_facts_edited_row_uses_confirmed_char_when_dictionary_differs(qtbot):
+    item = LookupItem(
+        entry=RareCharEntry("甲", [Reading("xù", meanings=["玉名"])], updated_at="t"),
+        error=None,
+        source_png=None,
+        source="authoritative+model",
+        confirmed_char="甲",
+        authoritative=DictionaryEntry("㺷", ("xù",), ("jade",)),
+        explanation=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])]),
+    )
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([item])
+    row = panel.edited_rows()[0]
+    assert row["字"] == "甲"
+    assert row["拼音"] == "xù"
+
+
+def test_unadopted_model_explanation_is_not_editable_or_saved(qtbot):
+    item = LookupItem(
+        entry=RareCharEntry("㺷", [Reading("xù", meanings=["jade"])], updated_at="t"),
+        error=None,
+        source_png=None,
+        source="authoritative",
+        authoritative=DictionaryEntry("㺷", ("xù",), ("jade",)),
+        explanation=RareCharEntry("㺷", [Reading("qí", meanings=["犬名"])]),
+    )
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([item])
+    card = panel._cards[0]
+    assert card.explanation_fields == {}
+    assert "未采用模型解释" in card.explanation_label.text()
+    row = panel.edited_rows()[0]
+    assert row["现代义项"] == ""
+    assert "犬名" not in row["现代义项"]
+
+
+def test_adopted_explanation_filters_rejected_readings(qtbot):
+    item = LookupItem(
+        entry=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])], updated_at="t"),
+        error=None,
+        source_png=None,
+        source="authoritative+model",
+        authoritative=DictionaryEntry("㺷", ("xù",), ("jade",)),
+        explanation=RareCharEntry(
+            "㺷",
+            [
+                Reading("xù", meanings=["玉名"]),
+                Reading("qí", meanings=["犬名"]),
+            ],
+        ),
+    )
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([item])
+    card = panel._cards[0]
+    assert card.explanation_fields["现代义项"].toPlainText() == "玉名"
+    assert "犬名" not in card.explanation_fields["现代义项"].toPlainText()
+    assert panel.edited_rows()[0]["现代义项"] == "玉名"
+
+
+def test_facts_structure_and_source_show_missing_sentinel(qtbot):
+    item = LookupItem(
+        entry=RareCharEntry("㺷", [Reading("xù")], updated_at="t"),
+        error=None,
+        source_png=None,
+        source="authoritative",
+        authoritative=DictionaryEntry("㺷", ("xù",), source="", source_version=""),
+    )
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([item])
+    card = panel._cards[0]
+    assert card.fact_labels["结构/笔画"].text() == "字库未提供"
+    assert card.fact_labels["来源/版本"].text() == "字库未提供"
+
+
+def test_facts_edit_explanation_field_is_saved(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_facts_item()])
+    panel._cards[0].explanation_fields["现代义项"].setText("改后义项")
+    with qtbot.waitSignal(panel.saveRequested, timeout=1000) as blocker:
+        panel.save_button.click()
+    row = blocker.args[0][0]
+    assert row["字"] == "㺷"
+    assert row["现代义项"] == "改后义项"
+
+
+def test_facts_card_shows_source_label(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_facts_item()])
+    card = panel._cards[0]
+    assert card.source_label is not None
+    assert "权威字库 + 模型解释" in card.source_label.text()

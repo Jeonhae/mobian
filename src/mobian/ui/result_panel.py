@@ -1,3 +1,5 @@
+import unicodedata
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
@@ -20,7 +22,9 @@ LONG_FIELDS = {"同音字", "现代义项", "文言语境例句", "异体通假"
 EXPLANATION_COLUMNS = ("同音字", "现代义项", "文言语境例句", "异体通假", "专名读音")
 FACT_COLUMNS = ("字", "拼音", "字库释义", "结构/笔画", "来源/版本")
 MISSING_DEFINITION = "字库未提供释义"
+MISSING_FACT = "字库未提供"
 NO_MODEL_EXPLANATION = "未采用模型解释"
+ADOPTED_MODEL_SOURCE = "authoritative+model"
 
 
 class FieldEditor(QPlainTextEdit):
@@ -59,16 +63,28 @@ class FieldEditor(QPlainTextEdit):
         self.setPlainText(text)
 
 
-def _explanation_values(entry: RareCharEntry) -> dict[str, str]:
+def _normalize_reading(value: str) -> str:
+    return unicodedata.normalize("NFC", value).strip()
+
+
+def _explanation_values(
+    entry: RareCharEntry, allowed_readings: tuple[str, ...]
+) -> dict[str, str]:
+    allowed = {_normalize_reading(reading) for reading in allowed_readings}
+    readings = [
+        reading
+        for reading in entry.readings
+        if _normalize_reading(reading.pinyin) in allowed
+    ]
     return {
         "同音字": "；".join(
             "、".join(reading.homophones)
-            for reading in entry.readings
+            for reading in readings
             if reading.homophones
         ),
         "现代义项": "；".join(
             "；".join(reading.meanings)
-            for reading in entry.readings
+            for reading in readings
             if reading.meanings
         ),
         "文言语境例句": "；".join(entry.examples),
@@ -83,7 +99,7 @@ def _structure_text(entry: DictionaryEntry) -> str:
         parts.append(f"总笔画：{entry.total_strokes}")
     if entry.radical_stroke:
         parts.append(f"部首笔画：{entry.radical_stroke}")
-    return "；".join(parts) if parts else "未提供"
+    return "；".join(parts) if parts else MISSING_FACT
 
 
 class ResultCard(QGroupBox):
@@ -149,7 +165,7 @@ class ResultCard(QGroupBox):
         source = " ".join(
             part for part in (authoritative.source, authoritative.source_version) if part
         )
-        self.fact_labels["来源/版本"] = QLabel(source or "未提供")
+        self.fact_labels["来源/版本"] = QLabel(source or MISSING_FACT)
         for column in FACT_COLUMNS:
             label = self.fact_labels[column]
             label.setWordWrap(True)
@@ -165,10 +181,10 @@ class ResultCard(QGroupBox):
         correction.addWidget(relookup)
         layout.addLayout(correction)
 
-        if item.explanation is not None:
+        if item.explanation is not None and item.source == ADOPTED_MODEL_SOURCE:
             self.explanation_label = QLabel("模型解释（可编辑）")
             layout.addWidget(self.explanation_label)
-            values = _explanation_values(item.explanation)
+            values = _explanation_values(item.explanation, authoritative.readings)
             for column in EXPLANATION_COLUMNS:
                 if column in LONG_FIELDS:
                     field: QLineEdit | QPlainTextEdit = FieldEditor(values[column])
@@ -197,7 +213,11 @@ class ResultCard(QGroupBox):
         if self.item.authoritative is not None:
             authoritative = self.item.authoritative
             row = {column: "" for column in TSV_HEADER}
-            row["字"] = authoritative.char
+            row["字"] = (
+                self.item.entry.char
+                if self.item.entry is not None
+                else authoritative.char
+            )
             row["拼音"] = " / ".join(authoritative.readings)
             for column in EXPLANATION_COLUMNS:
                 field = self.explanation_fields.get(column)
