@@ -1,6 +1,6 @@
-﻿# 多字整体墨迹裁剪 Implementation Plan
+# 多字整体墨迹裁剪 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 多字切分前先求整体墨迹 bbox，在内容区域按内容宽度做列投影，避免宽画布/小字导致切分失真。
 
@@ -50,7 +50,7 @@
 - `_content_bbox(image: Image.Image, padding: int = CONTENT_PADDING) -> tuple[int,int,int,int] | None`
 - `segment_png` 先裁剪内容区域，再做 `_column_ranges`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_content_bbox_unions_ink_and_padding():
@@ -81,21 +81,21 @@ def test_segment_png_uses_content_width_for_centered_small_text():
 
 另加空墨迹测试：`segment_png(white_png)` 返回 `segments=[]`。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/infra/test_image_renderer.py -q`
 Expected: FAIL，`_content_bbox`/内容裁剪不存在，或宽画布返回 1 段。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 增加 `CONTENT_PADDING` 和 `_content_bbox`：灰度阈值 `<200`，无墨迹 `None`，四边加 padding 并 clamp。`segment_png` 解码后先 `_content_bbox`，有则裁剪；`_column_ranges`/`_crop_segment` 在裁剪图上运行。空墨迹返回 `SegmentationResult([], False)`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/infra/test_image_renderer.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/infra/image_renderer.py tests/infra/test_image_renderer.py
@@ -113,7 +113,7 @@ git commit -m "feat: crop ink content before image segmentation"
 **Interfaces:**
 - `segment_strokes` 先求渲染图内容 bbox；在裁剪图上列投影；stroke x 映射为 `x*scale+padding - content_left`；source PNG 从裁剪图生成。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_segment_strokes_uses_content_crop_for_wide_canvas():
@@ -136,12 +136,12 @@ def test_segment_strokes_uses_content_crop_for_wide_canvas():
 - PNG↔strokes 对应（每段 source PNG 只包含该组墨迹，宽度比例不同）；
 - 空 strokes 返回空；非空无 bbox/无法归组仍 `StrokeSegmentationError`。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/infra/test_image_renderer.py -q`
 Expected: FAIL，宽画布分组/源图不符合。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `segment_strokes`：
 
@@ -153,12 +153,12 @@ Expected: FAIL，宽画布分组/源图不符合。
 6. 分组、source PNG 从 cropped 图裁剪；
 7. 保持顺序和现有 `StrokeSegmentationError` 规则。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/infra/test_image_renderer.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/infra/image_renderer.py tests/infra/test_image_renderer.py
@@ -177,27 +177,27 @@ git commit -m "feat: crop content before stroke segmentation"
 **Interfaces:**
 - 不新增生产接口；验证 `segment_strokes`/`segment_png` 内容裁剪对多字本地与 VLM 回退的语义不变。
 
-- [ ] **Step 1: 写集成/服务测试**
+- [x] **Step 1: 写集成/服务测试**
 
 - 宽画布居中多字本地路径：真实 `segment_strokes` + fake Ink，断言两字顺序/source PNG。
 - VLM 回退：`segment_png` 内容裁剪后每个 source PNG/Fake client 仍按顺序；准备图不被破坏。
 - 无墨迹多字仍按现有空/错误路径。
 
-- [ ] **Step 2: 运行确认失败/通过**
+- [x] **Step 2: 运行确认失败/通过**
 
 Run: `uv run pytest tests/services tests/integration -q`
 Expected: 必要新断言先失败；实现已在 Task 1/2 时可直接通过。
 
-- [ ] **Step 3: 如有代码缺失，只补内容裁剪接线**
+- [x] **Step 3: 如有代码缺失，只补内容裁剪接线**
 
 不改服务编排、候选、字库或 UI。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/services tests/integration -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tests/services/test_lookup_service.py tests/integration/test_end_to_end.py
@@ -212,7 +212,7 @@ git commit -m "test: cover content-cropped multi segmentation"
 - Modify: `README.md`
 - Verify: full project / exe
 
-- [ ] **Step 1: 更新 README**
+- [x] **Step 1: 更新 README**
 
 说明：
 
@@ -222,7 +222,7 @@ git commit -m "test: cover content-cropped multi segmentation"
 - VLM 回退也使用内容区域
 - 单字路径不变
 
-- [ ] **Step 2: 完整门禁**
+- [x] **Step 2: 完整门禁**
 
 Run:
 
@@ -234,11 +234,11 @@ uv run mypy src
 
 Expected: 全部通过。
 
-- [ ] **Step 3: 打包 smoke**
+- [x] **Step 3: 打包 smoke**
 
 构建 exe，在宽画布上小幅居中写多个字，验证能稳定切分；再验证 VLM 回退路径仍可用。记录结果。
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add README.md

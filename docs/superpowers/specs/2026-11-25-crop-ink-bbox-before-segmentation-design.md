@@ -1,7 +1,7 @@
 # 多字切分前整体墨迹裁剪设计
 
 日期：2026-11-25
-状态：待确认
+状态：已确认
 相关文档：`openspec/changes/crop-ink-bbox-before-segmentation/`
 
 ## Intent
