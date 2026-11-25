@@ -1,6 +1,6 @@
-﻿# 权威字库覆盖与事实/解释分离 Implementation Plan
+# 权威字库覆盖与事实/解释分离 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 扩大 Unihan 读音覆盖到有 `kMandarin` 的字，并把结果卡片的字库事实区（只读）与模型解释区（可编辑）完整分开，最终仍生成现有 8 列 TSV。
 
@@ -57,7 +57,7 @@
 - readings 必须非空；definitions 可为空；无效 char/读音仍拒绝。
 - `UnihanDictionary` 接受 definitions=[] 的记录。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_entry_allows_reading_only():
@@ -94,23 +94,23 @@ def test_loader_accepts_empty_definitions(tmp_path):
     assert entry.has_definitions is False
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/core/test_dictionary.py tests/infra/test_unihan.py -q`
 Expected: FAIL，空 definitions 被拒绝或 `has_definitions` 不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `DictionaryEntry.__post_init__` 只要求 readings；definitions 可空但仍必须是字符串 tuple（元素非空）。增加 `has_definitions` property。
 
 `UnihanDictionary._string_tuple`/`_parse_entry` 接受空列表并返回 `()`；不要把空 definitions 当坏记录。坏 key、坏 readings、非字符串元素仍跳过。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/core/test_dictionary.py tests/infra/test_unihan.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/core/dictionary.py src/mobian/infra/unihan.py tests/core/test_dictionary.py tests/infra/test_unihan.py
@@ -132,7 +132,7 @@ git commit -m "feat: allow reading-only dictionary entries"
 - 数据目标：约 44,355 条；扩展 B+ 约 16,289。
 - 真实回归：`U+20003` 有读音无定义，`㺷` 有读音+定义。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_build_includes_reading_only_and_skips_definition_only(tmp_path):
@@ -176,12 +176,12 @@ def test_real_data_keeps_known_complete_entry():
     assert entry.definitions
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/infra/test_unihan_data.py -q`
 Expected: FAIL，reading-only 数据当前被过滤。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 修改构建脚本输出条件：至少一个 reading；definitions 可为空。保留 kTotalStrokes/kRSUnicode 可选。更新 README 条数/策略/跳过 definitions-only 数量。
 
@@ -195,12 +195,12 @@ uv run --no-sync python scripts/build_unihan_data.py `
   --source-url "https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip"
 ```
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/infra/test_unihan_data.py tests/infra/test_unihan.py -q`
 Expected: PASS；`U+20003` 有读音无定义，`㺷` 完整。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add scripts/build_unihan_data.py src/mobian/data tests/infra/test_unihan_data.py
@@ -219,7 +219,7 @@ git commit -m "feat: include reading-only Unihan entries"
 - `merge_dictionary_explanation(entry, explanation) -> (RareCharEntry, warning, used_model)`
 - 空 definitions 合法；无模型释义时 meanings 为空；模型读音仍按字库过滤。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_merge_reading_only_uses_model_meanings():
@@ -243,21 +243,21 @@ def test_merge_reading_only_without_model_keeps_meanings_empty():
     assert used_model is False
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/core/test_dictionary.py -q`
 Expected: FAIL，空 definitions 抛错或 meanings 逻辑不允许。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 删除 merge helper 对 `entry.definitions` 非空的假设：没有模型 meanings 且没有字库 definitions 时，meanings 为空；有模型匹配读音时仍使用模型 meanings；`used_model` 规则保持。不要用模型内容填 `DictionaryEntry`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/core/test_dictionary.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/core/dictionary.py tests/core/test_dictionary.py
@@ -278,7 +278,7 @@ git commit -m "feat: merge explanations for partial dictionary facts"
 - `entry` 仍是最终组合行；`row`/error/local 行为不变。
 - facts 路径 source/warning 保持：字库命中 `authoritative+model` 或 `authoritative`；未命中 `model-unverified`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_lookup_item_separates_facts_and_explanation():
@@ -309,12 +309,12 @@ def test_dictionary_only_has_facts_and_no_explanation():
 
 追加测试：本地行 facts/explanation 均为 None；字库未命中 explanation 非空、facts None；`relookup_item` 同样分离。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/services/test_lookup_service.py -q`
 Expected: FAIL，新字段不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 给 `LookupItem` 增加两个默认 None 字段。`lookup_confirmed`/`relookup_item`：
 
@@ -324,12 +324,12 @@ Expected: FAIL，新字段不存在。
 - 保持 `source`、warning、`confirmed_char`、`source_png`。
 - 部分字库记录 warning：“字库未提供释义；模型解释未校验”。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/services/test_lookup_service.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/services/lookup_service.py tests/services/test_lookup_service.py
@@ -351,7 +351,7 @@ git commit -m "feat: separate authoritative facts from explanations"
 - `ResultPanel.set_edited_char`/`request_relookup` 在 facts 路径使用 `char_input`。
 - local/model-only 路径保留现有 `fields` 行为。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_facts_block_is_read_only_and_model_block_is_editable(qtbot):
@@ -406,12 +406,12 @@ def test_facts_edited_row_uses_facts_char_and_pinyin(qtbot):
 
 再加：`set_edited_char` facts 路径改 `char_input`；`request_relookup` 读取修正字；local/model-only 仍使用 `fields["字"]`。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/ui/test_result_panel.py -q`
 Expected: FAIL，事实/解释分区/修正字不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 - facts 路径显示只读 `fact_labels`：字、拼音、字库释义（空则“字库未提供释义”）、结构/笔画、来源版本。
 - 增加 `char_input` + “按字重查”；默认 `confirmed_char` 或事实字。
@@ -421,12 +421,12 @@ Expected: FAIL，事实/解释分区/修正字不存在。
 - `ResultPanel.set_edited_char`/`request_relookup` 根据 card 类型选择 `char_input`/fields；`edited_rows` 调 `edited_row`。
 - 保持长字段、来源标签、失败/重试卡片。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/ui/test_result_panel.py tests/ui/test_main_window.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/ui/result_panel.py tests/ui/test_result_panel.py tests/ui/test_main_window.py
@@ -445,7 +445,7 @@ git commit -m "feat: separate fact and explanation editing"
 **Interfaces:**
 - 不新增生产接口；验证 Task 1–5 的组合行为。
 
-- [ ] **Step 1: 增加部分字段集成测试**
+- [x] **Step 1: 增加部分字段集成测试**
 
 ```python
 def test_reading_only_entry_keeps_fact_and_model_explanation():
@@ -466,7 +466,7 @@ def test_reading_only_entry_keeps_fact_and_model_explanation():
     assert item.warning
 ```
 
-- [ ] **Step 2: 更新 README**
+- [x] **Step 2: 更新 README**
 
 说明：
 
@@ -477,11 +477,11 @@ def test_reading_only_entry_keeps_fact_and_model_explanation():
 - 仅有定义记录暂不覆盖
 - 数据版本/许可证/更新命令
 
-- [ ] **Step 3: 打包验证**
+- [x] **Step 3: 打包验证**
 
 确认 `scripts/build.ps1` 仍含 `--collect-data mobian`，构建 exe，启动并查询 `U+20003` / `㺷`，确认事实区/解释区和数据读取。
 
-- [ ] **Step 4: 完整门禁**
+- [x] **Step 4: 完整门禁**
 
 Run:
 
@@ -493,7 +493,7 @@ uv run mypy src
 
 Expected: 全部通过，mypy `Success: no issues found`。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tests/integration/test_end_to_end.py README.md

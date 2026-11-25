@@ -1,7 +1,7 @@
 # 权威字库覆盖与事实/解释分离设计
 
 日期：2026-11-25
-状态：待确认
+状态：已确认
 相关文档：`openspec/changes/expand-authoritative-coverage/`
 
 ## Intent
