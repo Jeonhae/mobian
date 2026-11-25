@@ -216,18 +216,21 @@ def test_segment_strokes_out_of_bounds_raises():
 
 
 def test_segment_strokes_thin_only_raises():
-    strokes = [[(20, 10, 0.5), (20, 40, 0.5)]]
+    strokes = [
+        [(20, 10, 0.5), (20, 40, 0.5)],
+        [(380, 10, 0.5), (380, 40, 0.5)],
+    ]
     with pytest.raises(StrokeSegmentationError):
-        segment_strokes(strokes, (200, 100))
+        segment_strokes(strokes, (400, 100))
 
 
 def test_segment_strokes_thin_stroke_without_range_raises():
     strokes = [
         [(20, 10, 0.5), (20, 40, 0.5)],
-        [(60, 20, 0.5), (140, 20, 0.5)],
+        [(200, 20, 0.5), (500, 20, 0.5)],
     ]
     with pytest.raises(StrokeSegmentationError):
-        segment_strokes(strokes, (200, 100))
+        segment_strokes(strokes, (600, 100))
 
 
 def test_segment_strokes_normal_grouping_still_works():
@@ -280,3 +283,57 @@ def test_segment_strokes_assigns_vertical_stroke_within_group():
     assert len(result.segments) == 2
     assert result.segments[0].strokes == (strokes[0], strokes[1])
     assert result.segments[1].strokes == (strokes[2],)
+
+
+def test_segment_strokes_uses_content_crop_for_wide_canvas():
+    strokes = [
+        [(800, 100, 0.5), (840, 100, 0.5)],
+        [(860, 100, 0.5), (900, 100, 0.5)],
+    ]
+    result = segment_strokes(strokes, (2000, 300))
+    assert len(result.segments) == 2
+    assert [len(segment.strokes) for segment in result.segments] == [1, 1]
+    for segment in result.segments:
+        with Image.open(io.BytesIO(segment.png)) as crop:
+            assert crop.width < 300
+
+
+def test_segment_strokes_wide_canvas_keeps_vertical_stroke_in_group():
+    strokes = [
+        [(800, 100, 0.5), (900, 100, 0.5)],
+        [(850, 60, 0.5), (850, 140, 0.5)],
+        [(1100, 100, 0.5), (1200, 100, 0.5)],
+    ]
+    result = segment_strokes(strokes, (2000, 300))
+    assert len(result.segments) == 2
+    assert result.segments[0].strokes == (strokes[0], strokes[1])
+    assert result.segments[1].strokes == (strokes[2],)
+
+
+def test_segment_strokes_wide_canvas_png_matches_assigned_strokes_only():
+    strokes = [
+        [(800, 100, 0.5), (850, 100, 0.5)],
+        [(1100, 100, 0.5), (1200, 100, 0.5)],
+    ]
+    result = segment_strokes(strokes, (2000, 300))
+    assert len(result.segments) == 2
+    assert result.segments[0].strokes == (strokes[0],)
+    assert result.segments[1].strokes == (strokes[1],)
+
+    first_left, first_right = _ink_x_bounds(result.segments[0].png)
+    second_left, second_right = _ink_x_bounds(result.segments[1].png)
+
+    assert first_left == SEGMENT_MARGIN
+    assert second_left == SEGMENT_MARGIN
+    assert first_right - first_left == 100
+    assert second_right - second_left == 200
+
+
+def test_segment_strokes_nonempty_without_content_bbox_raises(monkeypatch):
+    monkeypatch.setattr(
+        "mobian.infra.image_renderer._content_bbox",
+        lambda image: None,
+    )
+    strokes = [[(10, 20, 0.5), (40, 20, 0.5)]]
+    with pytest.raises(StrokeSegmentationError):
+        segment_strokes(strokes, (200, 100))

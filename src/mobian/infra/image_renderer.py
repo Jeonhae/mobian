@@ -206,7 +206,12 @@ def segment_strokes(
 
     png = render_strokes(stroke_list, size)
     image = Image.open(io.BytesIO(png)).convert("L")
-    ranges = _column_ranges(image)
+    bbox = _content_bbox(image)
+    if bbox is None:
+        raise StrokeSegmentationError("no content bbox found for non-empty strokes")
+    content = image.crop(bbox)
+    content_left = bbox[0]
+    ranges = _column_ranges(content)
     if not ranges:
         raise StrokeSegmentationError("no column ranges found for non-empty strokes")
 
@@ -214,7 +219,9 @@ def segment_strokes(
     for stroke in stroke_list:
         if not stroke:
             continue
-        xs = [x * DEFAULT_SCALE + DEFAULT_PADDING for x, _, _ in stroke]
+        xs = [
+            x * DEFAULT_SCALE + DEFAULT_PADDING - content_left for x, _, _ in stroke
+        ]
         half_width = _stroke_width(stroke[-1][2], DEFAULT_SCALE) / 2
         index = _assign_range(min(xs) - half_width, max(xs) + half_width, ranges)
         if index is None:
@@ -225,7 +232,7 @@ def segment_strokes(
         raise StrokeSegmentationError("column range has no assigned strokes")
 
     segments = [
-        StrokeSegment(strokes=tuple(group), png=_crop_segment(image, start, end))
+        StrokeSegment(strokes=tuple(group), png=_crop_segment(content, start, end))
         for (start, end), group in zip(ranges, groups, strict=True)
     ]
     return StrokeSegmentationResult(
