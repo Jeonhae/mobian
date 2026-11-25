@@ -3,7 +3,11 @@ from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QScrollArea
 
 from mobian.core.dictionary import DictionaryEntry
 from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
-from mobian.services.lookup_service import LookupItem
+from mobian.services.lookup_service import (
+    MULTI_CANDIDATE_WARNING,
+    MULTI_FALLBACK_WARNING,
+    LookupItem,
+)
 from mobian.ui.result_panel import FieldEditor, ResultCard, ResultPanel
 
 
@@ -503,3 +507,72 @@ def test_facts_card_shows_source_label(qtbot):
     card = panel._cards[0]
     assert card.source_label is not None
     assert "权威字库 + 模型解释" in card.source_label.text()
+
+
+def make_multi_facts_item(char, pinyin, source_png=b"img", warning=None):
+    entry = RareCharEntry(char, [Reading(pinyin, meanings=["玉名"])], updated_at="t")
+    return LookupItem(
+        entry=entry,
+        error=None,
+        source_png=source_png,
+        source="authoritative+model",
+        confirmed_char=char,
+        warning=warning,
+        authoritative=DictionaryEntry(char, (pinyin,), ("jade",), total_strokes=3),
+        explanation=RareCharEntry(char, [Reading(pinyin, meanings=["玉名"])]),
+    )
+
+
+def test_multi_local_items_render_facts_and_source_cards(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items(
+        [
+            make_multi_facts_item("㺷", "xù", b"first"),
+            make_multi_facts_item("玊", "sù", b"second"),
+        ]
+    )
+    assert len(panel._cards) == 2
+    for card, char in zip(panel._cards, ["㺷", "玊"], strict=True):
+        assert card.fact_labels["字"].text() == char
+        assert card.explanation_fields["现代义项"].toPlainText() == "玉名"
+        assert card.source_label is not None
+        assert "权威字库 + 模型解释" in card.source_label.text()
+
+
+def test_multi_candidate_warning_is_shown_on_card(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items(
+        [make_multi_facts_item("㺷", "xù", warning=MULTI_CANDIDATE_WARNING)]
+    )
+    card = panel._cards[0]
+    assert card.warning_label is not None
+    assert MULTI_CANDIDATE_WARNING in card.warning_label.text()
+
+
+def test_card_without_warning_has_no_warning_label(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_multi_facts_item("㺷", "xù")])
+    assert panel._cards[0].warning_label is None
+
+
+def test_vlm_fallback_card_marks_model_unverified_and_warns(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    item = LookupItem(
+        entry=RareCharEntry("甲", [Reading("x", meanings=["义"])], updated_at="t"),
+        error=None,
+        source_png=b"first",
+        source="model-unverified",
+        warning=MULTI_FALLBACK_WARNING,
+    )
+    panel.set_items([item])
+    card = panel._cards[0]
+    assert card.source_label is not None
+    assert "模型解释（未校验）" in card.source_label.text()
+    assert "本地生词本" not in card.source_label.text()
+    assert card.fact_labels == {}
+    assert card.warning_label is not None
+    assert MULTI_FALLBACK_WARNING in card.warning_label.text()

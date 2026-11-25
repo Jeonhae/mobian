@@ -14,7 +14,12 @@ from mobian.core.models import (
     RecognitionResult,
 )
 from mobian.infra.tsv_repository import TSVRepository
-from mobian.services.lookup_service import LookupItem, TooManySegmentsError
+from mobian.services.lookup_service import (
+    MULTI_CANDIDATE_WARNING,
+    MULTI_FALLBACK_WARNING,
+    LookupItem,
+    TooManySegmentsError,
+)
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import Settings
 from mobian.ui.main_window import MainWindow
@@ -54,6 +59,7 @@ class FakeLookup:
         self.multi_canvas_size = None
         self.confirmed_chars = []
         self.relookup_calls = []
+        self.relookup_pngs = []
 
     auto_model_timeout = 15.0
     manual_model_timeout = 60.0
@@ -101,6 +107,7 @@ class FakeLookup:
 
     def relookup_item(self, char, source_png=None):
         self.relookup_calls.append(char)
+        self.relookup_pngs.append(source_png)
         entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
         return LookupItem(
             entry=entry,
@@ -1559,3 +1566,113 @@ def test_recognition_worker_hard_deadline_manual_retry(qtbot):
     assert len(results) == 1
     assert results[0].candidates == existing
     assert "超时" in (results[0].warning or "")
+
+
+def make_multi_facts_item(char, pinyin, source_png, warning=None):
+    entry = RareCharEntry(char, [Reading(pinyin, meanings=["玉名"])], updated_at="t")
+    return LookupItem(
+        entry=entry,
+        error=None,
+        source_png=source_png,
+        source="authoritative+model",
+        confirmed_char=char,
+        warning=warning,
+        authoritative=DictionaryEntry(char, (pinyin,), ("jade",), total_strokes=3),
+        explanation=RareCharEntry(char, [Reading(pinyin, meanings=["玉名"])]),
+    )
+
+
+class MultiFactsLookup(FakeLookup):
+    def __init__(self, *, warning=None):
+        super().__init__()
+        self.multi_warning = warning
+
+    def lookup_multi(self, png, strokes=None, canvas_size=None):
+        self.multi_calls += 1
+        return [
+            make_multi_facts_item("㺷", "xù", b"first", self.multi_warning),
+            make_multi_facts_item("玊", "sù", b"second", self.multi_warning),
+        ]
+
+
+def test_multi_local_results_render_facts_and_source_cards(qtbot):
+    window = make_window(qtbot, MultiFactsLookup())
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: len(window.result_panel._cards) == 2, timeout=2000)
+    for card, char in zip(window.result_panel._cards, ["㺷", "玊"], strict=True):
+        assert card.fact_labels["字"].text() == char
+        assert card.explanation_fields["现代义项"].toPlainText() == "玉名"
+        assert card.source_label is not None
+        assert "权威字库 + 模型解释" in card.source_label.text()
+
+
+def test_multi_candidate_warning_visible_in_status_and_card(qtbot):
+    window = make_window(qtbot, MultiFactsLookup(warning=MULTI_CANDIDATE_WARNING))
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: len(window.result_panel._cards) == 2, timeout=2000)
+    assert MULTI_CANDIDATE_WARNING in window.statusBar().currentMessage()
+    for card in window.result_panel._cards:
+        assert card.warning_label is not None
+        assert MULTI_CANDIDATE_WARNING in card.warning_label.text()
+
+
+class MultiFallbackLookup(FakeLookup):
+    def lookup_multi(self, png, strokes=None, canvas_size=None):
+        self.multi_calls += 1
+        return [
+            LookupItem(
+                entry=RareCharEntry("甲", [Reading("x", [], ["义"])], updated_at="t"),
+                error=None,
+                source_png=b"first",
+                source="model-unverified",
+                warning=MULTI_FALLBACK_WARNING,
+            ),
+            LookupItem(
+                entry=RareCharEntry("乙", [Reading("y", [], ["义"])], updated_at="t"),
+                error=None,
+                source_png=b"second",
+                source="model-unverified",
+                warning=MULTI_FALLBACK_WARNING,
+            ),
+        ]
+
+
+def test_multi_vlm_fallback_marks_model_unverified(qtbot):
+    window = make_window(qtbot, MultiFallbackLookup())
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: len(window.result_panel._cards) == 2, timeout=2000)
+    assert MULTI_FALLBACK_WARNING in window.statusBar().currentMessage()
+    for card in window.result_panel._cards:
+        assert card.source_label is not None
+        assert "模型解释（未校验）" in card.source_label.text()
+        assert "本地生词本" not in card.source_label.text()
+        assert card.fact_labels == {}
+        assert card.warning_label is not None
+        assert MULTI_FALLBACK_WARNING in card.warning_label.text()
+
+
+def test_multi_relookup_uses_item_source_png_and_preserves_other_card(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    window._items = [
+        make_multi_facts_item("㺷", "xù", b"first"),
+        make_multi_facts_item("玊", "sù", b"second"),
+    ]
+    window.result_panel.set_items(window._items)
+    window.result_panel.set_edited_char(1, "玉")
+
+    window.result_panel.request_relookup(1)
+
+    qtbot.waitUntil(lambda: lookup.relookup_calls == ["玉"], timeout=2000)
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert lookup.relookup_pngs == [b"second"]
+    assert window._items[0].authoritative.char == "㺷"
+    assert window.result_panel._cards[0].fact_labels["字"].text() == "㺷"
+    assert window.result_panel._cards[1].fields["字"].text() == "玉"
+    assert window._items[1].confirmed_char == "玉"

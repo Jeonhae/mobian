@@ -124,6 +124,7 @@ class ResultCard(QGroupBox):
         self.char_input: QLineEdit | None = None
         self.explanation_label: QLabel | None = None
         self.source_label: QLabel | None = None
+        self.warning_label: QLabel | None = None
         layout = QVBoxLayout(self)
         if item.authoritative is not None:
             self._build_facts(layout, item)
@@ -139,6 +140,10 @@ class ResultCard(QGroupBox):
             retry = QPushButton("重试")
             retry.clicked.connect(lambda: panel.request_retry(index))
             layout.addWidget(retry)
+        if item.warning:
+            self.warning_label = QLabel(item.warning)
+            self.warning_label.setWordWrap(True)
+            layout.addWidget(self.warning_label)
 
     def _build_fields(self, layout: QVBoxLayout, row: dict[str, str]) -> None:
         for column in TSV_HEADER:
