@@ -1,6 +1,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QScrollArea
 
+from mobian.core.dictionary import DictionaryEntry
 from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
 from mobian.services.lookup_service import LookupItem
 from mobian.ui.result_panel import FieldEditor, ResultCard, ResultPanel
@@ -9,6 +10,28 @@ from mobian.ui.result_panel import FieldEditor, ResultCard, ResultPanel
 def make_item(char="龘", source=None):
     entry = RareCharEntry(char, [Reading("dá", ["达"], ["龙飞之貌"])], updated_at="t")
     return LookupItem(entry=entry, error=None, source_png=b"img", source=source)
+
+
+def make_facts_item(
+    char="㺷",
+    pinyin="xù",
+    definitions=("jade",),
+    meanings=("玉名",),
+    explanation=True,
+):
+    entry = RareCharEntry(char, [Reading(pinyin, meanings=list(meanings))], updated_at="t")
+    return LookupItem(
+        entry=entry,
+        error=None,
+        source_png=None,
+        source="authoritative+model",
+        authoritative=DictionaryEntry(char, (pinyin,), definitions, total_strokes=3),
+        explanation=(
+            RareCharEntry(char, [Reading(pinyin, meanings=list(meanings))])
+            if explanation
+            else None
+        ),
+    )
 
 
 LOCAL_ROW = {column: "" for column in TSV_HEADER}
@@ -229,3 +252,103 @@ def test_local_row_uses_same_multiline_fields(qtbot):
     panel.set_items([item])
     assert isinstance(panel._cards[0].fields["现代义项"], FieldEditor)
     assert panel._cards[0].fields["现代义项"].toPlainText() == LONG
+
+
+def test_facts_block_is_read_only_and_model_block_is_editable(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_facts_item()])
+    card = panel._cards[0]
+    assert "xù" in card.fact_labels["拼音"].text()
+    assert card.explanation_fields["现代义项"].toPlainText() == "玉名"
+    assert "字" not in card.fields
+    assert "拼音" not in card.fields
+
+
+def test_facts_block_shows_char_structure_and_source(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_facts_item()])
+    card = panel._cards[0]
+    assert card.fact_labels["字"].text() == "㺷"
+    assert "笔画" in card.fact_labels["结构/笔画"].text()
+    assert "Unihan" in card.fact_labels["来源/版本"].text()
+
+
+def test_reading_only_fact_shows_missing_definition(qtbot):
+    item = LookupItem(
+        entry=RareCharEntry("㐃", [Reading("qí")], updated_at="t"),
+        error=None,
+        source_png=None,
+        source="authoritative+model",
+        authoritative=DictionaryEntry("㐃", ("qí",), ()),
+        explanation=RareCharEntry("㐃", [Reading("qí", meanings=["模型释义"])]),
+    )
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([item])
+    assert "字库未提供释义" in panel._cards[0].fact_labels["字库释义"].text()
+
+
+def test_dictionary_only_shows_no_model_explanation(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_facts_item(explanation=False)])
+    card = panel._cards[0]
+    assert card.explanation_fields == {}
+    assert "未采用模型解释" in card.explanation_label.text()
+    row = panel.edited_rows()[0]
+    assert row["现代义项"] == ""
+
+
+def test_facts_edited_row_uses_facts_char_and_pinyin(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_facts_item()])
+    panel.set_edited_char(0, "龘")
+    with qtbot.waitSignal(panel.relookupRequested, timeout=1000) as blocker:
+        panel.request_relookup(0)
+    assert blocker.args == [0, "龘"]
+    row = panel.edited_rows()[0]
+    assert row["字"] == "㺷"
+    assert row["拼音"] == "xù"
+    assert row["现代义项"] == "玉名"
+    assert set(row) == set(TSV_HEADER)
+
+
+def test_facts_correction_uses_char_input_not_fields(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_facts_item()])
+    card = panel._cards[0]
+    assert card.char_input is not None
+    assert card.char_input.text() == "㺷"
+    panel.set_edited_char(0, "龘")
+    assert card.char_input.text() == "龘"
+
+
+def test_explanation_fields_exclude_fact_columns(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_facts_item()])
+    card = panel._cards[0]
+    assert set(card.explanation_fields) == {
+        "同音字",
+        "现代义项",
+        "文言语境例句",
+        "异体通假",
+        "专名读音",
+    }
+    assert isinstance(card.explanation_fields["现代义项"], FieldEditor)
+    assert isinstance(card.explanation_fields["专名读音"], QLineEdit)
+
+
+def test_model_only_edited_row_uses_existing_fields(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_item()])
+    panel._cards[0].fields["现代义项"].setText("改后")
+    panel.set_edited_char(0, "甲")
+    row = panel.edited_rows()[0]
+    assert row["字"] == "甲"
+    assert row["现代义项"] == "改后"

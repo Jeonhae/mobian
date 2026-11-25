@@ -12,10 +12,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mobian.core.models import TSV_HEADER
+from mobian.core.dictionary import DictionaryEntry
+from mobian.core.models import TSV_HEADER, RareCharEntry
 from mobian.services.lookup_service import LookupItem
 
 LONG_FIELDS = {"同音字", "现代义项", "文言语境例句", "异体通假"}
+EXPLANATION_COLUMNS = ("同音字", "现代义项", "文言语境例句", "异体通假", "专名读音")
+FACT_COLUMNS = ("字", "拼音", "字库释义", "结构/笔画", "来源/版本")
+MISSING_DEFINITION = "字库未提供释义"
+NO_MODEL_EXPLANATION = "未采用模型解释"
 
 
 class FieldEditor(QPlainTextEdit):
@@ -54,6 +59,33 @@ class FieldEditor(QPlainTextEdit):
         self.setPlainText(text)
 
 
+def _explanation_values(entry: RareCharEntry) -> dict[str, str]:
+    return {
+        "同音字": "；".join(
+            "、".join(reading.homophones)
+            for reading in entry.readings
+            if reading.homophones
+        ),
+        "现代义项": "；".join(
+            "；".join(reading.meanings)
+            for reading in entry.readings
+            if reading.meanings
+        ),
+        "文言语境例句": "；".join(entry.examples),
+        "异体通假": "；".join(entry.variants),
+        "专名读音": entry.proper_name_reading,
+    }
+
+
+def _structure_text(entry: DictionaryEntry) -> str:
+    parts: list[str] = []
+    if entry.total_strokes is not None:
+        parts.append(f"总笔画：{entry.total_strokes}")
+    if entry.radical_stroke:
+        parts.append(f"部首笔画：{entry.radical_stroke}")
+    return "；".join(parts) if parts else "未提供"
+
+
 class ResultCard(QGroupBox):
     _SOURCE_TEXT = {
         "local": "来源：本地生词本",
@@ -66,34 +98,114 @@ class ResultCard(QGroupBox):
         super().__init__(f"结果 {index + 1}")
         self.index = index
         self.panel = panel
+        self.item = item
         self.fields: dict[str, QLineEdit | QPlainTextEdit] = {}
+        self.fact_labels: dict[str, QLabel] = {}
+        self.explanation_fields: dict[str, QLineEdit | QPlainTextEdit] = {}
+        self.char_input: QLineEdit | None = None
+        self.explanation_label: QLabel | None = None
         self.source_label: QLabel | None = None
         layout = QVBoxLayout(self)
-        row = item.display_row()
-        if row:
-            for column in TSV_HEADER:
-                if column in LONG_FIELDS:
-                    field: QLineEdit | QPlainTextEdit = FieldEditor(row.get(column, ""))
-                else:
-                    line_field = QLineEdit(row.get(column, ""))
-                    line_field.setReadOnly(column == "更新时间")
-                    field = line_field
-                self.fields[column] = field
-                layout.addWidget(QLabel(column))
-                layout.addWidget(field)
-            if item.source is not None:
-                self.source_label = QLabel(self._source_text(item.source))
-                layout.addWidget(self.source_label)
-            buttons = QHBoxLayout()
-            relookup = QPushButton("按字重查")
-            relookup.clicked.connect(lambda: panel.request_relookup(index))
-            buttons.addWidget(relookup)
-            layout.addLayout(buttons)
+        if item.authoritative is not None:
+            self._build_facts(layout, item)
+            self._add_source_label(layout, item)
+        elif item.display_row():
+            self._build_fields(layout, item.display_row())
+            self._add_source_label(layout, item)
+            self._add_relookup(layout)
         else:
-            layout.addWidget(QLabel(f"失败：{item.error.message if item.error else '未知错误'}"))
+            layout.addWidget(
+                QLabel(f"失败：{item.error.message if item.error else '未知错误'}")
+            )
             retry = QPushButton("重试")
             retry.clicked.connect(lambda: panel.request_retry(index))
             layout.addWidget(retry)
+
+    def _build_fields(self, layout: QVBoxLayout, row: dict[str, str]) -> None:
+        for column in TSV_HEADER:
+            if column in LONG_FIELDS:
+                field: QLineEdit | QPlainTextEdit = FieldEditor(row.get(column, ""))
+            else:
+                line_field = QLineEdit(row.get(column, ""))
+                line_field.setReadOnly(column == "更新时间")
+                field = line_field
+            self.fields[column] = field
+            layout.addWidget(QLabel(column))
+            layout.addWidget(field)
+
+    def _build_facts(self, layout: QVBoxLayout, item: LookupItem) -> None:
+        authoritative = item.authoritative
+        assert authoritative is not None
+        layout.addWidget(QLabel("字库事实（只读）"))
+        self.fact_labels["字"] = QLabel(authoritative.char)
+        self.fact_labels["拼音"] = QLabel(" / ".join(authoritative.readings))
+        if authoritative.has_definitions:
+            self.fact_labels["字库释义"] = QLabel(
+                "；".join(authoritative.definitions)
+            )
+        else:
+            self.fact_labels["字库释义"] = QLabel(MISSING_DEFINITION)
+        self.fact_labels["结构/笔画"] = QLabel(_structure_text(authoritative))
+        source = " ".join(
+            part for part in (authoritative.source, authoritative.source_version) if part
+        )
+        self.fact_labels["来源/版本"] = QLabel(source or "未提供")
+        for column in FACT_COLUMNS:
+            label = self.fact_labels[column]
+            label.setWordWrap(True)
+            layout.addWidget(QLabel(column))
+            layout.addWidget(label)
+
+        correction = QHBoxLayout()
+        correction.addWidget(QLabel("修正识读字"))
+        self.char_input = QLineEdit(item.confirmed_char or authoritative.char)
+        correction.addWidget(self.char_input)
+        relookup = QPushButton("按字重查")
+        relookup.clicked.connect(lambda: self.panel.request_relookup(self.index))
+        correction.addWidget(relookup)
+        layout.addLayout(correction)
+
+        if item.explanation is not None:
+            self.explanation_label = QLabel("模型解释（可编辑）")
+            layout.addWidget(self.explanation_label)
+            values = _explanation_values(item.explanation)
+            for column in EXPLANATION_COLUMNS:
+                if column in LONG_FIELDS:
+                    field: QLineEdit | QPlainTextEdit = FieldEditor(values[column])
+                else:
+                    field = QLineEdit(values[column])
+                self.explanation_fields[column] = field
+                layout.addWidget(QLabel(column))
+                layout.addWidget(field)
+        else:
+            self.explanation_label = QLabel(NO_MODEL_EXPLANATION)
+            layout.addWidget(self.explanation_label)
+
+    def _add_source_label(self, layout: QVBoxLayout, item: LookupItem) -> None:
+        if item.source is not None:
+            self.source_label = QLabel(self._source_text(item.source))
+            layout.addWidget(self.source_label)
+
+    def _add_relookup(self, layout: QVBoxLayout) -> None:
+        buttons = QHBoxLayout()
+        relookup = QPushButton("按字重查")
+        relookup.clicked.connect(lambda: self.panel.request_relookup(self.index))
+        buttons.addWidget(relookup)
+        layout.addLayout(buttons)
+
+    def edited_row(self) -> dict[str, str]:
+        if self.item.authoritative is not None:
+            authoritative = self.item.authoritative
+            row = {column: "" for column in TSV_HEADER}
+            row["字"] = authoritative.char
+            row["拼音"] = " / ".join(authoritative.readings)
+            for column in EXPLANATION_COLUMNS:
+                field = self.explanation_fields.get(column)
+                row[column] = _field_text(field) if field is not None else ""
+            if self.item.entry is not None:
+                row["更新时间"] = self.item.entry.updated_at
+            return row
+        return {column: _field_text(field) for column, field in self.fields.items()}
 
     def _source_text(self, source: str) -> str:
         return self._SOURCE_TEXT.get(source, f"来源：{source}")
@@ -155,13 +267,21 @@ class ResultPanel(QWidget):
         self._cards_layout.insertWidget(index, card)
 
     def set_edited_char(self, index: int, char: str) -> None:
-        field = self._cards[index].fields["字"]
+        card = self._cards[index]
+        if card.char_input is not None:
+            card.char_input.setText(char)
+            return
+        field = card.fields.get("字")
         if isinstance(field, QLineEdit):
             field.setText(char)
 
     def request_relookup(self, index: int) -> None:
-        field = self._cards[index].fields["字"]
-        char = field.text().strip() if isinstance(field, QLineEdit) else ""
+        card = self._cards[index]
+        if card.char_input is not None:
+            char = card.char_input.text().strip()
+        else:
+            field = card.fields.get("字")
+            char = field.text().strip() if isinstance(field, QLineEdit) else ""
         self.relookupRequested.emit(index, char)
 
     def request_retry(self, index: int) -> None:
@@ -171,5 +291,5 @@ class ResultPanel(QWidget):
         rows = []
         for item, card in zip(self._items, self._cards, strict=True):
             if item.ok():
-                rows.append({column: _field_text(field) for column, field in card.fields.items()})
+                rows.append(card.edited_row())
         return rows
