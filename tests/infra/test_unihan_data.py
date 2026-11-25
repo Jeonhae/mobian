@@ -151,6 +151,14 @@ def test_real_unihan_contains_jue_char():
     assert any("jade" in definition.lower() for definition in entry.definitions)
 
 
+def test_real_data_matches_documented_coverage():
+    data_path = PROJECT_ROOT / "src" / "mobian" / "data" / "unihan.json.gz"
+    entries = read_output(data_path)["entries"]
+    assert len(entries) == 44355
+    extension_b_plus = [char for char in entries if 0x20000 <= ord(char) <= 0x2FFFF]
+    assert len(extension_b_plus) == 16289
+
+
 def test_unicode_license_file_is_bundled():
     license_path = PROJECT_ROOT / "src" / "mobian" / "data" / "LICENSE-Unicode.txt"
     assert license_path.is_file()

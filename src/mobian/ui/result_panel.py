@@ -76,6 +76,9 @@ def _explanation_values(
         for reading in entry.readings
         if _normalize_reading(reading.pinyin) in allowed
     ]
+    proper_name_reading = _normalize_reading(entry.proper_name_reading)
+    if proper_name_reading not in allowed:
+        proper_name_reading = ""
     return {
         "同音字": "；".join(
             "、".join(reading.homophones)
@@ -89,7 +92,7 @@ def _explanation_values(
         ),
         "文言语境例句": "；".join(entry.examples),
         "异体通假": "；".join(entry.variants),
-        "专名读音": entry.proper_name_reading,
+        "专名读音": proper_name_reading,
     }
 
 

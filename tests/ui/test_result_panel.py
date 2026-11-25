@@ -416,6 +416,58 @@ def test_adopted_explanation_filters_rejected_readings(qtbot):
     assert panel.edited_rows()[0]["现代义项"] == "玉名"
 
 
+def test_adopted_explanation_drops_rejected_proper_name_reading(qtbot):
+    item = LookupItem(
+        entry=RareCharEntry(
+            "㺷",
+            [Reading("xù", meanings=["玉名"])],
+            proper_name_reading="",
+            updated_at="t",
+        ),
+        error=None,
+        source_png=None,
+        source="authoritative+model",
+        authoritative=DictionaryEntry("㺷", ("xù",), ("jade",)),
+        explanation=RareCharEntry(
+            "㺷",
+            [Reading("xù", meanings=["玉名"])],
+            proper_name_reading="yù",
+        ),
+    )
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([item])
+    card = panel._cards[0]
+    assert card.explanation_fields["专名读音"].text() == ""
+    assert panel.edited_rows()[0]["专名读音"] == ""
+
+
+def test_adopted_explanation_keeps_allowed_proper_name_reading(qtbot):
+    item = LookupItem(
+        entry=RareCharEntry(
+            "㺷",
+            [Reading("xù", meanings=["玉名"])],
+            proper_name_reading="xù",
+            updated_at="t",
+        ),
+        error=None,
+        source_png=None,
+        source="authoritative+model",
+        authoritative=DictionaryEntry("㺷", ("xù",), ("jade",)),
+        explanation=RareCharEntry(
+            "㺷",
+            [Reading("xù", meanings=["玉名"])],
+            proper_name_reading="xù",
+        ),
+    )
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([item])
+    card = panel._cards[0]
+    assert card.explanation_fields["专名读音"].text() == "xù"
+    assert panel.edited_rows()[0]["专名读音"] == "xù"
+
+
 def test_facts_structure_and_source_show_missing_sentinel(qtbot):
     item = LookupItem(
         entry=RareCharEntry("㺷", [Reading("xù")], updated_at="t"),

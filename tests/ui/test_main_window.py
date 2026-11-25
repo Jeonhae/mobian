@@ -4,6 +4,7 @@ import time
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import UserFacingError
 from mobian.core.models import (
     TSV_HEADER,
@@ -843,6 +844,50 @@ def test_notebook_refreshes_on_startup_and_tab_change(qtbot):
     assert notebook.list_calls == 1
     window.tabs.setCurrentWidget(window.notebook_view)
     assert notebook.list_calls == 2
+
+
+class FactsRelookup(FakeLookup):
+    def relookup_item(self, char, source_png=None):
+        self.relookup_calls.append(char)
+        return LookupItem(
+            entry=RareCharEntry(
+                char, [Reading("xù", meanings=["玉名"])], updated_at="t"
+            ),
+            error=None,
+            source_png=source_png,
+            source="authoritative+model",
+            confirmed_char=char,
+            authoritative=DictionaryEntry(char, ("xù",), ("jade",)),
+            explanation=RareCharEntry(char, [Reading("xù", meanings=["玉名"])]),
+        )
+
+
+def test_facts_card_correction_relookup_saves_corrected_char(qtbot):
+    notebook = FakeNotebook()
+    lookup = FactsRelookup()
+    window = make_window(qtbot, lookup, notebook)
+    facts_item = LookupItem(
+        entry=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])], updated_at="t"),
+        error=None,
+        source_png=b"png",
+        source="authoritative+model",
+        confirmed_char="㺷",
+        authoritative=DictionaryEntry("㺷", ("xù",), ("jade",)),
+        explanation=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])]),
+    )
+    window._items = [facts_item]
+    window.result_panel.set_items(window._items)
+    window.result_panel.set_edited_char(0, "甲")
+
+    window.result_panel.request_relookup(0)
+
+    qtbot.waitUntil(lambda: lookup.relookup_calls == ["甲"], timeout=2000)
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert window.result_panel._items[0].entry.char == "甲"
+    assert window.result_panel._cards[0].fact_labels["字"].text() == "甲"
+
+    window._on_save(window.result_panel.edited_rows())
+    assert notebook.saved[0]["字"] == "甲"
 
 
 def test_relookup_preserves_other_card_edits(qtbot):
