@@ -1,8 +1,15 @@
 import io
 
+import pytest
 from PIL import Image, ImageDraw
 
-from mobian.infra.image_renderer import prepare_for_model, render_strokes, segment_png
+from mobian.infra.image_renderer import (
+    StrokeSegmentationError,
+    prepare_for_model,
+    render_strokes,
+    segment_png,
+    segment_strokes,
+)
 
 
 def test_render_strokes_white_background_black_ink():
@@ -111,3 +118,49 @@ def test_segment_png_does_not_pre_shrink():
     image.save(buffer, format="PNG")
     result = segment_png(buffer.getvalue())
     assert max(_size(result.segments[0])) == 2000
+
+
+def test_segment_strokes_preserves_order_and_source_png():
+    strokes = [
+        [(10, 20, 0.5), (40, 20, 0.5)],
+        [(120, 20, 0.5), (150, 20, 0.5)],
+    ]
+    result = segment_strokes(strokes, (200, 100))
+    assert len(result.segments) == 2
+    assert result.excessive is False
+    assert result.segments[0].strokes == (strokes[0],)
+    assert result.segments[1].strokes == (strokes[1],)
+    assert result.segments[0].png
+    assert result.segments[1].png
+
+
+def test_segment_strokes_keeps_multiple_strokes_in_one_group():
+    strokes = [
+        [(10, 20, 0.5), (40, 20, 0.5)],
+        [(10, 40, 0.5), (40, 40, 0.5)],
+    ]
+    result = segment_strokes(strokes, (200, 100))
+    assert len(result.segments) == 1
+    assert result.segments[0].strokes == (strokes[0], strokes[1])
+
+
+def test_segment_strokes_empty_returns_empty_result():
+    result = segment_strokes([], (200, 100))
+    assert result.segments == []
+    assert result.excessive is False
+
+
+def test_segment_strokes_flags_excessive_groups():
+    strokes = [
+        [(20 + i * 150, 20, 0.5), (80 + i * 150, 20, 0.5)]
+        for i in range(13)
+    ]
+    result = segment_strokes(strokes, (2000, 100))
+    assert len(result.segments) == 13
+    assert result.excessive is True
+
+
+def test_segment_strokes_out_of_bounds_raises():
+    strokes = [[(500, 20, 0.5), (550, 20, 0.5)]]
+    with pytest.raises(StrokeSegmentationError):
+        segment_strokes(strokes, (200, 100))

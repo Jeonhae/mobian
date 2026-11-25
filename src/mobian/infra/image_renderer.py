@@ -1,4 +1,5 @@
 import io
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -7,12 +8,31 @@ from PIL import Image, ImageDraw
 from mobian.core.models import Stroke
 
 MAX_SIDE = 1024
+DEFAULT_SCALE = 2.0
+DEFAULT_PADDING = 24
+SEGMENT_MARGIN = 8
 
 
 @dataclass
 class SegmentationResult:
     segments: list[bytes]
     excessive: bool
+
+
+@dataclass(frozen=True)
+class StrokeSegment:
+    strokes: tuple[Stroke, ...]
+    png: bytes
+
+
+@dataclass
+class StrokeSegmentationResult:
+    segments: list[StrokeSegment]
+    excessive: bool
+
+
+class StrokeSegmentationError(RuntimeError):
+    pass
 
 
 def _stroke_width(pressure: float, scale: float) -> int:
@@ -23,8 +43,8 @@ def render_strokes(
     strokes: list[Stroke],
     size: tuple[int, int],
     *,
-    scale: float = 2.0,
-    padding: int = 24,
+    scale: float = DEFAULT_SCALE,
+    padding: int = DEFAULT_PADDING,
 ) -> bytes:
     width = round(size[0] * scale) + 2 * padding
     height = round(size[1] * scale) + 2 * padding
@@ -84,14 +104,12 @@ def prepare_for_model(
     return buffer.getvalue()
 
 
-def segment_png(
-    png: bytes,
+def _column_ranges(
+    image: Image.Image,
     *,
-    max_segments: int = 12,
     min_gap_ratio: float = 0.02,
     min_width_ratio: float = 0.02,
-) -> SegmentationResult:
-    image = Image.open(io.BytesIO(png)).convert("L")
+) -> list[tuple[int, int]]:
     ink = np.asarray(image) < 200
     column_ink = ink.sum(axis=0)
     width = image.width
@@ -115,9 +133,88 @@ def segment_png(
     if run_start is not None:
         ranges.append((run_start, width))
 
-    ranges = [(start, end) for start, end in ranges if end - start >= min_width]
-    segments = [
-        _encode_segment(image.crop((max(0, start - 8), 0, min(width, end + 8), image.height)))
-        for start, end in ranges
-    ]
+    return [(start, end) for start, end in ranges if end - start >= min_width]
+
+
+def _crop_segment(image: Image.Image, start: int, end: int) -> bytes:
+    left = max(0, start - SEGMENT_MARGIN)
+    right = min(image.width, end + SEGMENT_MARGIN)
+    return _encode_segment(image.crop((left, 0, right, image.height)))
+
+
+def _range_distance(low: float, high: float, span: tuple[int, int]) -> float:
+    start, end = span
+    if high < start:
+        return start - high
+    if low > end:
+        return low - end
+    return 0.0
+
+
+def _assign_range(low: float, high: float, ranges: Sequence[tuple[int, int]]) -> int:
+    best_index = 0
+    best_overlap = 0.0
+    for index, (start, end) in enumerate(ranges):
+        overlap = min(high, end) - max(low, start)
+        if overlap > best_overlap:
+            best_overlap = overlap
+            best_index = index
+    if best_overlap > 0:
+        return best_index
+    return min(
+        range(len(ranges)),
+        key=lambda index: (_range_distance(low, high, ranges[index]), index),
+    )
+
+
+def segment_png(
+    png: bytes,
+    *,
+    max_segments: int = 12,
+    min_gap_ratio: float = 0.02,
+    min_width_ratio: float = 0.02,
+) -> SegmentationResult:
+    image = Image.open(io.BytesIO(png)).convert("L")
+    ranges = _column_ranges(
+        image, min_gap_ratio=min_gap_ratio, min_width_ratio=min_width_ratio
+    )
+    segments = [_crop_segment(image, start, end) for start, end in ranges]
     return SegmentationResult(segments=segments, excessive=len(segments) > max_segments)
+
+
+def segment_strokes(
+    strokes: Sequence[Stroke],
+    size: tuple[int, int],
+    *,
+    max_segments: int = 12,
+) -> StrokeSegmentationResult:
+    stroke_list = list(strokes)
+    if not any(stroke_list):
+        return StrokeSegmentationResult(segments=[], excessive=False)
+
+    for stroke in stroke_list:
+        for x, y, _ in stroke:
+            if x < 0 or y < 0 or x > size[0] or y > size[1]:
+                raise StrokeSegmentationError(f"stroke point ({x}, {y}) outside canvas {size}")
+
+    png = render_strokes(stroke_list, size)
+    image = Image.open(io.BytesIO(png)).convert("L")
+    ranges = _column_ranges(image)
+    if not ranges:
+        return StrokeSegmentationResult(segments=[], excessive=False)
+
+    groups: list[list[Stroke]] = [[] for _ in ranges]
+    for stroke in stroke_list:
+        if not stroke:
+            continue
+        xs = [x * DEFAULT_SCALE + DEFAULT_PADDING for x, _, _ in stroke]
+        groups[_assign_range(min(xs), max(xs), ranges)].append(stroke)
+
+    segments = [
+        StrokeSegment(strokes=tuple(group), png=_crop_segment(image, start, end))
+        for (start, end), group in zip(ranges, groups, strict=True)
+        if group
+    ]
+    return StrokeSegmentationResult(
+        segments=segments, excessive=len(segments) > max_segments
+    )
