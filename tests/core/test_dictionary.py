@@ -64,9 +64,20 @@ def test_dictionary_entry_rejects_blank_reading():
         make_entry(readings=("",))
 
 
-def test_dictionary_entry_rejects_empty_definitions():
+def test_entry_allows_reading_only():
+    entry = DictionaryEntry("㐃", ("qí",), ())
+    assert entry.has_definitions is False
+    assert entry.readings == ("qí",)
+
+
+def test_entry_requires_readings():
     with pytest.raises(ValueError):
-        make_entry(definitions=())
+        DictionaryEntry("㐃", (), ("jade",))
+
+
+def test_entry_has_definitions_true():
+    entry = DictionaryEntry("㺷", ("xù",), ("jade",))
+    assert entry.has_definitions is True
 
 
 @pytest.mark.parametrize("strokes", [0, -1])

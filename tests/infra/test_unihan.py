@@ -74,7 +74,6 @@ def test_bad_entries_are_skipped_without_breaking_good_ones(tmp_path):
                 "definitions": ["multi-character key"],
             },
             "坏": {"char": "坏", "readings": [], "definitions": ["empty readings"]},
-            "空": {"char": "空", "readings": ["kōng"], "definitions": []},
             "型": {"char": "型", "readings": "xíng", "definitions": ["wrong type"]},
             "笔": {
                 "char": "笔",
@@ -115,8 +114,27 @@ def test_bad_entries_are_skipped_without_breaking_good_ones(tmp_path):
     dictionary = UnihanDictionary(data_path=path)
 
     assert dictionary.lookup("㺷") is not None
-    for char in ("甲乙", "坏", "空", "型", "笔", "负", "亏", "错", "误", "白", "黑"):
+    for char in ("甲乙", "坏", "型", "笔", "负", "亏", "错", "误", "白", "黑"):
         assert dictionary.lookup(char) is None
+
+
+def test_loader_accepts_empty_definitions(tmp_path):
+    path = tmp_path / "unihan.json.gz"
+    write_data(
+        path,
+        entries={
+            "㐃": {
+                "char": "㐃",
+                "readings": ["qí"],
+                "definitions": [],
+            }
+        },
+    )
+    entry = UnihanDictionary(data_path=path).lookup("㐃")
+    assert entry is not None
+    assert entry.readings == ("qí",)
+    assert entry.definitions == ()
+    assert entry.has_definitions is False
 
 
 def test_corrupt_json_raises_unihan_data_error(tmp_path):

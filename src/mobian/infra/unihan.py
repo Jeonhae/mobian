@@ -98,7 +98,7 @@ class UnihanDictionary:
         readings = _string_tuple(record.get("readings"))
         definitions = _string_tuple(record.get("definitions"))
         if readings is None or definitions is None:
-            _LOGGER.warning("跳过缺少读音或释义的 Unihan 记录：%r", char)
+            _LOGGER.warning("跳过读音或释义类型无效的 Unihan 记录：%r", char)
             return None
         total_strokes = record.get("total_strokes")
         if total_strokes is not None and (
@@ -128,6 +128,6 @@ class UnihanDictionary:
 def _string_tuple(value: object) -> tuple[str, ...] | None:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         return None
-    if not value or any(not item.strip() for item in value):
+    if any(not item.strip() for item in value):
         return None
     return tuple(value)
