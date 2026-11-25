@@ -11,6 +11,7 @@ MAX_SIDE = 1024
 DEFAULT_SCALE = 2.0
 DEFAULT_PADDING = 24
 SEGMENT_MARGIN = 8
+CONTENT_PADDING = 16
 
 
 @dataclass
@@ -64,6 +65,20 @@ def render_strokes(
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+def _content_bbox(
+    image: Image.Image, padding: int = CONTENT_PADDING
+) -> tuple[int, int, int, int] | None:
+    ink = np.asarray(image.convert("L")) < 200
+    ys, xs = np.where(ink)
+    if len(xs) == 0:
+        return None
+    left = max(0, int(xs.min()) - padding)
+    top = max(0, int(ys.min()) - padding)
+    right = min(image.width, int(xs.max()) + padding)
+    bottom = min(image.height, int(ys.max()) + padding)
+    return left, top, right, bottom
 
 
 def _encode_segment(image: Image.Image) -> bytes:
@@ -163,10 +178,14 @@ def segment_png(
     min_width_ratio: float = 0.02,
 ) -> SegmentationResult:
     image = Image.open(io.BytesIO(png)).convert("L")
+    bbox = _content_bbox(image)
+    if bbox is None:
+        return SegmentationResult(segments=[], excessive=False)
+    content = image.crop(bbox)
     ranges = _column_ranges(
-        image, min_gap_ratio=min_gap_ratio, min_width_ratio=min_width_ratio
+        content, min_gap_ratio=min_gap_ratio, min_width_ratio=min_width_ratio
     )
-    segments = [_crop_segment(image, start, end) for start, end in ranges]
+    segments = [_crop_segment(content, start, end) for start, end in ranges]
     return SegmentationResult(segments=segments, excessive=len(segments) > max_segments)
 
 

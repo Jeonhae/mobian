@@ -5,8 +5,10 @@ import pytest
 from PIL import Image, ImageDraw
 
 from mobian.infra.image_renderer import (
+    CONTENT_PADDING,
     SEGMENT_MARGIN,
     StrokeSegmentationError,
+    _content_bbox,
     prepare_for_model,
     render_strokes,
     segment_png,
@@ -120,6 +122,51 @@ def test_segment_png_does_not_pre_shrink():
     image.save(buffer, format="PNG")
     result = segment_png(buffer.getvalue())
     assert max(_size(result.segments[0])) == 2000
+
+
+def test_content_bbox_unions_ink_and_padding():
+    image = Image.new("L", (200, 100), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([50, 20, 80, 40], fill="black")
+    draw.rectangle([120, 60, 140, 80], fill="black")
+    assert _content_bbox(image) == (34, 4, 156, 96)
+
+
+def test_content_bbox_returns_none_without_ink():
+    assert _content_bbox(Image.new("L", (50, 50), "white")) is None
+
+
+def test_content_bbox_clamps_padding_at_edges():
+    image = Image.new("L", (100, 100), "white")
+    ImageDraw.Draw(image).rectangle([0, 0, 99, 99], fill="black")
+    assert _content_bbox(image) == (0, 0, 100, 100)
+
+
+def test_content_padding_is_16():
+    assert CONTENT_PADDING == 16
+
+
+def test_segment_png_uses_content_width_for_centered_small_text():
+    image = Image.new("RGB", (2000, 300), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([800, 100, 840, 140], fill="black")
+    draw.rectangle([860, 100, 900, 140], fill="black")
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    result = segment_png(buffer.getvalue())
+    assert len(result.segments) == 2
+    for segment in result.segments:
+        with Image.open(io.BytesIO(segment)) as crop:
+            assert crop.width < 300
+
+
+def test_segment_png_no_ink_returns_empty_result():
+    image = Image.new("RGB", (100, 100), "white")
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    result = segment_png(buffer.getvalue())
+    assert result.segments == []
+    assert result.excessive is False
 
 
 def test_segment_strokes_preserves_order_and_source_png():
