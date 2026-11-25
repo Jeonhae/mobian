@@ -295,6 +295,27 @@ def test_merge_prefers_non_empty_duplicate_model_reading():
     assert used_model is True
 
 
+def test_merge_reading_only_uses_model_meanings():
+    entry = DictionaryEntry("㐃", ("qí",), ())
+    explanation = RareCharEntry(
+        "㐃", [Reading("qí", meanings=["模型释义"])], updated_at="t"
+    )
+    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
+    assert merged.readings[0].meanings == ["模型释义"]
+    assert merged.readings[0].pinyin == "qí"
+    assert warning is None
+    assert used_model is True
+
+
+def test_merge_reading_only_without_model_keeps_meanings_empty():
+    entry = DictionaryEntry("㐃", ("qí",), ())
+    explanation = RareCharEntry("㐃", [Reading("qí")], updated_at="t")
+    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
+    assert merged.readings[0].meanings == []
+    assert merged.readings[0].pinyin == "qí"
+    assert used_model is False
+
+
 def test_merge_normalizes_unicode_before_matching_readings():
     decomposed = unicodedata.normalize("NFD", "xù")
     entry = DictionaryEntry(

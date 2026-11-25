@@ -92,8 +92,10 @@ def merge_dictionary_explanation(
         if model_meanings:
             meanings = model_meanings
             used_model = True
-        else:
+        elif entry.has_definitions:
             meanings = list(entry.definitions)
+        else:
+            meanings = []
         if homophones:
             used_model = True
         merged_readings.append(
