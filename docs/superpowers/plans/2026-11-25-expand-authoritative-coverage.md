@@ -140,7 +140,7 @@ def test_build_includes_reading_only_and_skips_definition_only(tmp_path):
     with zipfile.ZipFile(zip_path, "w") as archive:
         archive.writestr(
             "Unihan_Readings.txt",
-            "U+20003\tkMandarin\tqí\nU+4E00\tkDefinition\tonly definition\n",
+            "U+20003\tkMandarin\tqiě\nU+4E00\tkDefinition\tonly definition\n",
         )
         archive.writestr("Unihan_IRGSources.txt", "")
     output = tmp_path / "unihan.json.gz"
@@ -452,7 +452,7 @@ def test_reading_only_entry_keeps_fact_and_model_explanation():
     class FakeClient:
         def explain_text(self, char, facts):
             return (
-                '{"char":"\U00020003","readings":[{"pinyin":"qí",'
+                '{"char":"\U00020003","readings":[{"pinyin":"qiě",'
                 '"homophones":[],"meanings":["模型释义"]}],'
                 '"classical_examples":[],"variants":[],"proper_name_reading":""}'
             )
@@ -462,7 +462,7 @@ def test_reading_only_entry_keeps_fact_and_model_explanation():
     assert item.authoritative is not None
     assert item.authoritative.definitions == ()
     assert item.explanation is not None
-    assert item.entry.readings[0].pinyin == "qí"
+    assert item.entry.readings[0].pinyin == "qiě"
     assert item.warning
 ```
 
