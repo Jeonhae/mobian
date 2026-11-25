@@ -8,6 +8,7 @@ from mobian.core.errors import UserFacingError
 from mobian.core.models import Candidate
 from mobian.infra.llm_client import LLMClient, LLMConfig
 from mobian.infra.tsv_repository import TSVRepository
+from mobian.infra.unihan import UnihanDictionary
 from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.lookup_service import LookupService
 from mobian.services.notebook_service import NotebookService
@@ -285,3 +286,36 @@ def test_lookup_then_save_then_update_dedupes(tmp_path: Path):
         assert rows[0]["现代义项"] == "dá：龙飞之貌"
     finally:
         server.shutdown()
+
+
+def test_jue_keeps_authoritative_reading_when_model_hallucinates():
+    class HallucinatingClient:
+        def explain_text(self, char, facts):
+            return json.dumps(
+                {
+                    "char": "㺷",
+                    "readings": [
+                        {"pinyin": "yù", "homophones": [], "meanings": ["犬名"]}
+                    ],
+                    "classical_examples": [],
+                    "variants": [],
+                    "proper_name_reading": "",
+                },
+                ensure_ascii=False,
+            )
+
+    service = LookupService(
+        HallucinatingClient(),
+        prepare=lambda p: p,
+        dictionary=UnihanDictionary(),
+    )
+    item = service.lookup_confirmed("㺷")
+    assert item.ok()
+    assert item.entry is not None
+    reading = item.entry.readings[0]
+    assert reading.pinyin == "xù"
+    assert item.source == "authoritative"
+    assert item.warning
+    joined = " ".join(reading.meanings)
+    assert "jade" in joined.lower()
+    assert "珬" in joined
