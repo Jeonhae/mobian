@@ -1,9 +1,11 @@
 import io
 
+import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
 from mobian.infra.image_renderer import (
+    SEGMENT_MARGIN,
     StrokeSegmentationError,
     prepare_for_model,
     render_strokes,
@@ -192,3 +194,30 @@ def test_segment_strokes_normal_grouping_still_works():
     assert result.segments[0].strokes == (strokes[0],)
     assert result.segments[1].strokes == (strokes[1], strokes[2])
     assert result.excessive is False
+
+
+def _ink_x_bounds(png):
+    image = Image.open(io.BytesIO(png)).convert("L")
+    ink = np.asarray(image) < 200
+    _, xs = np.where(ink)
+    return int(xs.min()), int(xs.max())
+
+
+def test_segment_strokes_png_matches_assigned_strokes_only():
+    strokes = [
+        [(10, 20, 0.5), (40, 20, 0.5)],
+        [(100, 20, 0.5), (160, 20, 0.5)],
+    ]
+    result = segment_strokes(strokes, (200, 100))
+    assert len(result.segments) == 2
+    assert result.segments[0].strokes == (strokes[0],)
+    assert result.segments[1].strokes == (strokes[1],)
+
+    first_left, first_right = _ink_x_bounds(result.segments[0].png)
+    second_left, second_right = _ink_x_bounds(result.segments[1].png)
+
+    # Each crop holds only its own group's ink: it starts at the shared margin
+    # and spans exactly the rendered width of that group (2x for scale=2).
+    assert (first_left, first_right) == (SEGMENT_MARGIN, SEGMENT_MARGIN + 60)
+    assert (second_left, second_right) == (SEGMENT_MARGIN, SEGMENT_MARGIN + 120)
+    assert first_right - first_left < second_right - second_left
