@@ -142,29 +142,17 @@ def _crop_segment(image: Image.Image, start: int, end: int) -> bytes:
     return _encode_segment(image.crop((left, 0, right, image.height)))
 
 
-def _range_distance(low: float, high: float, span: tuple[int, int]) -> float:
-    start, end = span
-    if high < start:
-        return start - high
-    if low > end:
-        return low - end
-    return 0.0
-
-
-def _assign_range(low: float, high: float, ranges: Sequence[tuple[int, int]]) -> int:
-    best_index = 0
+def _assign_range(
+    low: float, high: float, ranges: Sequence[tuple[int, int]]
+) -> int | None:
+    best_index: int | None = None
     best_overlap = 0.0
     for index, (start, end) in enumerate(ranges):
         overlap = min(high, end) - max(low, start)
         if overlap > best_overlap:
             best_overlap = overlap
             best_index = index
-    if best_overlap > 0:
-        return best_index
-    return min(
-        range(len(ranges)),
-        key=lambda index: (_range_distance(low, high, ranges[index]), index),
-    )
+    return best_index
 
 
 def segment_png(
@@ -201,19 +189,24 @@ def segment_strokes(
     image = Image.open(io.BytesIO(png)).convert("L")
     ranges = _column_ranges(image)
     if not ranges:
-        return StrokeSegmentationResult(segments=[], excessive=False)
+        raise StrokeSegmentationError("no column ranges found for non-empty strokes")
 
     groups: list[list[Stroke]] = [[] for _ in ranges]
     for stroke in stroke_list:
         if not stroke:
             continue
         xs = [x * DEFAULT_SCALE + DEFAULT_PADDING for x, _, _ in stroke]
-        groups[_assign_range(min(xs), max(xs), ranges)].append(stroke)
+        index = _assign_range(min(xs), max(xs), ranges)
+        if index is None:
+            raise StrokeSegmentationError("stroke does not overlap any column range")
+        groups[index].append(stroke)
+
+    if any(not group for group in groups):
+        raise StrokeSegmentationError("column range has no assigned strokes")
 
     segments = [
         StrokeSegment(strokes=tuple(group), png=_crop_segment(image, start, end))
         for (start, end), group in zip(ranges, groups, strict=True)
-        if group
     ]
     return StrokeSegmentationResult(
         segments=segments, excessive=len(segments) > max_segments

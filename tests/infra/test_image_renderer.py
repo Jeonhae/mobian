@@ -164,3 +164,31 @@ def test_segment_strokes_out_of_bounds_raises():
     strokes = [[(500, 20, 0.5), (550, 20, 0.5)]]
     with pytest.raises(StrokeSegmentationError):
         segment_strokes(strokes, (200, 100))
+
+
+def test_segment_strokes_thin_only_raises():
+    strokes = [[(20, 10, 0.5), (20, 40, 0.5)]]
+    with pytest.raises(StrokeSegmentationError):
+        segment_strokes(strokes, (200, 100))
+
+
+def test_segment_strokes_thin_stroke_without_range_raises():
+    strokes = [
+        [(20, 10, 0.5), (20, 40, 0.5)],
+        [(60, 20, 0.5), (140, 20, 0.5)],
+    ]
+    with pytest.raises(StrokeSegmentationError):
+        segment_strokes(strokes, (200, 100))
+
+
+def test_segment_strokes_normal_grouping_still_works():
+    strokes = [
+        [(10, 20, 0.5), (40, 20, 0.5)],
+        [(120, 20, 0.5), (150, 20, 0.5)],
+        [(120, 40, 0.5), (150, 40, 0.5)],
+    ]
+    result = segment_strokes(strokes, (200, 100))
+    assert len(result.segments) == 2
+    assert result.segments[0].strokes == (strokes[0],)
+    assert result.segments[1].strokes == (strokes[1], strokes[2])
+    assert result.excessive is False
