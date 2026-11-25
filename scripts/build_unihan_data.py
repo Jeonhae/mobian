@@ -114,22 +114,26 @@ def _collect_member(archive: zipfile.ZipFile, member: str, entries: EntryMap) ->
 
 def _finalize(entries: EntryMap) -> EntryMap:
     result: EntryMap = {}
-    incomplete = 0
+    missing_readings = 0
+    definition_only = 0
     for char in sorted(entries):
         record = entries[char]
         readings = record.get("readings")
-        definitions = record.get("definitions")
-        if (
-            not isinstance(readings, list)
-            or not readings
-            or not isinstance(definitions, list)
-            or not definitions
-        ):
-            incomplete += 1
+        if not isinstance(readings, list) or not readings:
+            missing_readings += 1
+            definitions = record.get("definitions")
+            if isinstance(definitions, list) and definitions:
+                definition_only += 1
             continue
+        if not isinstance(record.get("definitions"), list):
+            record["definitions"] = []
         result[char] = record
-    if incomplete:
-        LOGGER.info("skipped %d records missing readings or definitions", incomplete)
+    if missing_readings:
+        LOGGER.info(
+            "skipped %d records missing kMandarin readings (%d definition-only)",
+            missing_readings,
+            definition_only,
+        )
     return result
 
 

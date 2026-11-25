@@ -107,6 +107,41 @@ def test_build_script_skips_malformed_lines_and_incomplete_records(tmp_path):
     assert entries["七"]["definitions"] == ["seven"]
 
 
+def test_build_includes_reading_only_and_skips_definition_only(tmp_path):
+    zip_path = tmp_path / "Unihan.zip"
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr(
+            "Unihan_Readings.txt",
+            "U+20003\tkMandarin\tqí\nU+4E00\tkDefinition\tonly definition\n",
+        )
+        archive.writestr("Unihan_IRGSources.txt", "")
+    output = tmp_path / "unihan.json.gz"
+    result = run_build(zip_path, output)
+    assert result.returncode == 0, result.stderr
+    data = read_output(output)
+    assert data["entries"]["\U00020003"]["readings"]
+    assert data["entries"]["\U00020003"]["definitions"] == []
+    assert "一" not in data["entries"]
+
+
+def test_real_data_has_reading_only_entry():
+    from mobian.infra.unihan import UnihanDictionary
+
+    entry = UnihanDictionary().lookup("\U00020003")
+    assert entry is not None
+    assert entry.readings
+    assert entry.definitions == ()
+
+
+def test_real_data_keeps_known_complete_entry():
+    from mobian.infra.unihan import UnihanDictionary
+
+    entry = UnihanDictionary().lookup("㺷")
+    assert entry is not None
+    assert "xù" in entry.readings
+    assert entry.definitions
+
+
 def test_real_unihan_contains_jue_char():
     from mobian.infra.unihan import UnihanDictionary
 
