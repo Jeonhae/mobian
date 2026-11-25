@@ -13,11 +13,14 @@ Unihan 数据生成。运行时由 `mobian.infra.unihan.UnihanDictionary` 通过
 | 下载 URL | https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip |
 | 许可证 | Unicode License V3 |
 | 许可证链接 | https://www.unicode.org/license.txt |
+| 许可证文本 | `src/mobian/data/LICENSE-Unicode.txt` |
 | 生成文件 | `src/mobian/data/unihan.json.gz` |
 
 本仓库内置的数据只保留同时具备 `kMandarin`（读音）和 `kDefinition`（释义）的
 字符，共 22,169 条。数据文件本身受 Unicode License V3 约束；使用、复制或分发
-该数据时请遵守许可证条款。
+该数据时请遵守许可证条款。完整许可证文本随包保存在
+`src/mobian/data/LICENSE-Unicode.txt`，PyInstaller 构建通过 `--collect-data mobian`
+一并收集 `src/mobian/data` 下的数据文件。
 
 ## 字段映射
 

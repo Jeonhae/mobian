@@ -175,7 +175,7 @@ local complete? -> local
 ```text
 local                      -> 来源：本地生词本
 authoritative+model        -> 来源：权威字库 + 模型解释
-authoritative              -> 来源：权威字库（模型解释失败）
+authoritative              -> 来源：权威字库（未采用模型解释）
 model-unverified           -> 来源：模型解释（未校验）
 ```
 
@@ -185,7 +185,7 @@ model-unverified           -> 来源：模型解释（未校验）
 
 - 数据文件缺失/损坏：应用启动不失败；字典为 None；模型解释标记 `model-unverified`，警告“权威字库不可用”。
 - 字库无记录：模型解释标 `model-unverified`。
-- 字库有记录、模型超时/鉴权/解析失败：展示字库读音和英文原文，标 `authoritative`，允许重试解释。
+- 字库有记录、模型超时/鉴权/解析失败，或模型读音全部与字库冲突而未被采用：展示字库读音和英文原文，标 `authoritative`（未采用模型解释），允许重试解释。
 - 模型读音冲突：保留字库读音，警告“模型读音与字库不一致，已采用字库”。
 - 模型新增义项：保留为解释性内容，但来源仍为 `authoritative+model`，不把中文解释冒充字库原文。
 

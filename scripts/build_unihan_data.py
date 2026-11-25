@@ -9,6 +9,7 @@ import logging
 import re
 import sys
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -180,6 +181,10 @@ def build(
                 _collect_member(archive, member, entries)
     except zipfile.BadZipFile as exc:
         raise UnihanBuildError(f"invalid zip archive: {input_path}") from exc
+    except zlib.error as exc:
+        raise UnihanBuildError(f"corrupt zip archive: {input_path}") from exc
+    except UnicodeDecodeError as exc:
+        raise UnihanBuildError(f"archive contains invalid UTF-8: {input_path}") from exc
     finalized = _finalize(entries)
     _write_gzip(output_path, _build_payload(finalized, source_version, source_url))
     print(f"wrote {len(finalized)} entries to {output_path}")

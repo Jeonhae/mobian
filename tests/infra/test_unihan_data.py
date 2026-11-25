@@ -114,3 +114,22 @@ def test_real_unihan_contains_jue_char():
     assert entry is not None
     assert "xù" in entry.readings
     assert any("jade" in definition.lower() for definition in entry.definitions)
+
+
+def test_unicode_license_file_is_bundled():
+    license_path = PROJECT_ROOT / "src" / "mobian" / "data" / "LICENSE-Unicode.txt"
+    assert license_path.is_file()
+    text = license_path.read_text(encoding="utf-8")
+    assert "UNICODE LICENSE V3" in text
+
+
+def test_build_script_reports_non_utf8_member(tmp_path):
+    zip_path = tmp_path / "Unihan.zip"
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr("Unihan_Readings.txt", b"\xff\xfe\x00")
+        archive.writestr("Unihan_IRGSources.txt", "U+3EB7\tkTotalStrokes\t9\n")
+    output = tmp_path / "unihan.json.gz"
+    result = run_build(zip_path, output)
+    assert result.returncode == 1
+    assert "UTF-8" in result.stderr
+    assert not output.exists()

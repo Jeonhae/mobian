@@ -322,6 +322,42 @@ def test_lookup_confirmed_drops_model_reading_conflict():
     assert item.source == "authoritative"
     assert item.entry.readings[0].pinyin == "xù"
     assert item.warning
+    assert "模型读音与字库不一致" in item.warning
+
+
+def test_lookup_confirmed_dictionary_hit_falls_back_to_explain_with_hint():
+    class TextUnsupported(FakeClient):
+        def explain_text(self, char, facts):
+            raise UnsupportedContentError("no text")
+
+        def explain_with_hint(self, png, char, facts):
+            self.hint_calls.append((png, char, facts))
+            return JUE_JSON
+
+    client = TextUnsupported()
+    item = LookupService(
+        client, dictionary=FakeDictionary(jue_entry()), prepare=lambda p: p
+    ).lookup_confirmed("㺷", b"img")
+    assert item.source == "authoritative+model"
+    assert item.entry.readings[0].meanings == ["同珬，玉名"]
+    assert len(client.hint_calls) == 1
+    png, char, facts = client.hint_calls[0]
+    assert png == b"img"
+    assert char == "㺷"
+    assert "xù" in facts and "jade" in facts
+
+
+def test_lookup_confirmed_dictionary_hit_without_image_keeps_dictionary():
+    class TextUnsupported(FakeClient):
+        def explain_text(self, char, facts):
+            raise UnsupportedContentError("no text")
+
+    item = LookupService(
+        TextUnsupported(), dictionary=FakeDictionary(jue_entry())
+    ).lookup_confirmed("㺷")
+    assert item.source == "authoritative"
+    assert item.entry.readings[0].meanings == ["jade"]
+    assert item.warning and "no text" in item.warning
 
 
 def test_lookup_confirmed_local_row_skips_dictionary_and_model():
@@ -423,6 +459,42 @@ def test_relookup_item_uses_authoritative_source():
     assert item.source_png == b"png"
     assert item.entry.readings[0].pinyin == "xù"
     assert item.entry.readings[0].meanings == ["同珬，玉名"]
+
+
+def test_relookup_item_dictionary_hit_falls_back_to_explain_with_hint():
+    class TextUnsupported(FakeClient):
+        def explain_text(self, char, facts):
+            raise UnsupportedContentError("no text")
+
+        def explain_with_hint(self, png, char, facts):
+            self.hint_calls.append((png, char, facts))
+            return JUE_JSON
+
+    client = TextUnsupported()
+    item = LookupService(
+        client, dictionary=FakeDictionary(jue_entry()), prepare=lambda p: p
+    ).relookup_item("㺷", b"png")
+    assert item.source == "authoritative+model"
+    assert item.entry.readings[0].meanings == ["同珬，玉名"]
+    assert len(client.hint_calls) == 1
+    png, char, facts = client.hint_calls[0]
+    assert (png, char) == (b"png", "㺷")
+    assert "xù" in facts
+
+
+def test_dictionary_usage_logs_source_and_version(monkeypatch):
+    calls = []
+
+    def fake_log_timing(stage, elapsed_ms, **fields):
+        calls.append((stage, fields))
+
+    monkeypatch.setattr(
+        "mobian.services.lookup_service.log_timing", fake_log_timing
+    )
+    client = FakeClient()
+    client.explain_text = lambda char, facts: JUE_JSON
+    LookupService(client, dictionary=FakeDictionary(jue_entry())).lookup_confirmed("㺷")
+    assert ("dictionary_lookup", {"source": "Unihan", "source_version": "test"}) in calls
 
 
 def test_relookup_item_keeps_dictionary_when_model_fails():

@@ -265,6 +265,25 @@ def test_merge_conflict_only_without_extras_is_not_used_model():
     assert used_model is False
 
 
+def test_merge_prefers_non_empty_duplicate_model_reading():
+    entry = DictionaryEntry(
+        char="㺷", readings=("xù",), definitions=("jade",), source_version="test",
+    )
+    explanation = RareCharEntry(
+        char="㺷",
+        readings=[
+            Reading("xù", homophones=[], meanings=[]),
+            Reading("xù", homophones=["珬"], meanings=["同珬，玉名"]),
+        ],
+        updated_at="t",
+    )
+    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
+    assert merged.readings[0].homophones == ["珬"]
+    assert merged.readings[0].meanings == ["同珬，玉名"]
+    assert warning is None
+    assert used_model is True
+
+
 def test_merge_normalizes_unicode_before_matching_readings():
     decomposed = unicodedata.normalize("NFD", "xù")
     entry = DictionaryEntry(

@@ -344,10 +344,6 @@ class MainWindow(QMainWindow):
     def _on_items(self, items: list[LookupItem]) -> None:
         self._items = items
         self.result_panel.set_items(items)
-        warnings = [item.warning for item in items if item.warning]
-        if warnings:
-            self.statusBar().showMessage(warnings[0])
-            return
         failed = [item for item in items if not item.ok()]
         if failed:
             succeeded = len(items) - len(failed)
@@ -356,6 +352,10 @@ class MainWindow(QMainWindow):
             else:
                 message = getattr(failed[0].error, "message", None) or "查询失败"
                 self.statusBar().showMessage(f"查询失败：{message}")
+            return
+        warnings = [item.warning for item in items if item.warning]
+        if warnings:
+            self.statusBar().showMessage(warnings[0])
             return
         self.statusBar().showMessage(f"完成 {len(items)} 个字")
 

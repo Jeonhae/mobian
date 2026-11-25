@@ -58,7 +58,7 @@ class ResultCard(QGroupBox):
     _SOURCE_TEXT = {
         "local": "来源：本地生词本",
         "authoritative+model": "来源：权威字库 + 模型解释",
-        "authoritative": "来源：权威字库（模型解释失败）",
+        "authoritative": "来源：权威字库（未采用模型解释）",
         "model-unverified": "来源：模型解释（未校验）",
     }
 

@@ -63,7 +63,7 @@ def test_result_panel_labels_authoritative_without_model(qtbot):
         source="authoritative",
     )
     panel.set_items([item])
-    assert "权威字库（模型解释失败）" in panel._cards[0].source_label.text()
+    assert "权威字库（未采用模型解释）" in panel._cards[0].source_label.text()
 
 
 def test_result_panel_labels_unverified_model(qtbot):

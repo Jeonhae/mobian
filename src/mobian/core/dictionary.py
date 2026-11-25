@@ -45,6 +45,10 @@ def _normalize_pinyin(value: str) -> str:
     return unicodedata.normalize("NFC", value).strip()
 
 
+def _is_empty_reading(reading: Reading) -> bool:
+    return not reading.meanings and not reading.homophones
+
+
 def merge_dictionary_explanation(
     entry: DictionaryEntry,
     explanation: RareCharEntry,
@@ -61,7 +65,11 @@ def merge_dictionary_explanation(
     for model_reading in explanation.readings:
         normalized = _normalize_pinyin(model_reading.pinyin)
         if normalized in allowed:
-            model_readings.setdefault(normalized, model_reading)
+            existing = model_readings.get(normalized)
+            if existing is None or (
+                _is_empty_reading(existing) and not _is_empty_reading(model_reading)
+            ):
+                model_readings[normalized] = model_reading
         elif normalized not in rejected:
             rejected.append(normalized)
 

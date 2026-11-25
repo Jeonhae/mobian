@@ -167,3 +167,27 @@ def test_explain_text_sends_dictionary_facts_and_constraints():
     assert "㺷" in text
     assert "xù" in text
     assert "不得新增" in text or "不能新增" in text
+
+
+def test_explain_with_hint_sends_dictionary_facts_and_image():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    assert (
+        make_client(handler).explain_with_hint(PNG, "㺷", "读音：xù\n定义：jade")
+        == "{}"
+    )
+    body = seen["body"]
+    system = body["messages"][0]["content"]
+    assert "不得新增" in system or "不能新增" in system
+    content = body["messages"][-1]["content"]
+    text_part = next(part for part in content if part["type"] == "text")
+    assert "㺷" in text_part["text"]
+    assert "xù" in text_part["text"]
+    assert "jade" in text_part["text"]
+    image_part = next(part for part in content if part["type"] == "image_url")
+    assert image_part["image_url"]["url"].startswith("data:image/png;base64,")
+    assert base64.b64encode(PNG).decode() in image_part["image_url"]["url"]

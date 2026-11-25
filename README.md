@@ -48,14 +48,14 @@ uv run python -m mobian
 
 1. **本地生词本**（`来源：本地生词本`）：命中已保存的完整记录时直接返回，不调用模型。
 2. **权威字库 + 模型解释**（`来源：权威字库 + 模型解释`）：字库命中的读音、笔画和英文定义作为权威事实；模型只在此基础上整理中文释义，与字库冲突的读音会被丢弃。
-3. **权威字库（模型解释失败）**（`来源：权威字库（模型解释失败）`）：模型不可用或返回无效内容时，仍显示字库的英文原文定义，不伪造中文释义。
+3. **权威字库（未采用模型解释）**（`来源：权威字库（未采用模型解释）`）：模型不可用、返回无效内容，或模型读音完全与字库冲突时，仍显示字库的英文原文定义，不伪造中文释义。
 4. **模型解释（未校验）**（`来源：模型解释（未校验）`）：字库未收录该字时回退到模型解释，结果未经字库校验。
 
 字库定义来自 Unicode Unihan 的 `kDefinition` 字段，原文为英文；中文字义表达由模型整理，不保证是权威中文原文。模型读音与字库不一致时，采用字库读音并在状态栏提示。
 
 ### 数据来源与更新
 
-内置权威字库来自 Unicode Unihan Database（当前版本 Unicode 18.0.0，许可证 Unicode License V3），详细字段与许可证见 `src/mobian/data/README.md`。运行时通过 `importlib.resources` 读取打包的 `unihan.json.gz`，无需联网。
+内置权威字库来自 Unicode Unihan Database（当前版本 Unicode 18.0.0，许可证 Unicode License V3），详细字段与许可证见 `src/mobian/data/README.md`；完整许可证文本见 `src/mobian/data/LICENSE-Unicode.txt`。运行时通过 `importlib.resources` 读取打包的 `unihan.json.gz`，无需联网。
 
 重新生成数据：
 

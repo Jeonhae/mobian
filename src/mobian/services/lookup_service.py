@@ -281,7 +281,15 @@ class LookupService:
     def _lookup_authoritative(self, char: str) -> DictionaryEntry | None:
         if self.dictionary is None:
             return None
-        return self.dictionary.lookup(char)
+        entry = self.dictionary.lookup(char)
+        if entry is not None:
+            log_timing(
+                "dictionary_lookup",
+                0,
+                source=entry.source,
+                source_version=entry.source_version,
+            )
+        return entry
 
     def _authoritative_lookup(
         self, char: str
@@ -314,11 +322,19 @@ class LookupService:
         return merged
 
     def _explain_authoritative(
-        self, char: str, entry: DictionaryEntry
+        self, char: str, entry: DictionaryEntry, source_png: bytes | None = None
     ) -> tuple[RareCharEntry, str | None, bool]:
         facts = self._dictionary_facts(entry)
         try:
-            explanation = self._parse(self.client.explain_text(char, facts))
+            try:
+                reply = self.client.explain_text(char, facts)
+            except UnsupportedContentError:
+                if source_png is None:
+                    raise
+                reply = self.client.explain_with_hint(
+                    self._prepare_hint(source_png), char, facts
+                )
+            explanation = self._parse(reply)
             return merge_dictionary_explanation(entry, explanation)
         except UserFacingError as exc:
             return self._dictionary_only_entry(entry), exc.message, False
@@ -352,7 +368,7 @@ class LookupService:
         warning = self._combine_warnings(warning, dictionary_warning)
         if dictionary_entry is not None:
             entry, merge_warning, used_model = self._explain_authoritative(
-                dictionary_entry.char, dictionary_entry
+                dictionary_entry.char, dictionary_entry, source_png
             )
             return LookupItem(
                 entry=entry.with_char(char),
@@ -395,7 +411,7 @@ class LookupService:
             _LOGGER.warning("权威字库查询失败，使用未校验模型解释：%s", dictionary_warning)
         if dictionary_entry is not None:
             entry, merge_warning, used_model = self._explain_authoritative(
-                dictionary_entry.char, dictionary_entry
+                dictionary_entry.char, dictionary_entry, source_png
             )
             if merge_warning:
                 _LOGGER.warning("权威字库模型解释失败：%s", merge_warning)
@@ -438,7 +454,7 @@ class LookupService:
             _LOGGER.warning("权威字库查询失败，使用未校验模型解释：%s", dictionary_warning)
         if dictionary_entry is not None:
             entry, model_warning, _ = self._explain_authoritative(
-                dictionary_entry.char, dictionary_entry
+                dictionary_entry.char, dictionary_entry, source_png
             )
             if model_warning:
                 _LOGGER.warning("权威字库模型解释失败：%s", model_warning)

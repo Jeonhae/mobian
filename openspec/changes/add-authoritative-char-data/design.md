@@ -122,7 +122,7 @@ def explain_text(self, char: str, facts: str) -> str: ...
 
 - 模型读音规范化后必须属于字库读音集合；不在集合中的读音丢弃并产生 warning。
 - 字库的每个读音都在最终结果中保留；有模型解释时使用模型解释，没有则使用字库释义。
-- 若模型没有给出任何可用读音/内容，使用字库事实作为结果（source=权威字库），并提示模型解释失败。
+- 若模型没有给出任何可用读音/内容，使用字库事实作为结果（source=权威字库，未采用模型解释），并提示模型解释失败或内容未被采用。
 - 模型不得执行 `with_char` 改变字符；最终字符固定为权威字库字符。
 - 模型补充的例句、专名用法保留为解释性内容，但来源标签仍强调“模型解释”而非权威事实。
 
@@ -132,7 +132,7 @@ def explain_text(self, char: str, facts: str) -> str: ...
 
 - `local` → “本地生词本”
 - `authoritative+model` → “权威字库 + 模型解释”
-- `authoritative` → “权威字库（模型解释失败）”
+- `authoritative` → “权威字库（未采用模型解释）”
 - `model-unverified` → “模型解释（未校验）”
 
 `ResultCard` 使用来源文案；`dictionary_source`/version 通过 source tooltip 或日志记录，不新增 TSV 列。

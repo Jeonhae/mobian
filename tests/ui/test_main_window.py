@@ -414,6 +414,20 @@ def test_mixed_batch_status_reports_failures(qtbot):
     assert "完成 1 个字" in status
 
 
+def test_batch_status_prefers_failure_over_warning(qtbot):
+    window = make_window(qtbot)
+    failed = LookupItem(
+        entry=None,
+        error=UserFacingError("超时"),
+        source_png=b"png",
+        warning="权威字库不可用",
+    )
+    window._on_items([failed])
+    status = window.statusBar().currentMessage()
+    assert "失败" in status
+    assert "权威字库不可用" not in status
+
+
 def test_relookup_uses_relookup_item_source(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)

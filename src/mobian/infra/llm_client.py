@@ -177,6 +177,23 @@ class LLMClient:
         ]
         return self._post(messages, text_only=True)
 
+    def explain_with_hint(self, png: bytes, char: str, facts: str) -> str:
+        data_url = "data:image/png;base64," + base64.b64encode(png).decode()
+        messages: list[dict] = [
+            {"role": "system", "content": DICTIONARY_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": f"字符：{char}\n字库事实：\n{facts}",
+                    },
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            },
+        ]
+        return self._post(messages, image_bytes=len(png))
+
     def lookup_with_hint(self, png: bytes, char: str) -> str:
         data_url = "data:image/png;base64," + base64.b64encode(png).decode()
         messages: list[dict] = [
