@@ -253,6 +253,14 @@ def _ink_x_bounds(png):
     return int(xs.min()), int(xs.max())
 
 
+def _ink_column_runs(png):
+    image = Image.open(io.BytesIO(png)).convert("L")
+    has_ink = (np.asarray(image) < 200).any(axis=0)
+    runs = int(has_ink[0])
+    runs += int(np.sum(has_ink[1:] & ~has_ink[:-1]))
+    return runs
+
+
 def test_segment_strokes_png_matches_assigned_strokes_only():
     strokes = [
         [(10, 20, 0.5), (40, 20, 0.5)],
@@ -327,6 +335,26 @@ def test_segment_strokes_wide_canvas_png_matches_assigned_strokes_only():
     assert second_left == SEGMENT_MARGIN
     assert first_right - first_left == 100
     assert second_right - second_left == 200
+
+
+def test_segment_png_close_gap_crops_do_not_include_neighbor_ink():
+    result = segment_png(_bars_png([30, 30], 5))
+    assert len(result.segments) == 2
+    for segment in result.segments:
+        assert _ink_column_runs(segment) == 1
+
+
+def test_segment_strokes_close_gap_crops_do_not_include_neighbor_ink():
+    strokes = [
+        [(10, 20, 0.5), (30, 20, 0.5)],
+        [(33, 20, 0.5), (53, 20, 0.5)],
+    ]
+    result = segment_strokes(strokes, (100, 100))
+    assert len(result.segments) == 2
+    assert result.segments[0].strokes == (strokes[0],)
+    assert result.segments[1].strokes == (strokes[1],)
+    for segment in result.segments:
+        assert _ink_column_runs(segment.png) == 1
 
 
 def test_segment_strokes_nonempty_without_content_bbox_raises(monkeypatch):

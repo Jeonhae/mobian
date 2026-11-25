@@ -151,10 +151,36 @@ def _column_ranges(
     return [(start, end) for start, end in ranges if end - start >= min_width]
 
 
-def _crop_segment(image: Image.Image, start: int, end: int) -> bytes:
-    left = max(0, start - SEGMENT_MARGIN)
+def _crop_segment(
+    image: Image.Image,
+    start: int,
+    end: int,
+    *,
+    prev_end: int = 0,
+    next_start: int | None = None,
+) -> bytes:
+    left = max(0, prev_end, start - SEGMENT_MARGIN)
     right = min(image.width, end + SEGMENT_MARGIN)
+    if next_start is not None:
+        right = min(right, next_start)
     return _encode_segment(image.crop((left, 0, right, image.height)))
+
+
+def _crop_ranges(image: Image.Image, ranges: Sequence[tuple[int, int]]) -> list[bytes]:
+    crops: list[bytes] = []
+    for index, (start, end) in enumerate(ranges):
+        prev_end = ranges[index - 1][1] if index > 0 else 0
+        next_start = ranges[index + 1][0] if index + 1 < len(ranges) else None
+        crops.append(
+            _crop_segment(
+                image,
+                start,
+                end,
+                prev_end=prev_end,
+                next_start=next_start,
+            )
+        )
+    return crops
 
 
 def _assign_range(
@@ -185,7 +211,7 @@ def segment_png(
     ranges = _column_ranges(
         content, min_gap_ratio=min_gap_ratio, min_width_ratio=min_width_ratio
     )
-    segments = [_crop_segment(content, start, end) for start, end in ranges]
+    segments = _crop_ranges(content, ranges)
     return SegmentationResult(segments=segments, excessive=len(segments) > max_segments)
 
 
@@ -231,9 +257,10 @@ def segment_strokes(
     if any(not group for group in groups):
         raise StrokeSegmentationError("column range has no assigned strokes")
 
+    crops = _crop_ranges(content, ranges)
     segments = [
-        StrokeSegment(strokes=tuple(group), png=_crop_segment(content, start, end))
-        for (start, end), group in zip(ranges, groups, strict=True)
+        StrokeSegment(strokes=tuple(group), png=png)
+        for group, png in zip(groups, crops, strict=True)
     ]
     return StrokeSegmentationResult(
         segments=segments, excessive=len(segments) > max_segments
