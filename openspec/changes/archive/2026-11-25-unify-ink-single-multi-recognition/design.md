@@ -90,7 +90,7 @@ png -> segment_png -> prepare_for_model -> VLM lookup_image per segment
 
 - 不清空画布；
 - 状态 warning 提示“多字本地识别不可用/失败，已改用模型识别”；
-- 结果来源不作为本地识别；可将 VLM 多字结果标为 `model-unverified` 或保留既有无来源展示，由实现统一。
+- 结果来源不作为本地识别；VLM 多字结果统一标为 `model-unverified`，并带回退 warning。
 
 VLM 回退仍按原顺序返回；不做本地/VLM 混合。
 

@@ -1,7 +1,7 @@
 # 单字/多字统一 Windows Ink 识别设计
 
 日期：2026-11-25
-状态：待确认
+状态：已确认
 相关文档：`openspec/changes/unify-ink-single-multi-recognition/`
 
 ## Intent
@@ -144,7 +144,7 @@ png -> segment_png -> prepare_for_model -> VLM lookup_image per segment
 ### 5. UI
 
 - 多字仍“一次查询直接出结果”，不弹候选确认。
-- 每字一张结果卡片，按书写顺序。
+- 每字一张结果卡片，按横向位置从左到右。
 - 多候选时状态栏显示 warning。
 - 结果卡片使用 `lookup_confirmed` 的事实/解释分区、来源标签和修正字重查。
 - VLM 回退结果明确显示模型来源/回退提示，不冒充本地识别。

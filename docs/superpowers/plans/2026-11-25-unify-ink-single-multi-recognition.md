@@ -1,6 +1,6 @@
 # 单字/多字统一 Windows Ink Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 多字按笔迹分组成有序字组，每组复用单字的 Windows Ink 识别器，自动采用首个候选；任一字组失败时整批回退 VLM。
 
@@ -51,7 +51,7 @@
 - `segment_strokes(strokes: Sequence[Stroke], size: tuple[int,int], *, max_segments: int = 12) -> StrokeSegmentationResult`
 - 失败/无法归属抛 `StrokeSegmentationError(RuntimeError)`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_segment_strokes_preserves_order_and_source_png():
@@ -80,21 +80,21 @@ def test_segment_strokes_keeps_multiple_strokes_in_one_group():
 
 再加：空 strokes 返回空结果；无法归属/超限的行为测试。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/infra/test_image_renderer.py -q`
 Expected: FAIL，`segment_strokes` 不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 抽取 `segment_png` 的列范围逻辑为共享 helper；用 `render_strokes(strokes, size)` 生成图片并得到范围。把每个 stroke 的 x 映射到图片坐标，按最大横向重叠分配；无重叠/无法归属抛 `StrokeSegmentationError`；按 stroke 原顺序分组。每组裁剪 source PNG（与 `segment_png` 的边距规则一致）。空范围返回空结果；超过 `max_segments` 设置 `excessive=True`；无法归属/越界抛 `StrokeSegmentationError`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/infra/test_image_renderer.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/infra/image_renderer.py tests/infra/test_image_renderer.py
@@ -116,7 +116,7 @@ git commit -m "feat: segment strokes into character groups"
 - 多候选 warning：`本地识别有多个候选，已采用第一个，可按字重查`。
 - 回退 warning：`多字本地识别不可用或失败，已改用模型识别`；VLM 回退 source=`model-unverified`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 使用 fake segmenter/local/service：
 
@@ -172,12 +172,12 @@ def test_multi_prefers_local_top_candidate_without_vlm():
 - excessive 分组 → `TooManySegmentsError`；
 - 单字路径不回归。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/services/test_lookup_service.py -q`
 Expected: FAIL，新签名/本地路径不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 构造函数保存 `stroke_segmenter`。`lookup_multi`：
 
@@ -189,12 +189,12 @@ Expected: FAIL，新签名/本地路径不存在。
 6. 返回全部本地结果。
 7. VLM 回退调用现有 `segmenter`/`lookup_segments`，设置 source=`model-unverified` 和回退 warning；保持顺序，不混合。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/services/test_lookup_service.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/services/lookup_service.py tests/services/test_lookup_service.py
@@ -215,7 +215,7 @@ git commit -m "feat: prefer local Ink for multi-character lookup"
 - multi 分支调用 `service.lookup_multi(png, strokes, canvas_size)`。
 - MainWindow multi 分支传 `list(canvas.strokes)` 和 `(canvas.width(), canvas.height())`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_multi_query_passes_strokes_and_canvas_size(qtbot):
@@ -239,21 +239,21 @@ def test_multi_query_passes_strokes_and_canvas_size(qtbot):
 
 补测 `LookupWorker` 直接调用 multi 传递参数；单字 worker 不回归。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `uv run pytest tests/ui/test_main_window.py -q -k "multi_query or lookup_worker"`
 Expected: FAIL，参数不存在。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `LookupWorker` 增加参数和 `_run` multi 调用；MainWindow 多字分支传参。保留 job/segments/single 路径。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/ui/test_main_window.py -q -k "multi_query or lookup_worker"`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/ui/worker.py src/mobian/ui/main_window.py tests/ui/test_main_window.py
@@ -274,28 +274,28 @@ git commit -m "feat: pass strokes to multi-character lookup"
 - 每字 `warning` 可见；按字重查使用该字 source PNG。
 - VLM 回退 source=`model-unverified`，不显示本地来源。
 
-- [ ] **Step 1: 写测试**
+- [x] **Step 1: 写测试**
 
 - 多字本地结果卡片显示事实/解释和来源。
 - 多候选 warning 在状态栏/卡片可见。
 - `按字重查` 传递该字 `source_png` 和修正字，其他结果不变。
 - VLM 回退卡片来源为模型未校验，状态有回退 warning。
 
-- [ ] **Step 2: 运行确认失败/通过**
+- [x] **Step 2: 运行确认失败/通过**
 
 Run: `uv run pytest tests/ui/test_main_window.py tests/ui/test_result_panel.py -q`
 Expected: 新断言先失败，必要时修 ResultPanel/MainWindow。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 只补缺失的来源/警告/重查行为；不改事实/解释分区设计。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `uv run pytest tests/ui/test_main_window.py tests/ui/test_result_panel.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/mobian/ui/result_panel.py tests/ui/test_result_panel.py tests/ui/test_main_window.py
@@ -311,15 +311,15 @@ git commit -m "test: cover multi-word local result flow"
 - Modify: `README.md`
 - Verify: exe
 
-- [ ] **Step 1: 增加集成测试**
+- [x] **Step 1: 增加集成测试**
 
 fake 多字笔迹分组 + fake Windows Ink 首选候选 + faux dictionary/client；断言 VLM 未被调用、结果顺序正确、每字 source PNG/来源。增加本地不可用回退 VLM 测试。
 
-- [ ] **Step 2: 更新 README**
+- [x] **Step 2: 更新 README**
 
 说明多字优先 Windows Ink、自动首候选、warning/按字重查、整批回退 VLM、单字不变。
 
-- [ ] **Step 3: 完整门禁**
+- [x] **Step 3: 完整门禁**
 
 Run:
 
@@ -331,11 +331,11 @@ uv run mypy src
 
 Expected: 全部通过。
 
-- [ ] **Step 4: 打包 smoke**
+- [x] **Step 4: 打包 smoke**
 
 构建 `dist/mobian/mobian.exe`，手写多字验证本地识别；模拟 Ink 不可用时回退 VLM；记录结果。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tests/integration/test_end_to_end.py README.md

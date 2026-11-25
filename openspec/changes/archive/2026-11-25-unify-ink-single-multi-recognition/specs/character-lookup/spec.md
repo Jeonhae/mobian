@@ -4,7 +4,7 @@
 
 ### Requirement: 多字识别结果编排
 
-多字每个笔迹组的首个本地候选 SHALL 进入与单字相同的 `lookup_confirmed` 释义流程（本地生词本 → 权威字库 → 模型解释），结果按书写顺序返回，并保留该字组 source PNG 与确认字。
+多字每个笔迹组的首个本地候选 SHALL 进入与单字相同的 `lookup_confirmed` 释义流程（本地生词本 → 权威字库 → 模型解释），结果按横向位置从左到右返回，并保留该字组 source PNG 与确认字。
 
 #### Scenario: 本地多字结果
 
