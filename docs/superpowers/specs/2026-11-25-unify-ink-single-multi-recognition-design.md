@@ -68,7 +68,7 @@ def segment_strokes(
     canvas_size: tuple[int, int],
     *,
     max_segments: int = 12,
-) -> list[StrokeSegment]:
+) -> StrokeSegmentationResult:
     ...
 ```
 
@@ -77,9 +77,9 @@ def segment_strokes(
 1. 用与 `Canvas.render_png()` 相同的 `render_strokes(strokes, canvas_size)` 生成墨迹图。
 2. 从列投影得到字符 x 范围（复用 `segment_png` 的内部列范围逻辑）。
 3. 将每个 stroke 映射到图片坐标：`image_x = canvas_x * scale + padding`；按与范围的横向重叠最大者归属。
-4. 无重叠时归入最近范围；按原 stroke 顺序加入组。
+4. 无重叠或无法归属时抛 `StrokeSegmentationError`；按原 stroke 顺序加入组。
 5. 每组用图片范围裁剪 source PNG；组顺序按 x。
-6. 没有范围、无法归属、或组数超过 `max_segments` 时返回可识别错误，由多字流程回退 VLM 或报告 `TooManySegmentsError`。
+6. 没有范围或无法归属时抛 `StrokeSegmentationError`，由多字流程整批回退 VLM；组数超过 `max_segments` 时报告 `TooManySegmentsError`，提示段数过多而不回退 VLM。
 
 ### 2. 多字服务编排
 

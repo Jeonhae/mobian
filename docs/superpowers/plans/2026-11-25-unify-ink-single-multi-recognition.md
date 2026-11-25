@@ -87,7 +87,7 @@ Expected: FAIL，`segment_strokes` 不存在。
 
 - [ ] **Step 3: 实现**
 
-抽取 `segment_png` 的列范围逻辑为共享 helper；用 `render_strokes(strokes, size)` 生成图片并得到范围。把每个 stroke 的 x 映射到图片坐标，按最大横向重叠分配；无重叠归最近范围；按 stroke 原顺序分组。每组裁剪 source PNG（与 `segment_png` 的边距规则一致）。空范围返回空结果；超过 `max_segments` 设置 `excessive=True`；无法归属/越界抛 `StrokeSegmentationError`。
+抽取 `segment_png` 的列范围逻辑为共享 helper；用 `render_strokes(strokes, size)` 生成图片并得到范围。把每个 stroke 的 x 映射到图片坐标，按最大横向重叠分配；无重叠/无法归属抛 `StrokeSegmentationError`；按 stroke 原顺序分组。每组裁剪 source PNG（与 `segment_png` 的边距规则一致）。空范围返回空结果；超过 `max_segments` 设置 `excessive=True`；无法归属/越界抛 `StrokeSegmentationError`。
 
 - [ ] **Step 4: 运行确认通过**
 
@@ -111,7 +111,7 @@ git commit -m "feat: segment strokes into character groups"
 
 **Interfaces:**
 - `LookupService.lookup_multi(png: bytes, strokes: Sequence[Stroke] | None = None, canvas_size: tuple[int,int] | None = None) -> list[LookupItem]`
-- 构造函数增加 `stroke_segmenter: Callable[[Sequence[Stroke], tuple[int,int]], StrokeSegmentationResult] = segment_strokes`，便于测试。
+- 构造函数增加 `stroke_segmenter: StrokeSegmenter = segment_strokes`，调用时传 `max_segments=self.max_segments`，便于测试。
 - 本地成功：每字 `local_recognizer.recognize` → 首个候选 → `lookup_confirmed(char, segment.png)`。
 - 多候选 warning：`本地识别有多个候选，已采用第一个，可按字重查`。
 - 回退 warning：`多字本地识别不可用或失败，已改用模型识别`；VLM 回退 source=`model-unverified`。
@@ -125,7 +125,7 @@ class FakeSegmenter:
     def __init__(self, segments, excessive=False):
         self.result = StrokeSegmentationResult(segments, excessive)
 
-    def __call__(self, strokes, size):
+    def __call__(self, strokes, size, *, max_segments=12):
         return self.result
 
 
@@ -182,7 +182,7 @@ Expected: FAIL，新签名/本地路径不存在。
 构造函数保存 `stroke_segmenter`。`lookup_multi`：
 
 1. 无 local/strokes/size → `_lookup_multi_vlm(png, warning)`；
-2. `segment_strokes`；`excessive` → `TooManySegmentsError([s.png ...])`；
+2. `segment_strokes`；`StrokeSegmentationError` → 整批 `_lookup_multi_vlm`；`excessive` → `TooManySegmentsError([s.png ...])`；
 3. 遍历组：`candidates=recognize`；空/异常 → 整批 `_lookup_multi_vlm`；
 4. 选首个；多候选 warning；
 5. `lookup_confirmed(char, segment.png)`；合并 warning；

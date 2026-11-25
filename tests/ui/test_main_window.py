@@ -229,7 +229,7 @@ def test_recognition_warning_shows_in_status(qtbot):
     )
 
 
-def test_multi_does_not_use_local_recognition(qtbot):
+def test_multi_does_not_open_single_candidate_panel(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
     draw_stroke(qtbot, window.canvas)

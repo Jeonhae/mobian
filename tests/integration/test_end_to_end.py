@@ -268,7 +268,7 @@ def test_multi_prefers_local_ink_top_candidate_without_vlm():
         prepare=lambda p: p,
         local_lookup=rows.get,
         local_recognizer=ink,
-        stroke_segmenter=lambda strokes, size: StrokeSegmentationResult(
+        stroke_segmenter=lambda strokes, size, *, max_segments=12: StrokeSegmentationResult(
             segments, excessive=False
         ),
     )
@@ -298,7 +298,7 @@ def test_multi_falls_back_to_whole_batch_vlm_when_ink_unavailable():
             local_recognizer=FakeLocal(
                 error=LocalRecognizerUnavailable("未安装中文手写语言包")
             ),
-            stroke_segmenter=lambda strokes, size: StrokeSegmentationResult(
+            stroke_segmenter=lambda strokes, size, *, max_segments=12: StrokeSegmentationResult(
                 [
                     StrokeSegment(([(10.0, 10.0, 0.5)],), b"png-1"),
                     StrokeSegment(([(120.0, 10.0, 0.5)],), b"png-2"),

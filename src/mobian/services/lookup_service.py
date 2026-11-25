@@ -3,6 +3,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Protocol
 
 from mobian.core.dictionary import (
     AuthoritativeDictionary,
@@ -65,6 +66,16 @@ class TooManySegmentsError(UserFacingError):
         super().__init__(f"切分得到 {self.count} 段，可能过于零碎")
 
 
+class StrokeSegmenter(Protocol):
+    def __call__(
+        self,
+        strokes: Sequence[Stroke],
+        size: tuple[int, int],
+        *,
+        max_segments: int,
+    ) -> StrokeSegmentationResult: ...
+
+
 class LookupService:
     def __init__(
         self,
@@ -76,9 +87,7 @@ class LookupService:
         max_segments: int = 12,
         local_lookup: Callable[[str], dict[str, str] | None] = lambda _: None,
         local_recognizer: LocalHandwritingRecognizer | None = None,
-        stroke_segmenter: Callable[
-            [Sequence[Stroke], tuple[int, int]], StrokeSegmentationResult
-        ] = segment_strokes,
+        stroke_segmenter: StrokeSegmenter = segment_strokes,
         auto_model_timeout: float = AUTO_MODEL_TIMEOUT,
         manual_model_timeout: float = MANUAL_MODEL_TIMEOUT,
         dictionary: AuthoritativeDictionary | None = None,
@@ -252,12 +261,33 @@ class LookupService:
             try:
                 prepared = self._prepare(segment, mode="segment", index=index)
                 entry = self._parse(self.client.lookup_image(prepared))
-                items.append(LookupItem(entry=entry, error=None, source_png=segment))
+                items.append(
+                    LookupItem(
+                        entry=entry,
+                        error=None,
+                        source_png=segment,
+                        source="model-unverified",
+                    )
+                )
                 ok = True
             except UserFacingError as exc:
-                items.append(LookupItem(entry=None, error=exc, source_png=segment))
+                items.append(
+                    LookupItem(
+                        entry=None,
+                        error=exc,
+                        source_png=segment,
+                        source="model-unverified",
+                    )
+                )
             except Exception as exc:
-                items.append(LookupItem(entry=None, error=map_exception(exc), source_png=segment))
+                items.append(
+                    LookupItem(
+                        entry=None,
+                        error=map_exception(exc),
+                        source_png=segment,
+                        source="model-unverified",
+                    )
+                )
             finally:
                 log_timing(
                     "segment_total",
@@ -286,8 +316,11 @@ class LookupService:
     ) -> list[LookupItem] | None:
         assert self.local_recognizer is not None
         try:
-            result = self.stroke_segmenter(strokes, canvas_size)
-        except Exception:
+            result = self.stroke_segmenter(
+                strokes, canvas_size, max_segments=self.max_segments
+            )
+        except Exception as exc:
+            _LOGGER.warning("多字本地切分失败，回退模型识别：%s", exc)
             return None
         if result.excessive or len(result.segments) > self.max_segments:
             raise TooManySegmentsError([segment.png for segment in result.segments])
@@ -299,7 +332,8 @@ class LookupService:
                 candidates = self.local_recognizer.recognize(
                     segment.strokes, max_candidates=3
                 )
-            except Exception:
+            except Exception as exc:
+                _LOGGER.warning("多字本地识别失败，回退模型识别：%s", exc)
                 return None
             if not candidates:
                 return None

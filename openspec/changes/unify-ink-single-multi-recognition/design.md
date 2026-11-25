@@ -40,9 +40,9 @@ class StrokeSegment:
 
 1. 用现有 `render_strokes` 规则渲染墨迹图（相同 scale/padding）。
 2. 复用 `segment_png` 的列投影逻辑得到 x 范围。
-3. 把每个 stroke 按与范围的最大横向重叠分配到字组；无重叠时归入最近范围。
+3. 把每个 stroke 按与范围的最大横向重叠分配到字组；无重叠或无法归属的 stroke 抛 `StrokeSegmentationError`。
 4. 按 x 顺序生成 `StrokeSegment`，并裁剪对应 source PNG。
-5. 若没有范围、分组数超过上限、或存在无法归属的 stroke，返回可识别的失败/`TooManySegmentsError`，由多字流程回退 VLM。
+5. `StrokeSegmentationError`（无范围/无法归属等）由多字流程捕获后整批回退 VLM；分组数超过 `max_segments` 则报告 `TooManySegmentsError`（提示段数过多），不回退 VLM。
 
 不直接按整行字符串切字，因为 Windows Ink 的 `InkRecognitionResult` 只提供整行文本/边框，没有可靠每字边界。
 
@@ -116,7 +116,8 @@ UI 保持“多字一次查询直接出结果”：
 | 本地唯一候选 | 用该字查释义 |
 | 本地多候选 | 采用首个，warning，可重查 |
 | 某组空候选 | 整个多字回退 VLM |
-| 分组失败/超限 | 整个多字回退 VLM 或可读错误 |
+| 分组失败（无重叠/无法归属等） | 整批回退 VLM |
+| 分组数超过上限 | 报告 `TooManySegmentsError`，提示段数过多，不回退 VLM |
 | Windows Ink 不可用 | 整个多字回退 VLM |
 | VLM 回退也失败 | 保留笔迹，显示可读错误 |
 | 单字 | 现有候选确认不变 |

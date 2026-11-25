@@ -838,8 +838,10 @@ def test_recognize_with_model_preserves_local_warning():
 class FakeSegmenter:
     def __init__(self, segments, excessive=False):
         self.result = StrokeSegmentationResult(segments, excessive)
+        self.max_segments = None
 
-    def __call__(self, strokes, size):
+    def __call__(self, strokes, size, *, max_segments=12):
+        self.max_segments = max_segments
         return self.result
 
 
@@ -1031,4 +1033,67 @@ def test_multi_excessive_stroke_segments_raise():
         service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
     assert exc.value.count == len(segments)
     assert exc.value.segments == [b"a", b"b"]
+
+
+def test_multi_passes_max_segments_to_stroke_segmenter():
+    segmenter = FakeSegmenter(
+        [StrokeSegment(([(10, 10, 0.5)],), b"png-1")],
+    )
+    ink = FakeInk([[Candidate("甲", 1.0)]])
+    service = LookupService(
+        FakeClient(),
+        local_recognizer=ink,
+        stroke_segmenter=segmenter,
+        local_lookup=lambda char: {"字": char, "拼音": "x", "现代义项": "义"},
+        max_segments=7,
+    )
+    service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
+    assert segmenter.max_segments == 7
+
+
+def test_multi_stroke_segmentation_error_logs_fallback_reason(caplog):
+    class BrokenSegmenter:
+        def __call__(self, strokes, size, *, max_segments):
+            raise StrokeSegmentationError("bad grouping")
+
+    service = LookupService(
+        FakeClient([JSON]),
+        local_recognizer=FakeInk([]),
+        stroke_segmenter=BrokenSegmenter(),
+        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
+        prepare=lambda p: p,
+    )
+    with caplog.at_level(logging.WARNING, logger="mobian.lookup"):
+        service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
+    assert "多字本地切分失败" in caplog.text
+    assert "bad grouping" in caplog.text
+
+
+def test_multi_local_recognition_error_logs_fallback_reason(caplog):
+    segments = [StrokeSegment(([(10, 10, 0.5)],), b"png-1")]
+
+    class BrokenInk:
+        def recognize(self, strokes, *, max_candidates=3):
+            raise UserFacingError("ink broke")
+
+    service = LookupService(
+        FakeClient([JSON]),
+        local_recognizer=BrokenInk(),
+        stroke_segmenter=FakeSegmenter(segments),
+        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
+        prepare=lambda p: p,
+    )
+    with caplog.at_level(logging.WARNING, logger="mobian.lookup"):
+        service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
+    assert "多字本地识别失败" in caplog.text
+    assert "ink broke" in caplog.text
+
+
+def test_lookup_segments_marks_model_results_unverified():
+    client = FakeClient([JSON, "bad json"])
+    service = LookupService(client, now=fixed_now, prepare=lambda p: p)
+    items = service.lookup_segments([b"a", b"b"])
+    assert items[0].ok() and items[0].source == "model-unverified"
+    assert items[1].error is not None and items[1].source == "model-unverified"
+    assert [item.source_png for item in items] == [b"a", b"b"]
 
