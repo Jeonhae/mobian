@@ -196,7 +196,8 @@ def segment_strokes(
         if not stroke:
             continue
         xs = [x * DEFAULT_SCALE + DEFAULT_PADDING for x, _, _ in stroke]
-        index = _assign_range(min(xs), max(xs), ranges)
+        half_width = _stroke_width(stroke[-1][2], DEFAULT_SCALE) / 2
+        index = _assign_range(min(xs) - half_width, max(xs) + half_width, ranges)
         if index is None:
             raise StrokeSegmentationError("stroke does not overlap any column range")
         groups[index].append(stroke)

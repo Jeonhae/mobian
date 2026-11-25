@@ -221,3 +221,15 @@ def test_segment_strokes_png_matches_assigned_strokes_only():
     assert (first_left, first_right) == (SEGMENT_MARGIN, SEGMENT_MARGIN + 60)
     assert (second_left, second_right) == (SEGMENT_MARGIN, SEGMENT_MARGIN + 120)
     assert first_right - first_left < second_right - second_left
+
+
+def test_segment_strokes_assigns_vertical_stroke_within_group():
+    strokes = [
+        [(200, 200, 0.5), (260, 200, 0.5)],
+        [(230, 170, 0.5), (230, 230, 0.5)],
+        [(400, 200, 0.5), (460, 200, 0.5)],
+    ]
+    result = segment_strokes(strokes, (480, 300))
+    assert len(result.segments) == 2
+    assert result.segments[0].strokes == (strokes[0], strokes[1])
+    assert result.segments[1].strokes == (strokes[2],)
