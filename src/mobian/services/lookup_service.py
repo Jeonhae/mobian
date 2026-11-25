@@ -22,6 +22,7 @@ from mobian.services.notebook_service import LocalCacheUnavailable
 AUTO_MODEL_TIMEOUT = 15.0
 MANUAL_MODEL_TIMEOUT = 60.0
 DICTIONARY_UNAVAILABLE_WARNING = "权威字库不可用，模型解释未校验"
+READING_ONLY_WARNING = "字库未提供释义；模型解释未校验"
 
 _LOGGER = logging.getLogger("mobian.lookup")
 
@@ -35,6 +36,8 @@ class LookupItem:
     row: dict[str, str] | None = None
     confirmed_char: str | None = None
     warning: str | None = None
+    authoritative: DictionaryEntry | None = None
+    explanation: RareCharEntry | None = None
 
     def display_row(self) -> dict[str, str]:
         if self.row:
@@ -323,7 +326,7 @@ class LookupService:
 
     def _explain_authoritative(
         self, char: str, entry: DictionaryEntry, source_png: bytes | None = None
-    ) -> tuple[RareCharEntry, str | None, bool]:
+    ) -> tuple[RareCharEntry, str | None, bool, RareCharEntry | None]:
         facts = self._dictionary_facts(entry)
         try:
             try:
@@ -335,12 +338,21 @@ class LookupService:
                     self._prepare_hint(source_png), char, facts
                 )
             explanation = self._parse(reply)
-            return merge_dictionary_explanation(entry, explanation)
+            merged, warning, used_model = merge_dictionary_explanation(
+                entry, explanation
+            )
+            return merged, warning, used_model, explanation
         except UserFacingError as exc:
-            return self._dictionary_only_entry(entry), exc.message, False
+            return self._dictionary_only_entry(entry), exc.message, False, None
         except Exception as exc:
             mapped = map_exception(exc)
-            return self._dictionary_only_entry(entry), mapped.message, False
+            return self._dictionary_only_entry(entry), mapped.message, False, None
+
+    @staticmethod
+    def _reading_only_warning(entry: DictionaryEntry) -> str | None:
+        if entry.has_definitions:
+            return None
+        return READING_ONLY_WARNING
 
     def _dictionary_char_warning(self, entry: DictionaryEntry, char: str) -> str | None:
         if entry.char == char:
@@ -367,7 +379,7 @@ class LookupService:
         dictionary_entry, dictionary_warning = self._authoritative_lookup(char)
         warning = self._combine_warnings(warning, dictionary_warning)
         if dictionary_entry is not None:
-            entry, merge_warning, used_model = self._explain_authoritative(
+            entry, merge_warning, used_model, explanation = self._explain_authoritative(
                 dictionary_entry.char, dictionary_entry, source_png
             )
             return LookupItem(
@@ -380,7 +392,10 @@ class LookupService:
                     warning,
                     merge_warning,
                     self._dictionary_char_warning(dictionary_entry, char),
+                    self._reading_only_warning(dictionary_entry),
                 ),
+                authoritative=dictionary_entry,
+                explanation=explanation,
             )
         try:
             entry = self._lookup_model(char, source_png)
@@ -400,6 +415,7 @@ class LookupService:
             source="model-unverified",
             confirmed_char=char,
             warning=warning,
+            explanation=entry,
         )
 
     def relookup_item(
@@ -410,7 +426,7 @@ class LookupService:
         if dictionary_warning:
             _LOGGER.warning("权威字库查询失败，使用未校验模型解释：%s", dictionary_warning)
         if dictionary_entry is not None:
-            entry, merge_warning, used_model = self._explain_authoritative(
+            entry, merge_warning, used_model, explanation = self._explain_authoritative(
                 dictionary_entry.char, dictionary_entry, source_png
             )
             if merge_warning:
@@ -425,8 +441,13 @@ class LookupService:
                 source="authoritative+model" if used_model else "authoritative",
                 confirmed_char=char,
                 warning=self._combine_warnings(
-                    warning, merge_warning, char_warning
+                    warning,
+                    merge_warning,
+                    char_warning,
+                    self._reading_only_warning(dictionary_entry),
                 ),
+                authoritative=dictionary_entry,
+                explanation=explanation,
             )
         try:
             entry = self._lookup_model(char, source_png)
@@ -446,6 +467,7 @@ class LookupService:
             source="model-unverified",
             confirmed_char=char,
             warning=warning,
+            explanation=entry,
         )
 
     def relookup(self, char: str, source_png: bytes | None = None) -> RareCharEntry:
@@ -453,7 +475,7 @@ class LookupService:
         if dictionary_warning:
             _LOGGER.warning("权威字库查询失败，使用未校验模型解释：%s", dictionary_warning)
         if dictionary_entry is not None:
-            entry, model_warning, _ = self._explain_authoritative(
+            entry, model_warning, _, _ = self._explain_authoritative(
                 dictionary_entry.char, dictionary_entry, source_png
             )
             if model_warning:

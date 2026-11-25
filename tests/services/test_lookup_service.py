@@ -482,6 +482,97 @@ def test_relookup_item_dictionary_hit_falls_back_to_explain_with_hint():
     assert "xù" in facts
 
 
+def test_lookup_item_separates_facts_and_explanation():
+    entry = DictionaryEntry("㺷", ("xù",), ("jade",), source_version="test")
+    client = FakeClient()
+    client.explain_text = lambda char, facts: JUE_JSON
+    item = LookupService(client, dictionary=FakeDictionary(entry)).lookup_confirmed("㺷")
+    assert item.authoritative is entry
+    assert item.explanation is not None
+    assert item.explanation.readings[0].meanings == ["同珬，玉名"]
+    assert item.entry.readings[0].pinyin == "xù"
+
+
+def test_dictionary_only_has_facts_and_no_explanation():
+    entry = DictionaryEntry("㺷", ("xù",), ("jade",), source_version="test")
+
+    class Broken(FakeClient):
+        def explain_text(self, char, facts):
+            raise UserFacingError("模型失败")
+
+    item = LookupService(Broken(), dictionary=FakeDictionary(entry)).lookup_confirmed("㺷")
+    assert item.authoritative is entry
+    assert item.explanation is None
+    assert item.source == "authoritative"
+    assert item.entry.readings[0].pinyin == "xù"
+
+
+def test_local_row_has_no_facts_or_explanation():
+    local = {"字": "甲", "拼音": "jiǎ", "现代义项": "义"}
+    item = LookupService(
+        FakeClient(), local_lookup=lambda char: local
+    ).lookup_confirmed("甲")
+    assert item.authoritative is None
+    assert item.explanation is None
+
+
+def test_lookup_confirmed_dictionary_miss_carries_model_explanation():
+    item = LookupService(
+        FakeClient(), dictionary=FakeDictionary(None)
+    ).lookup_confirmed("甲")
+    assert item.authoritative is None
+    assert item.explanation is not None
+    assert item.source == "model-unverified"
+
+
+def test_relookup_item_separates_facts_and_explanation():
+    entry = DictionaryEntry("㺷", ("xù",), ("jade",), source_version="test")
+    client = FakeClient()
+    client.explain_text = lambda char, facts: JUE_JSON
+    item = LookupService(client, dictionary=FakeDictionary(entry)).relookup_item("㺷")
+    assert item.authoritative is entry
+    assert item.explanation is not None
+    assert item.explanation.readings[0].meanings == ["同珬，玉名"]
+    assert item.entry.readings[0].pinyin == "xù"
+
+
+def test_relookup_item_dictionary_miss_carries_model_explanation():
+    item = LookupService(
+        FakeClient(), dictionary=FakeDictionary(None)
+    ).relookup_item("甲")
+    assert item.authoritative is None
+    assert item.explanation is not None
+    assert item.source == "model-unverified"
+
+
+def test_lookup_confirmed_reading_only_dictionary_warns_missing_definition():
+    entry = DictionaryEntry("㐃", ("qí",), ())
+    client = FakeClient()
+    client.explain_text = lambda char, facts: (
+        '{"char":"㐃","readings":[{"pinyin":"qí","homophones":[],'
+        '"meanings":["模型释义"]}],"classical_examples":[],'
+        '"variants":[],"proper_name_reading":""}'
+    )
+    item = LookupService(client, dictionary=FakeDictionary(entry)).lookup_confirmed("㐃")
+    assert item.authoritative is entry
+    assert item.explanation is not None
+    assert item.warning and "字库未提供释义；模型解释未校验" in item.warning
+
+
+def test_relookup_item_reading_only_dictionary_warns_missing_definition():
+    entry = DictionaryEntry("㐃", ("qí",), ())
+    client = FakeClient()
+    client.explain_text = lambda char, facts: (
+        '{"char":"㐃","readings":[{"pinyin":"qí","homophones":[],'
+        '"meanings":["模型释义"]}],"classical_examples":[],'
+        '"variants":[],"proper_name_reading":""}'
+    )
+    item = LookupService(client, dictionary=FakeDictionary(entry)).relookup_item("㐃")
+    assert item.authoritative is entry
+    assert item.explanation is not None
+    assert item.warning and "字库未提供释义；模型解释未校验" in item.warning
+
+
 def test_dictionary_usage_logs_source_and_version(monkeypatch):
     calls = []
 
