@@ -13,7 +13,9 @@ from mobian.infra.image_renderer import (
     StrokeSegment,
     StrokeSegmentationError,
     StrokeSegmentationResult,
+    prepare_for_model,
     render_strokes,
+    segment_strokes,
 )
 from mobian.infra.unihan import UnihanDataError
 from mobian.infra.windows_ink import LocalRecognizerUnavailable
@@ -1096,4 +1098,88 @@ def test_lookup_segments_marks_model_results_unverified():
     assert items[0].ok() and items[0].source == "model-unverified"
     assert items[1].error is not None and items[1].source == "model-unverified"
     assert [item.source_png for item in items] == [b"a", b"b"]
+
+
+def test_multi_wide_canvas_centered_local_uses_content_cropped_segments():
+    strokes = [
+        [(800, 100, 0.5), (840, 100, 0.5)],
+        [(860, 100, 0.5), (900, 100, 0.5)],
+    ]
+    ink = FakeInk(
+        [
+            [Candidate("甲", 1.0, source="local")],
+            [Candidate("乙", 1.0, source="local")],
+        ]
+    )
+    rows = {char: {"字": char, "拼音": "x", "现代义项": "义"} for char in ("甲", "乙")}
+    client = FakeClient()
+    service = LookupService(
+        client,
+        local_recognizer=ink,
+        local_lookup=rows.get,
+        stroke_segmenter=segment_strokes,
+    )
+
+    items = service.lookup_multi(b"full", strokes, (2000, 300))
+
+    assert [item.confirmed_char for item in items] == ["甲", "乙"]
+    assert [item.source for item in items] == ["local", "local"]
+    assert len(items) == 2
+    for item in items:
+        assert item.source_png is not None
+        assert _size(item.source_png)[0] < 300
+    assert ink.calls == [
+        [[(800, 100, 0.5), (840, 100, 0.5)]],
+        [[(860, 100, 0.5), (900, 100, 0.5)]],
+    ]
+    assert client.seen == []
+
+
+def test_multi_vlm_fallback_uses_content_cropped_segments_in_order():
+    image = Image.new("RGB", (2000, 300), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([800, 100, 829, 199], fill="black")
+    draw.rectangle([870, 100, 949, 199], fill="black")
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    full = buffer.getvalue()
+
+    prepared_inputs = []
+
+    def prepare(png):
+        prepared_inputs.append(png)
+        return prepare_for_model(png)
+
+    client = FakeClient([JSON, JSON])
+    service = LookupService(client, now=fixed_now, prepare=prepare)
+
+    items = service.lookup_multi(full)
+
+    assert len(items) == 2
+    assert [item.source for item in items] == ["model-unverified"] * 2
+    source_widths = [_size(item.source_png)[0] for item in items]
+    assert all(width < 300 for width in source_widths)
+    assert source_widths[0] < source_widths[1]
+    assert prepared_inputs == [item.source_png for item in items]
+    assert client.seen == [prepare_for_model(png) for png in prepared_inputs]
+    for item in items:
+        assert _size(item.source_png) != _size(full)
+
+
+def test_multi_no_ink_returns_empty_without_calling_model():
+    blank = Image.new("RGB", (2000, 300), "white")
+    buffer = io.BytesIO()
+    blank.save(buffer, format="PNG")
+    client = FakeClient()
+    service = LookupService(
+        client,
+        local_recognizer=FakeInk([]),
+        local_lookup=lambda char: {"字": char, "拼音": "x", "现代义项": "义"},
+        prepare=lambda p: p,
+    )
+
+    items = service.lookup_multi(buffer.getvalue(), [], (2000, 300))
+
+    assert items == []
+    assert client.seen == []
 

@@ -1,8 +1,12 @@
+import base64
+import io
 import json
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+
+from PIL import Image, ImageDraw
 
 from mobian.core.errors import UserFacingError
 from mobian.core.models import TSV_HEADER, Candidate
@@ -463,3 +467,61 @@ def test_reading_only_entry_keeps_fact_and_model_explanation():
     assert set(row) == set(TSV_HEADER)
     assert row["拼音"] == "qiě"
     assert "模型释义" in row["现代义项"]
+
+
+def _definition(char: str, pinyin: str, meaning: str) -> str:
+    return json.dumps(
+        {
+            "char": char,
+            "readings": [
+                {"pinyin": pinyin, "homophones": [], "meanings": [meaning]}
+            ],
+            "classical_examples": [],
+            "variants": [],
+            "proper_name_reading": "",
+        },
+        ensure_ascii=False,
+    )
+
+
+def _request_image(request: str) -> Image.Image:
+    payload = json.loads(request)
+    url = payload["messages"][1]["content"][1]["image_url"]["url"]
+    raw = base64.b64decode(url.split(",", 1)[1])
+    return Image.open(io.BytesIO(raw)).convert("L")
+
+
+def test_vlm_fallback_uses_content_cropped_segments_in_order():
+    image = Image.new("RGB", (2000, 300), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([800, 100, 829, 199], fill="black")
+    draw.rectangle([870, 100, 949, 199], fill="black")
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    full = buffer.getvalue()
+
+    requests: list[str] = []
+    handler = _make_handler(
+        [_definition("甲", "jiǎ", "铠甲"), _definition("乙", "yǐ", "天干")],
+        requests,
+    )
+    with _running_server(handler) as server:
+        client = LLMClient(LLMConfig(_base_url(server), "fake", "sk-test"), timeout=5)
+        lookup = LookupService(client, local_lookup=lambda char: None)
+        items = lookup.lookup_multi(full)
+
+    assert [item.display_row()["字"] for item in items] == ["甲", "乙"]
+    assert [item.source for item in items] == ["model-unverified"] * 2
+    assert len(requests) == 2
+    assert all("image_url" in request for request in requests)
+
+    source_sizes = [Image.open(io.BytesIO(item.source_png)).size for item in items]
+    assert all(width < 300 for width, _ in source_sizes)
+    assert source_sizes[0][0] < source_sizes[1][0]
+    for item in items:
+        source = Image.open(io.BytesIO(item.source_png)).convert("L")
+        assert source.getextrema()[0] < 200
+
+    prepared = [_request_image(request) for request in requests]
+    assert all(image.getextrema()[0] < 200 for image in prepared)
+    assert prepared[0].height > prepared[1].height
