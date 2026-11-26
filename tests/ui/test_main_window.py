@@ -5,7 +5,7 @@ from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mobian.core.dictionary import DictionaryEntry
-from mobian.core.errors import UserFacingError
+from mobian.core.errors import LocalMultiRecognitionError, UserFacingError
 from mobian.core.models import (
     TSV_HEADER,
     Candidate,
@@ -189,6 +189,40 @@ def test_single_query_passes_strokes(qtbot):
     assert lookup.recognize_strokes
 
 
+def test_query_without_model_config_still_runs_local(qtbot):
+    class UnconfiguredSettings(FakeSettings):
+        def is_configured(self):
+            return False
+
+    lookup = FakeLookup()
+    window = MainWindow(UnconfiguredSettings(), lookup, FakeNotebook())
+    qtbot.addWidget(window)
+    window.show()
+    window._open_settings = lambda: None
+    draw_stroke(qtbot, window.canvas)
+    window.mode_single.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: len(window.candidate_panel.candidate_buttons) == 2, timeout=2000
+    )
+    assert lookup.recognize_calls >= 1
+
+
+def test_single_local_candidates_do_not_auto_start_model(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: len(window.candidate_panel.candidate_buttons) == 2, timeout=2000
+    )
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert lookup.model_retry_called is False
+    status = window.statusBar().currentMessage()
+    assert "等待模型补充" not in status
+    assert "模型识别中" not in status
+
+
 def test_model_retry_uses_existing_candidates(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
@@ -244,6 +278,86 @@ def test_multi_query_passes_strokes_and_canvas_size(qtbot):
         window.canvas.width(),
         window.canvas.height(),
     )
+
+
+class LocalMultiFailLookup(FakeLookup):
+    def __init__(self, result=None):
+        super().__init__()
+        self.result = result
+        self.model_pngs = []
+
+    def lookup_multi(self, png, strokes=None, canvas_size=None):
+        self.multi_calls += 1
+        self.multi_strokes = strokes
+        self.multi_canvas_size = canvas_size
+        raise LocalMultiRecognitionError()
+
+    def lookup_multi_with_model(self, png):
+        self.model_pngs.append(png)
+        if self.result is not None:
+            return self.result
+        entry = RareCharEntry("甲", [Reading("x", [], ["义"])], updated_at="t")
+        return [LookupItem(entry=entry, error=None, source_png=png, source="model-unverified")]
+
+
+def _run_multi_failure(qtbot, lookup, settings=None):
+    window = MainWindow(settings or FakeSettings(), lookup, FakeNotebook())
+    qtbot.addWidget(window)
+    window.show()
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: "多字本地识别失败" in window.statusBar().currentMessage(),
+        timeout=2000,
+    )
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    return window
+
+
+def test_multi_local_failure_enables_model_button_when_configured(qtbot):
+    lookup = LocalMultiFailLookup()
+    window = _run_multi_failure(qtbot, lookup)
+    assert window.model_fallback_button.isEnabled()
+    assert window._multi_failed_png == window._query_png
+    assert window._query_png is not None
+
+
+def test_multi_local_failure_keeps_model_button_disabled_when_unconfigured(qtbot):
+    class UnconfiguredSettings(FakeSettings):
+        def is_configured(self):
+            return False
+
+    lookup = LocalMultiFailLookup()
+    window = _run_multi_failure(qtbot, lookup, UnconfiguredSettings())
+    assert not window.model_fallback_button.isEnabled()
+    assert window._multi_failed_png == window._query_png
+
+
+def test_multi_model_button_is_disabled_until_failure(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    assert not window.model_fallback_button.isEnabled()
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: lookup.multi_calls == 1, timeout=2000)
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert not window.model_fallback_button.isEnabled()
+
+
+def test_multi_model_button_calls_lookup_multi_with_model(qtbot):
+    lookup = LocalMultiFailLookup()
+    window = _run_multi_failure(qtbot, lookup)
+    assert lookup.model_pngs == []
+
+    window.model_fallback_button.click()
+
+    qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert lookup.model_pngs == [window._query_png]
+    assert window._multi_failed_png is None
+    assert not window.model_fallback_button.isEnabled()
 
 
 def test_lookup_worker_multi_passes_strokes_and_canvas_size(qtbot):
@@ -614,10 +728,15 @@ class GatedRetry(FakeLookup):
         self.started = threading.Event()
         self.release = threading.Event()
 
-    def lookup_single(self, png):
+    def lookup_confirmed(self, char, source_png=None):
         self.started.set()
         self.release.wait(2.0)
-        return RareCharEntry("甲", [Reading("x", [], ["义"])], updated_at="t")
+        return LookupItem(
+            entry=RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t"),
+            error=None,
+            source_png=source_png,
+            confirmed_char=char,
+        )
 
 
 class FailingRelookup(FakeLookup):
@@ -626,7 +745,7 @@ class FailingRelookup(FakeLookup):
 
 
 class FailingRetry(FakeLookup):
-    def lookup_single(self, png):
+    def lookup_confirmed(self, char, source_png=None):
         raise UserFacingError("重试服务失败")
 
 
@@ -705,10 +824,52 @@ def test_relookup_runs_in_worker_and_replaces_target(qtbot):
     assert window.query_button.isEnabled()
 
 
+def test_retry_without_confirmed_char_does_not_start_worker(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    window._items = [
+        LookupItem(entry=None, error=UserFacingError("失败"), source_png=b"png")
+    ]
+    window.result_panel.set_items(window._items)
+
+    window.result_panel.request_retry(0)
+
+    assert window._worker is None
+    assert lookup.confirmed_chars == []
+    assert "无法重试" in window.statusBar().currentMessage()
+
+
+def test_retry_with_confirmed_char_uses_lookup_confirmed(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    window._items = [
+        LookupItem(
+            entry=None,
+            error=UserFacingError("失败"),
+            source_png=b"png",
+            confirmed_char="乙",
+        )
+    ]
+    window.result_panel.set_items(window._items)
+
+    window.result_panel.request_retry(0)
+
+    qtbot.waitUntil(lambda: lookup.confirmed_chars == ["乙"], timeout=2000)
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert window._items[0].entry.char == "乙"
+
+
 def test_retry_runs_in_worker_and_replaces_target(qtbot):
     lookup = GatedRetry()
     window = make_window(qtbot, lookup)
-    window._items = [LookupItem(entry=None, error=UserFacingError("失败"), source_png=b"png")]
+    window._items = [
+        LookupItem(
+            entry=None,
+            error=UserFacingError("失败"),
+            source_png=b"png",
+            confirmed_char="甲",
+        )
+    ]
     window.result_panel.set_items(window._items)
 
     window.result_panel.request_retry(0)
@@ -850,7 +1011,14 @@ def test_retry_error_item_reports_failure_status(qtbot):
 def test_retry_failure_surfaces_warning(qtbot, monkeypatch):
     warnings = capture_warnings(monkeypatch)
     window = make_window(qtbot, FailingRetry())
-    window._items = [LookupItem(entry=None, error=UserFacingError("失败"), source_png=b"png")]
+    window._items = [
+        LookupItem(
+            entry=None,
+            error=UserFacingError("失败"),
+            source_png=b"png",
+            confirmed_char="甲",
+        )
+    ]
     window.result_panel.set_items(window._items)
 
     window.result_panel.request_retry(0)

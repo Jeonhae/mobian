@@ -57,6 +57,7 @@ def test_candidate_shows_local_source_and_model_button(qtbot):
     ])
     assert "本地识别" in panel.candidate_buttons[0].text()
     assert "模型识别" in panel.candidate_buttons[1].text()
+    panel.set_model_available(True)
     with qtbot.waitSignal(panel.modelRequested, timeout=1000):
         panel.model_button.click()
 
@@ -97,6 +98,7 @@ def test_model_pending_changes_button_and_keeps_candidates_enabled(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
     panel.set_candidates([Candidate("龘", 1.0, source="local")])
+    panel.set_model_available(True)
     panel.set_model_pending(True)
     assert panel.model_button.text() == "取消模型补充"
     assert panel.candidate_buttons[0].isEnabled()
