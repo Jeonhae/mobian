@@ -1,8 +1,12 @@
+import logging
 import unicodedata
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from mobian.core.models import RareCharEntry, Reading
+
+_LOGGER = logging.getLogger("mobian.dictionary")
 
 
 @dataclass(frozen=True)
@@ -56,6 +60,73 @@ def _is_string_tuple(values: object) -> bool:
 class AuthoritativeDictionary(Protocol):
     def lookup(self, char: str) -> DictionaryEntry | None:
         ...
+
+
+class DictionaryRegistry:
+    def __init__(
+        self,
+        primary: AuthoritativeDictionary,
+        secondaries: Sequence[AuthoritativeDictionary] = (),
+    ) -> None:
+        self._primary = primary
+        self._secondaries = tuple(secondaries)
+
+    def lookup(self, char: str) -> DictionaryEntry | None:
+        primary_entry = self._safe_lookup(self._primary, char)
+        secondary_entries: list[DictionaryEntry] = []
+        for secondary in self._secondaries:
+            entry = self._safe_lookup(secondary, char)
+            if entry is not None:
+                secondary_entries.append(entry)
+        definition_entry = next(
+            (entry for entry in secondary_entries if entry.has_definitions), None
+        )
+
+        if primary_entry is not None:
+            if definition_entry is not None:
+                return replace(
+                    primary_entry,
+                    definitions=definition_entry.definitions,
+                    definition_source=definition_entry.source,
+                    definition_source_version=definition_entry.source_version,
+                    definition_source_license=definition_entry.source_license,
+                    definition_language="zh",
+                )
+            return replace(
+                primary_entry,
+                definition_source=primary_entry.source,
+                definition_source_version=primary_entry.source_version,
+                definition_source_license=primary_entry.source_license,
+                definition_language="en",
+            )
+
+        if definition_entry is not None:
+            return _with_chinese_definition_provenance(definition_entry)
+        if secondary_entries:
+            return _with_chinese_definition_provenance(secondary_entries[0])
+        return None
+
+    @staticmethod
+    def _safe_lookup(
+        dictionary: AuthoritativeDictionary, char: str
+    ) -> DictionaryEntry | None:
+        try:
+            return dictionary.lookup(char)
+        except Exception:
+            _LOGGER.warning(
+                "字库源 %s 查询失败，已跳过", type(dictionary).__name__, exc_info=True
+            )
+            return None
+
+
+def _with_chinese_definition_provenance(entry: DictionaryEntry) -> DictionaryEntry:
+    return replace(
+        entry,
+        definition_source=entry.source,
+        definition_source_version=entry.source_version,
+        definition_source_license=entry.source_license,
+        definition_language="zh",
+    )
 
 
 def _normalize_pinyin(value: str) -> str:

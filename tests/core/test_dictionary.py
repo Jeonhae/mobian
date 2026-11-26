@@ -6,9 +6,11 @@ import pytest
 from mobian.core.dictionary import (
     AuthoritativeDictionary,
     DictionaryEntry,
+    DictionaryRegistry,
     merge_dictionary_explanation,
 )
 from mobian.core.models import RareCharEntry, Reading
+from mobian.infra.unihan import UnihanDataError
 
 
 def make_entry(**overrides):
@@ -369,3 +371,163 @@ def test_merge_normalizes_unicode_before_matching_readings():
     assert merged.readings[0].meanings == ["同珬，玉名"]
     assert warning is None
     assert used_model is True
+
+
+class FakeDictionary:
+    def __init__(self, entry=None, error=None):
+        self.entry = entry
+        self.error = error
+        self.calls: list[str] = []
+
+    def lookup(self, char: str) -> DictionaryEntry | None:
+        self.calls.append(char)
+        if self.error is not None:
+            raise self.error
+        return self.entry
+
+
+def make_chinese_entry(**overrides):
+    values = {
+        "char": "字",
+        "readings": ("zì",),
+        "definitions": ("zì：文字。",),
+        "total_strokes": 6,
+        "source": "汉语拼音辞典",
+        "source_version": "2021",
+        "source_license": "MIT",
+    }
+    values.update(overrides)
+    return DictionaryEntry(**values)
+
+
+def test_registry_combines_primary_facts_with_chinese_definitions():
+    primary = FakeDictionary(
+        make_entry(
+            char="字",
+            readings=("zì",),
+            definitions=("letter; character",),
+            source="Unihan",
+            source_version="uv",
+            source_license="Unicode",
+        )
+    )
+    secondary = FakeDictionary(make_chinese_entry())
+    registry = DictionaryRegistry(primary, [secondary])
+
+    result = registry.lookup("字")
+
+    assert result is not None
+    assert result.readings == ("zì",)
+    assert result.total_strokes == 9
+    assert result.radical_stroke == "96.4-6"
+    assert result.source == "Unihan"
+    assert result.source_version == "uv"
+    assert result.source_license == "Unicode"
+    assert result.definitions == ("zì：文字。",)
+    assert result.definition_source == "汉语拼音辞典"
+    assert result.definition_source_version == "2021"
+    assert result.definition_source_license == "MIT"
+    assert result.definition_language == "zh"
+    assert primary.entry is not None and primary.entry.definitions == (
+        "letter; character",
+    )
+
+
+def test_registry_falls_back_to_primary_english_definitions():
+    primary = FakeDictionary(
+        make_entry(
+            char="字",
+            readings=("zì",),
+            definitions=("letter; character",),
+            source="Unihan",
+            source_version="uv",
+            source_license="Unicode",
+        )
+    )
+    secondary = FakeDictionary(make_chinese_entry(definitions=()))
+    registry = DictionaryRegistry(primary, [secondary])
+
+    result = registry.lookup("字")
+
+    assert result is not None
+    assert result.definitions == ("letter; character",)
+    assert result.definition_source == "Unihan"
+    assert result.definition_source_version == "uv"
+    assert result.definition_source_license == "Unicode"
+    assert result.definition_language == "en"
+
+
+def test_registry_uses_secondary_when_primary_has_no_entry():
+    primary = FakeDictionary(None)
+    secondary = FakeDictionary(make_chinese_entry())
+    registry = DictionaryRegistry(primary, [secondary])
+
+    result = registry.lookup("字")
+
+    assert result is not None
+    assert result.readings == ("zì",)
+    assert result.total_strokes == 6
+    assert result.definitions == ("zì：文字。",)
+    assert result.source == "汉语拼音辞典"
+    assert result.definition_source == "汉语拼音辞典"
+    assert result.definition_source_version == "2021"
+    assert result.definition_source_license == "MIT"
+    assert result.definition_language == "zh"
+
+
+def test_registry_returns_none_when_no_source_has_record():
+    registry = DictionaryRegistry(FakeDictionary(None), [FakeDictionary(None)])
+
+    assert registry.lookup("字") is None
+
+
+def test_registry_isolates_primary_failure():
+    primary = FakeDictionary(error=UnihanDataError("boom"))
+    secondary = FakeDictionary(make_chinese_entry())
+    registry = DictionaryRegistry(primary, [secondary])
+
+    result = registry.lookup("字")
+
+    assert result is not None
+    assert result.definitions == ("zì：文字。",)
+    assert result.definition_source == "汉语拼音辞典"
+    assert result.definition_language == "zh"
+
+
+def test_registry_isolates_secondary_failure():
+    primary = FakeDictionary(
+        make_entry(
+            char="字",
+            readings=("zì",),
+            definitions=("letter; character",),
+            source="Unihan",
+            source_version="uv",
+            source_license="Unicode",
+        )
+    )
+    secondary = FakeDictionary(error=RuntimeError("boom"))
+    registry = DictionaryRegistry(primary, [secondary])
+
+    result = registry.lookup("字")
+
+    assert result is not None
+    assert result.definitions == ("letter; character",)
+    assert result.definition_source == "Unihan"
+    assert result.definition_language == "en"
+
+
+def test_registry_uses_first_secondary_with_definitions():
+    no_definitions = FakeDictionary(make_chinese_entry(definitions=()))
+    with_definitions = FakeDictionary(
+        make_chinese_entry(definitions=("first",), source_version="v2")
+    )
+    later = FakeDictionary(make_chinese_entry(definitions=("later",)))
+    registry = DictionaryRegistry(
+        FakeDictionary(None), [no_definitions, with_definitions, later]
+    )
+
+    result = registry.lookup("字")
+
+    assert result is not None
+    assert result.definitions == ("first",)
+    assert result.definition_source_version == "v2"
