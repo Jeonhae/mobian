@@ -1,7 +1,14 @@
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QScrollArea
+from PySide6.QtWidgets import (
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+)
 
 from mobian.core.dictionary import DictionaryEntry
+from mobian.core.errors import LocalDictionaryMiss
 from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
 from mobian.services.lookup_service import (
     MULTI_CANDIDATE_WARNING,
@@ -21,21 +28,117 @@ def make_facts_item(
     pinyin="xù",
     definitions=("jade",),
     meanings=("玉名",),
-    explanation=True,
 ):
     entry = RareCharEntry(char, [Reading(pinyin, meanings=list(meanings))], updated_at="t")
     return LookupItem(
         entry=entry,
         error=None,
         source_png=None,
-        source="authoritative+model",
+        source="local-dictionary",
         authoritative=DictionaryEntry(char, (pinyin,), definitions, total_strokes=3),
-        explanation=(
-            RareCharEntry(char, [Reading(pinyin, meanings=list(meanings))])
-            if explanation
-            else None
+    )
+
+
+def make_local_dictionary_item(
+    *,
+    definitions=("chē：车子。",),
+    definition_source="汉语拼音辞典",
+    definition_source_version="2021",
+    definition_source_license="MIT",
+    definition_language="zh",
+    source="Unihan",
+    source_version="18.0.0",
+    source_license="Unicode License V3",
+):
+    return LookupItem(
+        entry=None,
+        error=None,
+        source_png=None,
+        source="local-dictionary",
+        confirmed_char="车",
+        authoritative=DictionaryEntry(
+            "车",
+            ("chē",),
+            definitions,
+            source=source,
+            source_version=source_version,
+            source_license=source_license,
+            definition_source=definition_source,
+            definition_source_version=definition_source_version,
+            definition_source_license=definition_source_license,
+            definition_language=definition_language,
         ),
     )
+
+
+def test_local_dictionary_card_marks_chinese_definition_source(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_local_dictionary_item()])
+    card = panel._cards[0]
+    assert card.source_label is not None
+    assert "本地字库" in card.source_label.text()
+    assert "汉语拼音辞典" in card.fact_labels["字库释义"].text()
+    texts = [label.text() for label in card.findChildren(QLabel)]
+    assert not any("模型解释" in text for text in texts)
+
+
+def test_local_dictionary_card_marks_english_fallback(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items(
+        [
+            make_local_dictionary_item(
+                definitions=("carriage; vehicle",),
+                definition_source="Unihan",
+                definition_source_version="18.0.0",
+                definition_source_license="Unicode License V3",
+                definition_language="en",
+            )
+        ]
+    )
+    card = panel._cards[0]
+    definition_text = card.fact_labels["字库释义"].text()
+    assert "Unihan" in definition_text
+    assert "英文" in definition_text
+    source_text = card.fact_labels["来源/版本"].text()
+    assert "18.0.0" in source_text
+    assert "Unicode License V3" in source_text
+
+
+def test_local_dictionary_card_shows_missing_definition(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_local_dictionary_item(definitions=())])
+    card = panel._cards[0]
+    assert card.fact_labels["字库释义"].text() == "字库未提供释义"
+
+
+def test_local_dictionary_row_keeps_definitions_when_saved(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_local_dictionary_item()])
+    assert panel._cards[0].edited_row()["现代义项"] == "chē：车子。"
+
+
+def test_local_dictionary_miss_shows_local_message(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items(
+        [
+            LookupItem(
+                entry=None,
+                error=LocalDictionaryMiss(),
+                source_png=b"",
+                confirmed_char="车",
+            )
+        ]
+    )
+    card = panel._cards[0]
+    texts = [label.text() for label in card.findChildren(QLabel)]
+    assert any("本地字库未收录" in text for text in texts)
+    assert not any(text.startswith("失败：") for text in texts)
+    assert card.findChild(QPushButton) is not None
 
 
 LOCAL_ROW = {column: "" for column in TSV_HEADER}
@@ -65,32 +168,6 @@ def test_unknown_source_falls_back_to_source_name(qtbot):
     qtbot.addWidget(card)
     assert card.source_label is not None
     assert card.source_label.text() == "来源：legacy-model"
-
-
-def test_result_panel_labels_authoritative_sources(qtbot):
-    panel = ResultPanel()
-    qtbot.addWidget(panel)
-    item = LookupItem(
-        entry=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])], updated_at="t"),
-        error=None,
-        source_png=None,
-        source="authoritative+model",
-    )
-    panel.set_items([item])
-    assert "权威字库 + 模型解释" in panel._cards[0].source_label.text()
-
-
-def test_result_panel_labels_authoritative_without_model(qtbot):
-    panel = ResultPanel()
-    qtbot.addWidget(panel)
-    item = LookupItem(
-        entry=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])], updated_at="t"),
-        error=None,
-        source_png=None,
-        source="authoritative",
-    )
-    panel.set_items([item])
-    assert "权威字库（未采用模型解释）" in panel._cards[0].source_label.text()
 
 
 def test_result_panel_labels_unverified_model(qtbot):
@@ -258,13 +335,13 @@ def test_local_row_uses_same_multiline_fields(qtbot):
     assert panel._cards[0].fields["现代义项"].toPlainText() == LONG
 
 
-def test_facts_block_is_read_only_and_model_block_is_editable(qtbot):
+def test_facts_block_is_read_only_and_has_no_explanation_fields(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     panel.set_items([make_facts_item()])
     card = panel._cards[0]
     assert "xù" in card.fact_labels["拼音"].text()
-    assert card.explanation_fields["现代义项"].toPlainText() == "玉名"
+    assert card.explanation_fields == {}
     assert "字" not in card.fields
     assert "拼音" not in card.fields
 
@@ -284,9 +361,8 @@ def test_reading_only_fact_shows_missing_definition(qtbot):
         entry=RareCharEntry("㐃", [Reading("qí")], updated_at="t"),
         error=None,
         source_png=None,
-        source="authoritative+model",
+        source="local-dictionary",
         authoritative=DictionaryEntry("㐃", ("qí",), ()),
-        explanation=RareCharEntry("㐃", [Reading("qí", meanings=["模型释义"])]),
     )
     panel = ResultPanel()
     qtbot.addWidget(panel)
@@ -294,15 +370,16 @@ def test_reading_only_fact_shows_missing_definition(qtbot):
     assert "字库未提供释义" in panel._cards[0].fact_labels["字库释义"].text()
 
 
-def test_dictionary_only_shows_no_model_explanation(qtbot):
+def test_dictionary_only_has_no_model_explanation(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_facts_item(explanation=False)])
+    panel.set_items([make_facts_item()])
     card = panel._cards[0]
     assert card.explanation_fields == {}
-    assert "未采用模型解释" in card.explanation_label.text()
+    texts = [label.text() for label in card.findChildren(QLabel)]
+    assert not any("模型解释" in text for text in texts)
     row = panel.edited_rows()[0]
-    assert row["现代义项"] == ""
+    assert row["现代义项"] == "jade"
 
 
 def test_facts_edited_row_uses_facts_char_and_pinyin(qtbot):
@@ -316,7 +393,7 @@ def test_facts_edited_row_uses_facts_char_and_pinyin(qtbot):
     row = panel.edited_rows()[0]
     assert row["字"] == "㺷"
     assert row["拼音"] == "xù"
-    assert row["现代义项"] == "玉名"
+    assert row["现代义项"] == "jade"
     assert set(row) == set(TSV_HEADER)
 
 
@@ -329,22 +406,6 @@ def test_facts_correction_uses_char_input_not_fields(qtbot):
     assert card.char_input.text() == "㺷"
     panel.set_edited_char(0, "龘")
     assert card.char_input.text() == "龘"
-
-
-def test_explanation_fields_exclude_fact_columns(qtbot):
-    panel = ResultPanel()
-    qtbot.addWidget(panel)
-    panel.set_items([make_facts_item()])
-    card = panel._cards[0]
-    assert set(card.explanation_fields) == {
-        "同音字",
-        "现代义项",
-        "文言语境例句",
-        "异体通假",
-        "专名读音",
-    }
-    assert isinstance(card.explanation_fields["现代义项"], FieldEditor)
-    assert isinstance(card.explanation_fields["专名读音"], QLineEdit)
 
 
 def test_model_only_edited_row_uses_existing_fields(qtbot):
@@ -363,10 +424,9 @@ def test_facts_edited_row_uses_confirmed_char_when_dictionary_differs(qtbot):
         entry=RareCharEntry("甲", [Reading("xù", meanings=["玉名"])], updated_at="t"),
         error=None,
         source_png=None,
-        source="authoritative+model",
+        source="local-dictionary",
         confirmed_char="甲",
         authoritative=DictionaryEntry("㺷", ("xù",), ("jade",)),
-        explanation=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])]),
     )
     panel = ResultPanel()
     qtbot.addWidget(panel)
@@ -376,108 +436,12 @@ def test_facts_edited_row_uses_confirmed_char_when_dictionary_differs(qtbot):
     assert row["拼音"] == "xù"
 
 
-def test_unadopted_model_explanation_is_not_editable_or_saved(qtbot):
-    item = LookupItem(
-        entry=RareCharEntry("㺷", [Reading("xù", meanings=["jade"])], updated_at="t"),
-        error=None,
-        source_png=None,
-        source="authoritative",
-        authoritative=DictionaryEntry("㺷", ("xù",), ("jade",)),
-        explanation=RareCharEntry("㺷", [Reading("qí", meanings=["犬名"])]),
-    )
-    panel = ResultPanel()
-    qtbot.addWidget(panel)
-    panel.set_items([item])
-    card = panel._cards[0]
-    assert card.explanation_fields == {}
-    assert "未采用模型解释" in card.explanation_label.text()
-    row = panel.edited_rows()[0]
-    assert row["现代义项"] == ""
-    assert "犬名" not in row["现代义项"]
-
-
-def test_adopted_explanation_filters_rejected_readings(qtbot):
-    item = LookupItem(
-        entry=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])], updated_at="t"),
-        error=None,
-        source_png=None,
-        source="authoritative+model",
-        authoritative=DictionaryEntry("㺷", ("xù",), ("jade",)),
-        explanation=RareCharEntry(
-            "㺷",
-            [
-                Reading("xù", meanings=["玉名"]),
-                Reading("qí", meanings=["犬名"]),
-            ],
-        ),
-    )
-    panel = ResultPanel()
-    qtbot.addWidget(panel)
-    panel.set_items([item])
-    card = panel._cards[0]
-    assert card.explanation_fields["现代义项"].toPlainText() == "玉名"
-    assert "犬名" not in card.explanation_fields["现代义项"].toPlainText()
-    assert panel.edited_rows()[0]["现代义项"] == "玉名"
-
-
-def test_adopted_explanation_drops_rejected_proper_name_reading(qtbot):
-    item = LookupItem(
-        entry=RareCharEntry(
-            "㺷",
-            [Reading("xù", meanings=["玉名"])],
-            proper_name_reading="",
-            updated_at="t",
-        ),
-        error=None,
-        source_png=None,
-        source="authoritative+model",
-        authoritative=DictionaryEntry("㺷", ("xù",), ("jade",)),
-        explanation=RareCharEntry(
-            "㺷",
-            [Reading("xù", meanings=["玉名"])],
-            proper_name_reading="yù",
-        ),
-    )
-    panel = ResultPanel()
-    qtbot.addWidget(panel)
-    panel.set_items([item])
-    card = panel._cards[0]
-    assert card.explanation_fields["专名读音"].text() == ""
-    assert panel.edited_rows()[0]["专名读音"] == ""
-
-
-def test_adopted_explanation_keeps_allowed_proper_name_reading(qtbot):
-    item = LookupItem(
-        entry=RareCharEntry(
-            "㺷",
-            [Reading("xù", meanings=["玉名"])],
-            proper_name_reading="xù",
-            updated_at="t",
-        ),
-        error=None,
-        source_png=None,
-        source="authoritative+model",
-        authoritative=DictionaryEntry("㺷", ("xù",), ("jade",)),
-        explanation=RareCharEntry(
-            "㺷",
-            [Reading("xù", meanings=["玉名"])],
-            proper_name_reading="xù",
-        ),
-    )
-    panel = ResultPanel()
-    qtbot.addWidget(panel)
-    panel.set_items([item])
-    card = panel._cards[0]
-    assert card.explanation_fields["专名读音"].text() == "xù"
-    assert panel.edited_rows()[0]["专名读音"] == "xù"
-
-
 def test_facts_structure_and_source_show_missing_sentinel(qtbot):
     item = LookupItem(
         entry=RareCharEntry("㺷", [Reading("xù")], updated_at="t"),
         error=None,
         source_png=None,
-        source="authoritative",
+        source="local-dictionary",
         authoritative=DictionaryEntry("㺷", ("xù",), source="", source_version=""),
     )
     panel = ResultPanel()
@@ -488,25 +452,13 @@ def test_facts_structure_and_source_show_missing_sentinel(qtbot):
     assert card.fact_labels["来源/版本"].text() == "字库未提供"
 
 
-def test_facts_edit_explanation_field_is_saved(qtbot):
-    panel = ResultPanel()
-    qtbot.addWidget(panel)
-    panel.set_items([make_facts_item()])
-    panel._cards[0].explanation_fields["现代义项"].setText("改后义项")
-    with qtbot.waitSignal(panel.saveRequested, timeout=1000) as blocker:
-        panel.save_button.click()
-    row = blocker.args[0][0]
-    assert row["字"] == "㺷"
-    assert row["现代义项"] == "改后义项"
-
-
 def test_facts_card_shows_source_label(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     panel.set_items([make_facts_item()])
     card = panel._cards[0]
     assert card.source_label is not None
-    assert "权威字库 + 模型解释" in card.source_label.text()
+    assert "本地字库" in card.source_label.text()
 
 
 def make_multi_facts_item(char, pinyin, source_png=b"img", warning=None):
@@ -515,11 +467,10 @@ def make_multi_facts_item(char, pinyin, source_png=b"img", warning=None):
         entry=entry,
         error=None,
         source_png=source_png,
-        source="authoritative+model",
+        source="local-dictionary",
         confirmed_char=char,
         warning=warning,
         authoritative=DictionaryEntry(char, (pinyin,), ("jade",), total_strokes=3),
-        explanation=RareCharEntry(char, [Reading(pinyin, meanings=["玉名"])]),
     )
 
 
@@ -535,9 +486,10 @@ def test_multi_local_items_render_facts_and_source_cards(qtbot):
     assert len(panel._cards) == 2
     for card, char in zip(panel._cards, ["㺷", "玊"], strict=True):
         assert card.fact_labels["字"].text() == char
-        assert card.explanation_fields["现代义项"].toPlainText() == "玉名"
+        assert "jade" in card.fact_labels["字库释义"].text()
+        assert card.explanation_fields == {}
         assert card.source_label is not None
-        assert "权威字库 + 模型解释" in card.source_label.text()
+        assert "本地字库" in card.source_label.text()
 
 
 def test_multi_candidate_warning_is_shown_on_card(qtbot):

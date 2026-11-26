@@ -794,7 +794,7 @@ class WarningRelookup(FakeLookup):
             entry=entry,
             error=None,
             source_png=source_png,
-            source="authoritative+model",
+            source="local-dictionary",
             confirmed_char=char,
             warning="权威字库字符为 甲，已保留 乙",
         )
@@ -941,10 +941,9 @@ class FactsRelookup(FakeLookup):
             ),
             error=None,
             source_png=source_png,
-            source="authoritative+model",
+            source="local-dictionary",
             confirmed_char=char,
             authoritative=DictionaryEntry(char, ("xù",), ("jade",)),
-            explanation=RareCharEntry(char, [Reading("xù", meanings=["玉名"])]),
         )
 
 
@@ -956,10 +955,9 @@ def test_facts_card_correction_relookup_saves_corrected_char(qtbot):
         entry=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])], updated_at="t"),
         error=None,
         source_png=b"png",
-        source="authoritative+model",
+        source="local-dictionary",
         confirmed_char="㺷",
         authoritative=DictionaryEntry("㺷", ("xù",), ("jade",)),
-        explanation=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])]),
     )
     window._items = [facts_item]
     window.result_panel.set_items(window._items)
@@ -1736,11 +1734,10 @@ def make_multi_facts_item(char, pinyin, source_png, warning=None):
         entry=entry,
         error=None,
         source_png=source_png,
-        source="authoritative+model",
+        source="local-dictionary",
         confirmed_char=char,
         warning=warning,
         authoritative=DictionaryEntry(char, (pinyin,), ("jade",), total_strokes=3),
-        explanation=RareCharEntry(char, [Reading(pinyin, meanings=["玉名"])]),
     )
 
 
@@ -1765,9 +1762,10 @@ def test_multi_local_results_render_facts_and_source_cards(qtbot):
     qtbot.waitUntil(lambda: len(window.result_panel._cards) == 2, timeout=2000)
     for card, char in zip(window.result_panel._cards, ["㺷", "玊"], strict=True):
         assert card.fact_labels["字"].text() == char
-        assert card.explanation_fields["现代义项"].toPlainText() == "玉名"
+        assert "jade" in card.fact_labels["字库释义"].text()
+        assert card.explanation_fields == {}
         assert card.source_label is not None
-        assert "权威字库 + 模型解释" in card.source_label.text()
+        assert "本地字库" in card.source_label.text()
 
 
 def test_multi_candidate_warning_visible_in_status_and_card(qtbot):
