@@ -11,6 +11,11 @@ class UnsupportedContentError(UserFacingError):
     pass
 
 
+class LocalDictionaryMiss(UserFacingError):
+    def __init__(self) -> None:
+        super().__init__("本地字库未收录")
+
+
 def redact_secret(text: str, secret: str | None) -> str:
     if not secret:
         return text
