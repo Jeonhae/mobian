@@ -8,7 +8,12 @@ from PIL import Image, ImageDraw
 from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import UnsupportedContentError, UserFacingError
 from mobian.core.models import Candidate, RareCharEntry, Reading
-from mobian.core.recognition import RecognitionMode
+from mobian.core.recognition import (
+    GroupCandidates,
+    RecognitionGroup,
+    RecognitionMode,
+    RecognitionPlan,
+)
 from mobian.infra.image_renderer import (
     SegmentationResult,
     StrokeSegment,
@@ -1417,4 +1422,94 @@ def test_recognize_plan_preserves_empty_candidates_and_local_warning():
     assert results[0].warning is None
     assert results[1].candidates == ()
     assert results[1].warning == "未安装中文手写语言包"
+
+
+def test_multi_adapter_uses_recognition_plan_groups_in_order(monkeypatch):
+    service = LookupService(FakeClient(), prepare=lambda p: p)
+    groups = (
+        RecognitionGroup(([(10, 10, 0.5)],), b"png-1"),
+        RecognitionGroup(([(100, 10, 0.5)],), b"png-2"),
+    )
+    plan = RecognitionPlan(RecognitionMode.MULTI, groups, auto_select=True)
+    build_calls = []
+
+    def fake_build(mode, png, strokes, canvas_size):
+        build_calls.append((mode, png, strokes, canvas_size))
+        return plan
+
+    results = [
+        GroupCandidates(
+            groups[0],
+            (
+                Candidate("甲", 1.0, source="local"),
+                Candidate("由", 0.6, source="local"),
+            ),
+        ),
+        GroupCandidates(groups[1], (Candidate("乙", 1.0, source="local"),)),
+    ]
+
+    def fake_recognize(recognition_plan):
+        assert recognition_plan is plan
+        return results
+
+    lookups = []
+
+    def fake_lookup(char, source_png=None):
+        lookups.append((char, source_png))
+        return LookupItem(
+            entry=None,
+            error=None,
+            source_png=source_png,
+            source="local",
+            row={"字": char},
+            confirmed_char=char,
+        )
+
+    monkeypatch.setattr(service, "build_recognition_plan", fake_build)
+    monkeypatch.setattr(service, "recognize_plan", fake_recognize)
+    monkeypatch.setattr(service, "lookup_confirmed", fake_lookup)
+    strokes = [[(1, 1, 0.5)]]
+
+    items = service.lookup_multi(b"full", strokes, (200, 100))
+
+    assert build_calls == [(RecognitionMode.MULTI, b"full", strokes, (200, 100))]
+    assert lookups == [("甲", b"png-1"), ("乙", b"png-2")]
+    assert [item.confirmed_char for item in items] == ["甲", "乙"]
+    assert items[0].source_png == b"png-1"
+    assert items[1].source_png == b"png-2"
+    assert items[0].warning and "本地识别有多个候选" in items[0].warning
+    assert items[1].warning is None
+
+
+def test_multi_adapter_empty_group_falls_back_without_partial_lookups(monkeypatch):
+    service = LookupService(
+        FakeClient([JSON]),
+        prepare=lambda p: p,
+        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
+    )
+    groups = (
+        RecognitionGroup(([(10, 10, 0.5)],), b"png-1"),
+        RecognitionGroup(([(100, 10, 0.5)],), b"png-2"),
+    )
+    plan = RecognitionPlan(RecognitionMode.MULTI, groups, auto_select=True)
+    results = [
+        GroupCandidates(groups[0], (Candidate("甲", 1.0, source="local"),)),
+        GroupCandidates(groups[1], (), warning="本地手写识别失败"),
+    ]
+    monkeypatch.setattr(service, "build_recognition_plan", lambda *args: plan)
+    monkeypatch.setattr(service, "recognize_plan", lambda recognition_plan: results)
+    monkeypatch.setattr(
+        service,
+        "lookup_confirmed",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("lookup_confirmed must not run on partial results")
+        ),
+    )
+
+    items = service.lookup_multi(b"full", [[(1, 1, 0.5)]], (200, 100))
+
+    assert len(items) == 1
+    assert items[0].source == "model-unverified"
+    assert items[0].source_png == b"vlm"
+    assert items[0].warning and "多字本地识别不可用或失败" in items[0].warning
 
