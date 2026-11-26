@@ -8,7 +8,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from mobian.core.errors import UserFacingError
+from mobian.core.dictionary import DictionaryEntry, DictionaryRegistry
+from mobian.core.errors import LocalDictionaryMiss, UserFacingError
 from mobian.core.models import TSV_HEADER, Candidate
 from mobian.infra.image_renderer import (
     SegmentationResult,
@@ -80,6 +81,64 @@ DEFINITION = json.dumps(
 )
 
 
+class NoExplanationClient:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def explain_text(self, char: str, facts: str) -> str:
+        self.calls.append("explain_text")
+        raise AssertionError("dictionary result must not call explain_text")
+
+    def explain_with_hint(self, png: bytes, char: str, facts: str) -> str:
+        self.calls.append("explain_with_hint")
+        raise AssertionError("dictionary result must not call explain_with_hint")
+
+    def lookup_text(self, char: str) -> str:
+        self.calls.append("lookup_text")
+        raise AssertionError("dictionary result must not call lookup_text")
+
+    def lookup_with_hint(self, png: bytes, char: str) -> str:
+        self.calls.append("lookup_with_hint")
+        raise AssertionError("dictionary result must not call lookup_with_hint")
+
+
+class StaticDictionary:
+    def __init__(self, entry: DictionaryEntry | None) -> None:
+        self.entry = entry
+        self.calls: list[str] = []
+
+    def lookup(self, char: str) -> DictionaryEntry | None:
+        self.calls.append(char)
+        if self.entry is not None and self.entry.char == char:
+            return self.entry
+        return None
+
+
+def _unihan_entry(char: str, definitions: tuple[str, ...] = ("jade",)) -> DictionaryEntry:
+    return DictionaryEntry(
+        char,
+        ("xù",),
+        definitions,
+        total_strokes=9,
+        radical_stroke="96.5",
+        source="Unihan",
+        source_version="18.0.0",
+        source_license="Unicode License V3",
+    )
+
+
+def _chinese_entry(char: str, definitions: tuple[str, ...] = ("yù：犬名",)) -> DictionaryEntry:
+    return DictionaryEntry(
+        char,
+        ("yù",),
+        definitions,
+        total_strokes=3,
+        source="汉语拼音辞典",
+        source_version="2021",
+        source_license="MIT",
+    )
+
+
 def _chat_reply(content: str) -> bytes:
     return json.dumps(
         {"choices": [{"message": {"content": content}}]}, ensure_ascii=False
@@ -143,9 +202,9 @@ def test_local_hit_uses_only_the_recognition_request(tmp_path: Path):
         assert len(requests) == 1
 
 
-def test_local_miss_sends_recognition_then_text_request(tmp_path: Path):
+def test_local_miss_is_local_and_sends_only_recognition_request(tmp_path: Path):
     requests: list[str] = []
-    handler = _make_handler([CANDIDATES, DEFINITION], requests)
+    handler = _make_handler([CANDIDATES], requests)
     with _running_server(handler) as server:
         client = LLMClient(LLMConfig(_base_url(server), "fake", "sk-test"), timeout=5)
         notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
@@ -156,11 +215,11 @@ def test_local_miss_sends_recognition_then_text_request(tmp_path: Path):
         result = lookup.recognize_single(b"fake-png")
         item = lookup.lookup_confirmed(result.candidates[0].char, source_png=b"fake-png")
 
-        assert item.ok()
-        assert item.source == "model-unverified"
-        assert len(requests) == 2
+        assert isinstance(item.error, LocalDictionaryMiss)
+        assert item.source is None
+        assert item.explanation is None
+        assert len(requests) == 1
         assert "image_url" in requests[0]
-        assert "image_url" not in requests[1]
 
 
 class FakeLocal:
@@ -391,82 +450,129 @@ def test_lookup_then_save_then_update_dedupes(tmp_path: Path):
         server.shutdown()
 
 
-def test_jue_keeps_authoritative_reading_when_model_hallucinates():
-    class HallucinatingClient:
-        def explain_text(self, char, facts):
-            return json.dumps(
-                {
-                    "char": "㺷",
-                    "readings": [
-                        {"pinyin": "yù", "homophones": [], "meanings": ["犬名"]}
-                    ],
-                    "classical_examples": [],
-                    "variants": [],
-                    "proper_name_reading": "",
-                },
-                ensure_ascii=False,
-            )
-
-    service = LookupService(
-        HallucinatingClient(),
-        prepare=lambda p: p,
-        dictionary=UnihanDictionary(),
+def test_local_dictionary_hit_uses_chinese_definition_without_model():
+    char = "㺷"
+    client = NoExplanationClient()
+    registry = DictionaryRegistry(
+        StaticDictionary(_unihan_entry(char)),
+        [StaticDictionary(_chinese_entry(char))],
     )
-    item = service.lookup_confirmed("㺷")
-    assert item.ok()
-    assert item.entry is not None
-    reading = item.entry.readings[0]
-    assert reading.pinyin == "xù"
-    assert item.source == "authoritative"
-    assert item.warning
-    joined = " ".join(reading.meanings)
-    assert "jade" in joined.lower()
-    assert "珬" in joined
+    service = LookupService(client, prepare=lambda p: p, dictionary=registry)
 
-
-def test_reading_only_entry_keeps_fact_and_model_explanation():
-    char = "\U00020003"
-
-    class FakeClient:
-        def explain_text(self, target, facts):
-            assert target == char
-            assert "qiě" in facts
-            assert "未提供" in facts
-            return json.dumps(
-                {
-                    "char": char,
-                    "readings": [
-                        {"pinyin": "qiě", "homophones": [], "meanings": ["模型释义"]}
-                    ],
-                    "classical_examples": [],
-                    "variants": [],
-                    "proper_name_reading": "",
-                },
-                ensure_ascii=False,
-            )
-
-    service = LookupService(
-        FakeClient(), prepare=lambda p: p, dictionary=UnihanDictionary()
-    )
     item = service.lookup_confirmed(char)
 
     assert item.ok()
-    assert item.source == "authoritative+model"
+    assert item.source == "local-dictionary"
+    assert item.explanation is None
+    authoritative = item.authoritative
+    assert authoritative is not None
+    assert authoritative.readings == ("xù",)
+    assert authoritative.definitions == ("yù：犬名",)
+    assert authoritative.total_strokes == 9
+    assert authoritative.definition_source == "汉语拼音辞典"
+    assert authoritative.definition_source_version == "2021"
+    assert authoritative.definition_source_license == "MIT"
+    assert authoritative.definition_language == "zh"
+    assert item.entry is not None
+    assert item.entry.readings[0].pinyin == "xù"
+    assert item.entry.readings[0].meanings == ["yù：犬名"]
+    assert client.calls == []
+
+
+def test_local_dictionary_english_fallback_without_model():
+    char = "㺷"
+    client = NoExplanationClient()
+    registry = DictionaryRegistry(
+        StaticDictionary(_unihan_entry(char)),
+        [StaticDictionary(None)],
+    )
+    service = LookupService(client, prepare=lambda p: p, dictionary=registry)
+
+    item = service.lookup_confirmed(char)
+
+    assert item.ok()
+    assert item.source == "local-dictionary"
+    assert item.explanation is None
+    authoritative = item.authoritative
+    assert authoritative is not None
+    assert authoritative.definitions == ("jade",)
+    assert authoritative.definition_source == "Unihan"
+    assert authoritative.definition_language == "en"
+    assert client.calls == []
+
+
+def test_dictionary_cards_label_chinese_and_english_definition_sources(qtbot):
+    from mobian.ui.result_panel import ResultPanel
+
+    char = "㺷"
+    client = NoExplanationClient()
+    chinese_item = LookupService(
+        client,
+        prepare=lambda p: p,
+        dictionary=DictionaryRegistry(
+            StaticDictionary(_unihan_entry(char)),
+            [StaticDictionary(_chinese_entry(char))],
+        ),
+    ).lookup_confirmed(char)
+    english_item = LookupService(
+        client,
+        prepare=lambda p: p,
+        dictionary=DictionaryRegistry(StaticDictionary(_unihan_entry(char))),
+    ).lookup_confirmed(char)
+
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([chinese_item, english_item])
+
+    assert "字库释义（汉语拼音辞典）" in panel._cards[0].fact_labels["字库释义"].text()
+    assert "字库释义（Unihan，英文）" in panel._cards[1].fact_labels["字库释义"].text()
+    assert client.calls == []
+
+
+def test_local_dictionary_miss_does_not_call_text_or_explain():
+    client = NoExplanationClient()
+    service = LookupService(
+        client,
+        prepare=lambda p: p,
+        dictionary=DictionaryRegistry(StaticDictionary(None)),
+    )
+
+    item = service.lookup_confirmed("龘")
+
+    assert isinstance(item.error, LocalDictionaryMiss)
+    assert not item.ok()
+    assert item.source is None
+    assert item.explanation is None
+    assert client.calls == []
+
+
+def test_reading_only_entry_is_local_without_model_explanation():
+    char = "\U00020003"
+    client = NoExplanationClient()
+    service = LookupService(
+        client, prepare=lambda p: p, dictionary=UnihanDictionary()
+    )
+
+    item = service.lookup_confirmed(char)
+
+    assert item.ok()
+    assert item.source == "local-dictionary"
+    assert item.explanation is None
+    assert item.warning == "字库未提供释义"
     assert item.authoritative is not None
     assert item.authoritative.char == char
     assert item.authoritative.readings == ("qiě",)
     assert item.authoritative.definitions == ()
     assert item.authoritative.has_definitions is False
-    assert item.explanation is not None
-    assert item.explanation.readings[0].meanings == ["模型释义"]
     assert item.entry is not None
     assert item.entry.readings[0].pinyin == "qiě"
-    assert item.warning and "字库未提供释义" in item.warning
+    assert item.entry.readings[0].meanings == []
 
     row = item.display_row()
     assert set(row) == set(TSV_HEADER)
     assert row["拼音"] == "qiě"
-    assert "模型释义" in row["现代义项"]
+    assert row["现代义项"] == ""
+    assert client.calls == []
 
 
 def _definition(char: str, pinyin: str, meaning: str) -> str:

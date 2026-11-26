@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QStandardPaths
 from PySide6.QtWidgets import QApplication
 
+from mobian.core.dictionary import DictionaryRegistry
 from mobian.infra.config_store import ConfigStore
 from mobian.infra.llm_client import LLMClient, LLMConfig
 from mobian.infra.secret_store import SecretStore
@@ -16,6 +17,10 @@ from mobian.services.lookup_service import DICTIONARY_UNAVAILABLE_WARNING, Looku
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import SettingsService
 from mobian.ui.main_window import MainWindow
+
+CHINESE_DICTIONARY_RESOURCE = "data/chinese_dictionary.json.gz"
+UNIHAN_UNAVAILABLE_WARNING = "Unihan 字库不可用"
+CHINESE_DICTIONARY_UNAVAILABLE_WARNING = "汉语拼音辞典不可用"
 
 
 def config_dir() -> Path:
@@ -34,6 +39,14 @@ def _documents_dir() -> Path:
 
 def default_notebook_path() -> Path:
     return _documents_dir() / "mobian" / "生词本.tsv"
+
+
+def _load_dictionary(dictionary: UnihanDictionary) -> UnihanDictionary | None:
+    try:
+        dictionary.ensure_loaded()
+    except UnihanDataError:
+        return None
+    return dictionary
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -60,11 +73,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         local_recognizer = WindowsInkRecognizer()
     except LocalRecognizerUnavailable:
         local_recognizer = None
-    dictionary: UnihanDictionary | None
-    try:
-        dictionary = UnihanDictionary()
-        dictionary.ensure_loaded()
-    except UnihanDataError:
+    unihan = _load_dictionary(UnihanDictionary())
+    chinese = _load_dictionary(
+        UnihanDictionary(resource_name=CHINESE_DICTIONARY_RESOURCE)
+    )
+    dictionary_warnings: list[str] = []
+    dictionary: DictionaryRegistry | None
+    if unihan is not None and chinese is not None:
+        dictionary = DictionaryRegistry(unihan, [chinese])
+    elif unihan is not None:
+        dictionary = DictionaryRegistry(unihan)
+        dictionary_warnings.append(CHINESE_DICTIONARY_UNAVAILABLE_WARNING)
+    elif chinese is not None:
+        dictionary = DictionaryRegistry(chinese)
+        dictionary_warnings.append(UNIHAN_UNAVAILABLE_WARNING)
+    else:
         dictionary = None
     lookup_service = LookupService(
         LLMClient(llm_config),
@@ -82,6 +105,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     warnings: list[str] = []
     if local_recognizer is None and settings_service.is_configured():
         warnings.append("Windows 手写识别不可用，将仅使用模型识别")
+    warnings.extend(dictionary_warnings)
     if dictionary is None:
         warnings.append(DICTIONARY_UNAVAILABLE_WARNING)
     if warnings:

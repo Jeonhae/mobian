@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from mobian import app
-from mobian.infra.unihan import UnihanDataError, UnihanDictionary
+from mobian.infra.unihan import UnihanDataError
 from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.settings_service import Settings
 
@@ -41,11 +41,18 @@ def _install_fakes(monkeypatch, captured):
         pass
 
     class FakeDictionary:
-        def __init__(self, *args, **kwargs):
-            captured["dictionary"] = self
+        def __init__(self, *args, resource_name=None, **kwargs):
+            self.resource_name = resource_name
+            captured.setdefault("dictionaries", []).append(self)
 
         def ensure_loaded(self):
             captured["dictionary_loaded"] = True
+
+    class FakeRegistry:
+        def __init__(self, primary, secondaries=()):
+            self.primary = primary
+            self.secondaries = tuple(secondaries)
+            captured["registry"] = self
 
     class FakeLookupService:
         def __init__(
@@ -91,6 +98,7 @@ def _install_fakes(monkeypatch, captured):
     monkeypatch.setattr(app, "LLMConfig", lambda *a, **k: object())
     monkeypatch.setattr(app, "LLMClient", lambda *a, **k: object())
     monkeypatch.setattr(app, "LookupService", FakeLookupService)
+    monkeypatch.setattr(app, "DictionaryRegistry", FakeRegistry)
     monkeypatch.setattr(app, "UnihanDictionary", FakeDictionary)
     monkeypatch.setattr(app, "WindowsInkRecognizer", FakeRecognizer)
     monkeypatch.setattr(app, "NotebookService", FakeNotebookService)
@@ -116,8 +124,13 @@ def test_main_injects_local_lookup(monkeypatch):
     assert (
         captured["lookup"].dictionary
         is captured["window"].dictionary
-        is captured["dictionary"]
+        is captured["registry"]
     )
+    unihan, chinese = captured["dictionaries"]
+    assert unihan.resource_name is None
+    assert chinese.resource_name == app.CHINESE_DICTIONARY_RESOURCE
+    assert captured["registry"].primary is unihan
+    assert captured["registry"].secondaries == (chinese,)
     assert captured["dictionary_loaded"] is True
     assert "message" not in captured
 
@@ -139,6 +152,9 @@ def test_main_tolerates_unihan_data_error(monkeypatch):
 
     class BrokenDictionary:
         def __init__(self, *args, **kwargs):
+            pass
+
+        def ensure_loaded(self):
             raise UnihanDataError("bad data")
 
     monkeypatch.setattr(app, "UnihanDictionary", BrokenDictionary)
@@ -149,19 +165,49 @@ def test_main_tolerates_unihan_data_error(monkeypatch):
     assert "权威字库不可用" in captured["message"]
 
 
-def test_main_tolerates_missing_unihan_data(monkeypatch, tmp_path):
+def test_main_continues_with_chinese_dictionary_when_unihan_missing(monkeypatch):
     captured = {}
     _install_fakes(monkeypatch, captured)
-    missing = tmp_path / "missing.json.gz"
-    monkeypatch.setattr(
-        app, "UnihanDictionary", lambda: UnihanDictionary(data_path=missing)
-    )
+
+    class MissingUnihan:
+        def __init__(self, *args, resource_name=None, **kwargs):
+            self.resource_name = resource_name
+
+        def ensure_loaded(self):
+            if self.resource_name is None:
+                raise UnihanDataError("missing unihan")
+
+    monkeypatch.setattr(app, "UnihanDictionary", MissingUnihan)
 
     assert app.main([]) == 0
-    assert not missing.exists()
-    assert captured["lookup"].dictionary is None
-    assert captured["window"].dictionary is None
-    assert "权威字库不可用" in captured["message"]
+    registry = captured["registry"]
+    assert registry.primary.resource_name == app.CHINESE_DICTIONARY_RESOURCE
+    assert registry.secondaries == ()
+    assert captured["lookup"].dictionary is registry
+    assert "Unihan 字库不可用" in captured["message"]
+    assert "权威字库不可用" not in captured["message"]
+
+
+def test_main_warns_when_chinese_dictionary_missing(monkeypatch):
+    captured = {}
+    _install_fakes(monkeypatch, captured)
+
+    class MissingChinese:
+        def __init__(self, *args, resource_name=None, **kwargs):
+            self.resource_name = resource_name
+
+        def ensure_loaded(self):
+            if self.resource_name is not None:
+                raise UnihanDataError("missing chinese dictionary")
+
+    monkeypatch.setattr(app, "UnihanDictionary", MissingChinese)
+
+    assert app.main([]) == 0
+    registry = captured["registry"]
+    assert registry.primary.resource_name is None
+    assert registry.secondaries == ()
+    assert "汉语拼音辞典不可用" in captured["message"]
+    assert "权威字库不可用" not in captured["message"]
 
 
 def test_main_combines_startup_warnings(monkeypatch):
@@ -174,6 +220,9 @@ def test_main_combines_startup_warnings(monkeypatch):
 
     class BrokenDictionary:
         def __init__(self, *args, **kwargs):
+            pass
+
+        def ensure_loaded(self):
             raise UnihanDataError("bad data")
 
     monkeypatch.setattr(app, "WindowsInkRecognizer", UnavailableRecognizer)
