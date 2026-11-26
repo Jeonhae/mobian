@@ -85,6 +85,7 @@ class MainWindow(QMainWindow):
         self.candidate_panel.manualSubmitted.connect(self._on_candidate_selected)
         self.candidate_panel.modelRequested.connect(self._on_model_requested)
         self.candidate_panel.setVisible(False)
+        self._sync_model_availability()
 
         self.result_panel = ResultPanel()
         self.result_panel.saveRequested.connect(self._on_save)
@@ -121,8 +122,12 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("准备就绪")
         self.notebook_view.refresh()
 
-        if not self.settings_service.is_configured():
-            self.statusBar().showMessage("请先在设置中配置模型端点")
+    def _sync_model_availability(self) -> None:
+        configured = self.settings_service.is_configured()
+        self.candidate_panel.set_model_available(configured)
+        self.model_fallback_button.setEnabled(
+            configured and self._multi_failed_png is not None
+        )
 
     def _on_tab_changed(self, index: int) -> None:
         if index == self._notebook_tab:
@@ -156,6 +161,7 @@ class MainWindow(QMainWindow):
         )
         self.notebook_view.notebook_service = notebook_service
         self.notebook_view.refresh()
+        self._sync_model_availability()
         self.statusBar().showMessage("设置已保存")
 
     def _launch(

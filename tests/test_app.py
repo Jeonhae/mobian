@@ -6,7 +6,7 @@ from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.settings_service import Settings
 
 
-def _install_fakes(monkeypatch, captured):
+def _install_fakes(monkeypatch, captured, *, configured=True):
     class FakeQApplication:
         def __init__(self, argv):
             pass
@@ -25,7 +25,7 @@ def _install_fakes(monkeypatch, captured):
             pass
 
         def is_configured(self):
-            return True
+            return configured
 
         def load(self):
             return Settings("https://x/v1", "m", "sk", "C:/nb.tsv")
@@ -263,6 +263,34 @@ def test_main_combines_startup_warnings(monkeypatch):
     message = captured["message"]
     assert "Windows 手写识别不可用" in message
     assert "权威字库不可用" in message
+
+
+def test_app_starts_without_model_configuration(monkeypatch):
+    captured = {}
+    _install_fakes(monkeypatch, captured, configured=False)
+
+    assert app.main([]) == 0
+    message = captured.get("message", "")
+    assert "请先在设置中配置模型端点" not in message
+    assert "配置模型" not in message
+    assert captured["window"].local_recognizer is not None
+
+
+def test_app_warns_when_windows_ink_unavailable_without_model(monkeypatch):
+    captured = {}
+    _install_fakes(monkeypatch, captured, configured=False)
+
+    class UnavailableRecognizer:
+        def __init__(self):
+            raise LocalRecognizerUnavailable("未安装中文手写语言包")
+
+    monkeypatch.setattr(app, "WindowsInkRecognizer", UnavailableRecognizer)
+
+    assert app.main([]) == 0
+    message = captured["message"]
+    assert "Windows 手写识别不可用" in message
+    assert "手动输入" in message
+    assert "配置模型" not in message
 
 
 def test_config_dir_uses_appdata(monkeypatch, tmp_path):

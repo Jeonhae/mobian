@@ -112,8 +112,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         dictionary=dictionary,
     )
     warnings: list[str] = []
-    if local_recognizer is None and settings_service.is_configured():
-        warnings.append("Windows 手写识别不可用，将仅使用模型识别")
+    if local_recognizer is None:
+        if settings_service.is_configured():
+            warnings.append("Windows 手写识别不可用，可手动输入或主动使用模型识别")
+        else:
+            warnings.append("Windows 手写识别不可用，可手动输入；多字本地识别不可用")
     warnings.extend(dictionary_warnings)
     if dictionary is None:
         warnings.append(DICTIONARY_UNAVAILABLE_WARNING)

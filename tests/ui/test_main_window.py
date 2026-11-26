@@ -48,6 +48,18 @@ class PathSettings(FakeSettings):
         return Settings("https://x/v1", "m", "sk", self.notebook_path)
 
 
+class MutableSettings:
+    def __init__(self, notebook_path="C:/nb.tsv"):
+        self.configured = False
+        self.notebook_path = notebook_path
+
+    def is_configured(self):
+        return self.configured
+
+    def load(self):
+        return Settings("https://x/v1", "m", "sk", self.notebook_path)
+
+
 LOCAL_ROW = {column: "" for column in TSV_HEADER}
 LOCAL_ROW.update({"字": "甲", "拼音": "jiǎ", "现代义项": "义"})
 
@@ -668,6 +680,46 @@ def test_rebuild_lookup_uses_saved_settings(qtbot):
     window = make_window(qtbot)
     window._rebuild_lookup()
     assert window.lookup_service.client.config.model == "m"
+
+
+def test_window_starts_without_model_configuration(qtbot):
+    window = MainWindow(MutableSettings(), FakeLookup(), FakeNotebook())
+    qtbot.addWidget(window)
+    window.show()
+
+    assert window.query_button.isEnabled()
+    assert not window.candidate_panel.model_button.isEnabled()
+    assert not window.model_fallback_button.isEnabled()
+    assert "配置模型" not in window.statusBar().currentMessage()
+
+
+def test_model_configuration_change_enables_single_model_button(qtbot):
+    settings = MutableSettings()
+    window = MainWindow(settings, FakeLookup(), FakeNotebook())
+    qtbot.addWidget(window)
+    assert not window.candidate_panel.model_button.isEnabled()
+
+    settings.configured = True
+    window._rebuild_lookup()
+
+    assert window.candidate_panel.model_button.isEnabled()
+
+
+def test_model_configuration_change_enables_multi_button_after_failure(qtbot):
+    settings = MutableSettings()
+    window = _run_multi_failure(qtbot, LocalMultiFailLookup(), settings)
+    assert window._multi_failed_png is not None
+    assert not window.model_fallback_button.isEnabled()
+
+    settings.configured = True
+    window._rebuild_lookup()
+
+    assert window.model_fallback_button.isEnabled()
+
+    no_failure = MainWindow(settings, FakeLookup(), FakeNotebook())
+    qtbot.addWidget(no_failure)
+    no_failure._rebuild_lookup()
+    assert not no_failure.model_fallback_button.isEnabled()
 
 
 def test_rebuild_lookup_retains_dictionary(qtbot):
