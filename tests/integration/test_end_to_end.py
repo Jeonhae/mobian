@@ -278,6 +278,23 @@ def test_windows_ink_ambiguous_candidates_stay_local():
     assert requests == []
 
 
+def test_windows_ink_empty_candidates_stay_local_without_model():
+    requests: list[str] = []
+    handler = _make_handler([CANDIDATES], requests)
+    with _running_server(handler) as server:
+        client = LLMClient(LLMConfig(_base_url(server), "fake", "sk-test"), timeout=5)
+        lookup = LookupService(
+            client,
+            prepare=lambda p: p,
+            local_recognizer=FakeLocal([]),
+        )
+        result = lookup.recognize_single(b"fake-png", [[(1.0, 1.0, 0.5)]])
+
+    assert result.candidates == []
+    assert result.warning is None
+    assert requests == []
+
+
 def test_windows_ink_unavailable_stays_local_without_model():
     requests: list[str] = []
     handler = _make_handler([CANDIDATES], requests)
