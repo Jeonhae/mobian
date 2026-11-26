@@ -78,13 +78,10 @@ class LookupWorker(QObject):
                         self.png, self.strokes, self.canvas_size
                     )
                 else:
-                    items = [
-                        LookupItem(
-                            entry=self.service.lookup_single(self.png),
-                            error=None,
-                            source_png=self.png,
-                        )
-                    ]
+                    raise RuntimeError(
+                        "LookupWorker 单字查询需要显式 job，"
+                        "识别请使用 RecognitionWorker"
+                    )
             if not self._cancelled:
                 self.itemsReady.emit(items)
         except Exception as exc:
@@ -234,21 +231,6 @@ class RecognitionWorker(QObject):
                 )
                 if not self._cancelled:
                     self.localCandidatesReady.emit(local)
-                if self._cancelled:
-                    return
-                if len(local.candidates) == 1:
-                    self.candidatesReady.emit(local)
-                    return
-                if not self._cancelled:
-                    self.modelStarted.emit()
-                result = self._model_with_deadline(
-                    self.png,
-                    local.candidates,
-                    timeout=self.service.auto_model_timeout,
-                    warning=local.warning,
-                )
-                if result is not None and not self._cancelled:
-                    self.candidatesReady.emit(result)
         except Exception as exc:
             log_timing(
                 "worker_error",

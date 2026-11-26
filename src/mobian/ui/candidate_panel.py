@@ -21,6 +21,7 @@ class CandidatePanel(QWidget):
         super().__init__(parent)
         self._busy = False
         self._model_pending = False
+        self._model_available = False
         self.candidate_buttons: list[QPushButton] = []
 
         layout = QVBoxLayout(self)
@@ -53,6 +54,8 @@ class CandidatePanel(QWidget):
         self.error_label.setWordWrap(True)
         layout.addWidget(self.error_label)
 
+        self._update_model_button()
+
     def set_candidates(self, candidates: list[Candidate]) -> None:
         self._clear_candidates()
         for candidate in candidates:
@@ -75,15 +78,27 @@ class CandidatePanel(QWidget):
             button.setEnabled(not busy)
         self.manual_input.setEnabled(not busy)
         self.manual_button.setEnabled(not busy)
-        self.model_button.setEnabled(not busy)
+        self._update_model_button()
+
+    def set_model_available(self, available: bool) -> None:
+        self._model_available = available
+        self._update_model_button()
 
     def set_model_pending(self, pending: bool) -> None:
         self._model_pending = pending
         if pending:
             self.model_button.setText("取消模型补充")
-            self.model_button.setToolTip("停止等待后台模型结果")
         else:
             self.model_button.setText("模型再找找")
+        self._update_model_button()
+
+    def _update_model_button(self) -> None:
+        self.model_button.setEnabled(self._model_available and not self._busy)
+        if not self._model_available:
+            self.model_button.setToolTip("请先在设置中配置模型")
+        elif self._model_pending:
+            self.model_button.setToolTip("停止等待后台模型结果")
+        else:
             self.model_button.setToolTip("在现有候选基础上让模型再找找")
 
     def clear(self) -> None:
