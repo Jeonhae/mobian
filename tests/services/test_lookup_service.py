@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw
 from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import UnsupportedContentError, UserFacingError
 from mobian.core.models import Candidate, RareCharEntry, Reading
+from mobian.core.recognition import RecognitionMode
 from mobian.infra.image_renderer import (
     SegmentationResult,
     StrokeSegment,
@@ -1182,4 +1183,238 @@ def test_multi_no_ink_returns_empty_without_calling_model():
 
     assert items == []
     assert client.seen == []
+
+
+class SequenceLocal:
+    def __init__(self, results):
+        self.results = iter(results)
+
+    def recognize(self, strokes, *, max_candidates=3):
+        result = next(self.results)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+def test_single_plan_has_one_group_and_source_png():
+    service = LookupService(
+        FakeClient(), local_recognizer=FakeLocal([]), prepare=lambda p: p
+    )
+    strokes = [[(1.0, 1.0, 0.5)]]
+    plan = service.build_recognition_plan(
+        RecognitionMode.SINGLE, b"png", strokes, (100, 100)
+    )
+    assert plan is not None
+    assert plan.mode is RecognitionMode.SINGLE
+    assert len(plan.groups) == 1
+    assert plan.groups[0].source_png == b"png"
+    assert plan.groups[0].strokes == tuple(strokes)
+    assert plan.auto_select is False
+
+
+def test_single_plan_returns_none_without_local_or_strokes():
+    no_local = LookupService(FakeClient(), prepare=lambda p: p)
+    assert (
+        no_local.build_recognition_plan(
+            RecognitionMode.SINGLE, b"png", [[(1.0, 1.0, 0.5)]], (100, 100)
+        )
+        is None
+    )
+    service = LookupService(
+        FakeClient(), local_recognizer=FakeLocal([]), prepare=lambda p: p
+    )
+    assert (
+        service.build_recognition_plan(RecognitionMode.SINGLE, b"png", None, (100, 100))
+        is None
+    )
+    assert (
+        service.build_recognition_plan(RecognitionMode.SINGLE, b"png", [], (100, 100))
+        is None
+    )
+
+
+def test_multi_plan_uses_segmenter_groups_and_auto_select():
+    segments = [
+        StrokeSegment(([(10, 10, 0.5)],), b"seg-1"),
+        StrokeSegment(([(100, 10, 0.5)],), b"seg-2"),
+    ]
+    segmenter = FakeSegmenter(segments)
+    service = LookupService(
+        FakeClient(),
+        local_recognizer=FakeInk([]),
+        stroke_segmenter=segmenter,
+        max_segments=9,
+        prepare=lambda p: p,
+    )
+    plan = service.build_recognition_plan(
+        RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
+    )
+    assert plan is not None
+    assert plan.mode is RecognitionMode.MULTI
+    assert [group.source_png for group in plan.groups] == [b"seg-1", b"seg-2"]
+    assert [group.strokes for group in plan.groups] == [
+        ([(10, 10, 0.5)],),
+        ([(100, 10, 0.5)],),
+    ]
+    assert plan.auto_select is True
+    assert segmenter.max_segments == 9
+
+
+def test_multi_plan_returns_none_without_local_strokes_or_size():
+    service = LookupService(
+        FakeClient(),
+        local_recognizer=FakeInk([]),
+        stroke_segmenter=FakeSegmenter([]),
+        prepare=lambda p: p,
+    )
+    assert (
+        service.build_recognition_plan(
+            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
+        )
+        is None
+    )
+    assert (
+        service.build_recognition_plan(RecognitionMode.MULTI, b"png", None, (200, 100))
+        is None
+    )
+    assert (
+        service.build_recognition_plan(
+            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], None
+        )
+        is None
+    )
+    no_local = LookupService(
+        FakeClient(), stroke_segmenter=FakeSegmenter([]), prepare=lambda p: p
+    )
+    assert (
+        no_local.build_recognition_plan(
+            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
+        )
+        is None
+    )
+
+
+def test_multi_plan_returns_none_when_segmenter_has_no_groups():
+    service = LookupService(
+        FakeClient(),
+        local_recognizer=FakeInk([]),
+        stroke_segmenter=FakeSegmenter([]),
+        prepare=lambda p: p,
+    )
+    assert (
+        service.build_recognition_plan(
+            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
+        )
+        is None
+    )
+
+
+def test_multi_plan_returns_none_when_segmenter_raises(caplog):
+    class BrokenSegmenter:
+        def __call__(self, strokes, size, *, max_segments):
+            raise StrokeSegmentationError("bad grouping")
+
+    service = LookupService(
+        FakeClient(),
+        local_recognizer=FakeInk([]),
+        stroke_segmenter=BrokenSegmenter(),
+        prepare=lambda p: p,
+    )
+    with caplog.at_level(logging.WARNING, logger="mobian.lookup"):
+        plan = service.build_recognition_plan(
+            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
+        )
+    assert plan is None
+    assert "多字本地切分失败" in caplog.text
+    assert "bad grouping" in caplog.text
+
+
+def test_multi_plan_excessive_segments_raise():
+    segments = [
+        StrokeSegment(([(10, 10, 0.5)],), b"a"),
+        StrokeSegment(([(100, 10, 0.5)],), b"b"),
+    ]
+    service = LookupService(
+        FakeClient(),
+        local_recognizer=FakeInk([]),
+        stroke_segmenter=FakeSegmenter(segments, excessive=True),
+        prepare=lambda p: p,
+    )
+    with pytest.raises(TooManySegmentsError) as exc:
+        service.build_recognition_plan(
+            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
+        )
+    assert exc.value.count == len(segments)
+    assert exc.value.segments == [b"a", b"b"]
+
+
+def test_multi_plan_too_many_segments_raise():
+    segments = [
+        StrokeSegment(([(index, 10, 0.5)],), bytes([index])) for index in range(3)
+    ]
+    service = LookupService(
+        FakeClient(),
+        local_recognizer=FakeInk([]),
+        stroke_segmenter=FakeSegmenter(segments),
+        max_segments=2,
+        prepare=lambda p: p,
+    )
+    with pytest.raises(TooManySegmentsError) as exc:
+        service.build_recognition_plan(
+            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
+        )
+    assert exc.value.count == 3
+
+
+def test_recognize_plan_preserves_candidate_and_group_order():
+    segments = [
+        StrokeSegment(([(10, 10, 0.5)],), b"seg-1"),
+        StrokeSegment(([(100, 10, 0.5)],), b"seg-2"),
+    ]
+    local = SequenceLocal(
+        [
+            [Candidate("甲", 1.0, source="local"), Candidate("由", 0.6, source="local")],
+            [Candidate("乙", 1.0, source="local")],
+        ]
+    )
+    service = LookupService(
+        FakeClient(),
+        local_recognizer=local,
+        stroke_segmenter=FakeSegmenter(segments),
+        prepare=lambda p: p,
+    )
+    plan = service.build_recognition_plan(
+        RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
+    )
+    assert plan is not None
+    results = service.recognize_plan(plan)
+    assert [candidate.char for candidate in results[0].candidates] == ["甲", "由"]
+    assert [candidate.char for candidate in results[1].candidates] == ["乙"]
+    assert [result.group.source_png for result in results] == [b"seg-1", b"seg-2"]
+    assert results[0].group is plan.groups[0]
+    assert results[1].group is plan.groups[1]
+    assert [result.warning for result in results] == [None, None]
+
+
+def test_recognize_plan_preserves_empty_candidates_and_local_warning():
+    segments = [
+        StrokeSegment(([(10, 10, 0.5)],), b"seg-1"),
+        StrokeSegment(([(100, 10, 0.5)],), b"seg-2"),
+    ]
+    local = SequenceLocal([[], LocalRecognizerUnavailable("未安装中文手写语言包")])
+    service = LookupService(
+        FakeClient(),
+        local_recognizer=local,
+        stroke_segmenter=FakeSegmenter(segments),
+        prepare=lambda p: p,
+    )
+    plan = service.build_recognition_plan(
+        RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
+    )
+    assert plan is not None
+    results = service.recognize_plan(plan)
+    assert results[0].candidates == ()
+    assert results[0].warning is None
+    assert results[1].candidates == ()
+    assert results[1].warning == "未安装中文手写语言包"
 
