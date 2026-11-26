@@ -1179,6 +1179,35 @@ def test_recognition_worker_plan_none_uses_model_only(qtbot):
     assert [c.char for c in final_results[0].candidates] == ["龘"]
 
 
+def test_recognition_worker_single_plan_requires_one_group(qtbot):
+    class Service:
+        auto_model_timeout = 15.0
+        manual_model_timeout = 60.0
+
+        def build_recognition_plan(self, mode, png, strokes, canvas_size):
+            groups = (
+                RecognitionGroup(([(1.0, 1.0, 0.5)],), b"png-1"),
+                RecognitionGroup(([(2.0, 2.0, 0.5)],), b"png-2"),
+            )
+            return RecognitionPlan(mode, groups, auto_select=False)
+
+        def recognize_plan(self, plan):
+            return [
+                GroupCandidates(group, (Candidate("甲", 1.0, source="local"),))
+                for group in plan.groups
+            ]
+
+        def recognize_with_model(self, *args, **kwargs):
+            raise AssertionError("multi-group single plan must not fall through")
+
+    worker = RecognitionWorker(Service(), b"png", strokes=[[(1.0, 1.0, 0.5)]])
+    failures = []
+    worker.failed.connect(failures.append)
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+    assert failures
+
+
 def test_recognition_worker_passes_strokes(qtbot):
     class FakeService(SinglePlanFake):
         auto_model_timeout = 15.0

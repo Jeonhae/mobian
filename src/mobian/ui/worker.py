@@ -223,6 +223,8 @@ class RecognitionWorker(QObject):
                 groups = (
                     self.service.recognize_plan(plan) if plan is not None else []
                 )
+                if plan is not None:
+                    assert len(groups) == 1
                 local = (
                     RecognitionResult(
                         list(groups[0].candidates), warning=groups[0].warning

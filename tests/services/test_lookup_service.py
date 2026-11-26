@@ -1238,6 +1238,19 @@ def test_single_plan_returns_none_without_local_or_strokes():
     )
 
 
+def test_build_recognition_plan_rejects_unknown_mode():
+    service = LookupService(
+        FakeClient(), local_recognizer=FakeLocal([]), prepare=lambda p: p
+    )
+    with pytest.raises(ValueError):
+        service.build_recognition_plan(
+            "stamp",  # type: ignore[arg-type]
+            b"png",
+            [[(1.0, 1.0, 0.5)]],
+            (100, 100),
+        )
+
+
 def test_multi_plan_uses_segmenter_groups_and_auto_select():
     segments = [
         StrokeSegment(([(10, 10, 0.5)],), b"seg-1"),

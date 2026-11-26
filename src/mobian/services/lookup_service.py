@@ -327,24 +327,29 @@ class LookupService:
                 return None
             group = RecognitionGroup(tuple(strokes), png)
             return RecognitionPlan(mode, (group,), auto_select=False)
-        if self.local_recognizer is None or not strokes or canvas_size is None:
-            return None
-        try:
-            result = self.stroke_segmenter(
-                strokes, canvas_size, max_segments=self.max_segments
+        elif mode == RecognitionMode.MULTI:
+            if self.local_recognizer is None or not strokes or canvas_size is None:
+                return None
+            try:
+                result = self.stroke_segmenter(
+                    strokes, canvas_size, max_segments=self.max_segments
+                )
+            except Exception as exc:
+                _LOGGER.warning("多字本地切分失败，回退模型识别：%s", exc)
+                return None
+            if result.excessive or len(result.segments) > self.max_segments:
+                raise TooManySegmentsError(
+                    [segment.png for segment in result.segments]
+                )
+            if not result.segments:
+                return None
+            groups = tuple(
+                RecognitionGroup(segment.strokes, segment.png)
+                for segment in result.segments
             )
-        except Exception as exc:
-            _LOGGER.warning("多字本地切分失败，回退模型识别：%s", exc)
-            return None
-        if result.excessive or len(result.segments) > self.max_segments:
-            raise TooManySegmentsError([segment.png for segment in result.segments])
-        if not result.segments:
-            return None
-        groups = tuple(
-            RecognitionGroup(segment.strokes, segment.png)
-            for segment in result.segments
-        )
-        return RecognitionPlan(mode, groups, auto_select=True)
+            return RecognitionPlan(mode, groups, auto_select=True)
+        else:
+            raise ValueError(mode)
 
     def recognize_plan(self, plan: RecognitionPlan) -> list[GroupCandidates]:
         results: list[GroupCandidates] = []
@@ -384,9 +389,7 @@ class LookupService:
                 MULTI_CANDIDATE_WARNING if len(result.candidates) > 1 else None
             )
             item = self.lookup_confirmed(top.char, result.group.source_png)
-            item.warning = self._combine_warnings(
-                item.warning, candidate_warning, result.warning
-            )
+            item.warning = self._combine_warnings(item.warning, candidate_warning)
             items.append(item)
         return items
 
