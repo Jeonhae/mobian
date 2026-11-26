@@ -43,6 +43,46 @@ def test_dictionary_entry_is_immutable():
         entry.char = "甲"
 
 
+def test_dictionary_entry_tracks_definition_source():
+    entry = DictionaryEntry(
+        char="字",
+        readings=("zì",),
+        definitions=("zì：文字。",),
+        definition_source="汉语拼音辞典",
+        definition_source_version="2021",
+        definition_source_license="MIT",
+        definition_language="zh",
+        source_license="MIT",
+    )
+    assert entry.definition_source == "汉语拼音辞典"
+    assert entry.definition_source_version == "2021"
+    assert entry.definition_source_license == "MIT"
+    assert entry.definition_language == "zh"
+    assert entry.source_license == "MIT"
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        entry.definition_language = "en"
+
+
+def test_dictionary_entry_defaults_definition_provenance():
+    entry = make_entry()
+    assert entry.definition_source is None
+    assert entry.definition_source_version is None
+    assert entry.definition_source_license is None
+    assert entry.definition_language == "en"
+    assert entry.source_license == ""
+
+
+@pytest.mark.parametrize("language", ["", "fr", "ZH", "zh-CN"])
+def test_dictionary_entry_rejects_unknown_definition_language(language):
+    with pytest.raises(ValueError):
+        make_entry(definition_language=language)
+
+
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_dictionary_entry_accepts_supported_definition_language(language):
+    assert make_entry(definition_language=language).definition_language == language
+
+
 def test_dictionary_entry_rejects_multichar_without_silent_fix():
     with pytest.raises(ValueError):
         DictionaryEntry(char="甲乙", readings=("jiǎ",), definitions=("x",))

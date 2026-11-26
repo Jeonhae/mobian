@@ -14,6 +14,11 @@ class DictionaryEntry:
     radical_stroke: str | None = None
     source: str = "Unihan"
     source_version: str = ""
+    definition_source: str | None = None
+    definition_source_version: str | None = None
+    definition_source_license: str | None = None
+    definition_language: str = "en"
+    source_license: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.char, str) or len(self.char) != 1 or not self.char.strip():
@@ -28,6 +33,8 @@ class DictionaryEntry:
             or self.total_strokes <= 0
         ):
             raise ValueError("total_strokes 必须是正整数或 None")
+        if self.definition_language not in ("zh", "en"):
+            raise ValueError("definition_language 必须是 'zh' 或 'en'")
 
     @property
     def has_definitions(self) -> bool:

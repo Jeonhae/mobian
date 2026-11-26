@@ -177,6 +177,40 @@ def test_meta_source_override_propagates(tmp_path):
     assert entry.source_version == "v2"
 
 
+def test_unihan_loader_reads_source_license(tmp_path):
+    path = tmp_path / "unihan.json.gz"
+    write_data(
+        path,
+        meta={
+            "source": "Unihan",
+            "source_version": "18.0.0",
+            "license": "Unicode License V3",
+        },
+    )
+    entry = UnihanDictionary(data_path=path).lookup("㺷")
+    assert entry is not None
+    assert entry.source_license == "Unicode License V3"
+
+
+def test_unihan_loader_defaults_source_license_when_absent(tmp_path):
+    path = tmp_path / "unihan.json.gz"
+    write_data(path)
+    entry = UnihanDictionary(data_path=path).lookup("㺷")
+    assert entry is not None
+    assert entry.source_license == ""
+
+
+def test_chinese_dictionary_resource_loader_loads_generated_data():
+    dictionary = UnihanDictionary(resource_name="data/chinese_dictionary.json.gz")
+    entry = dictionary.lookup("字")
+    assert entry is not None
+    assert entry.source == "汉语拼音辞典"
+    assert entry.source_version == "2021"
+    assert entry.source_license == "MIT"
+    assert entry.definitions
+    assert entry.definitions[0].startswith("zì：")
+
+
 def test_invalid_meta_shape_raises_unihan_data_error(tmp_path):
     path = tmp_path / "unihan.json.gz"
     write_data(path, entries={"㺷": {"char": "㺷"}}, meta=[])

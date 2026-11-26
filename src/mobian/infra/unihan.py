@@ -16,8 +16,15 @@ class UnihanDataError(RuntimeError):
 
 
 class UnihanDictionary:
-    def __init__(self, data_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        data_path: Path | None = None,
+        resource_name: str | None = None,
+    ) -> None:
         self._data_path = data_path
+        self._resource_name = (
+            _DEFAULT_DATA_RESOURCE if resource_name is None else resource_name
+        )
         self._entries: dict[str, DictionaryEntry] | None = None
 
     def ensure_loaded(self) -> None:
@@ -36,7 +43,7 @@ class UnihanDictionary:
     def _read_bytes(self) -> bytes:
         if self._data_path is None:
             try:
-                resource = resources.files("mobian").joinpath(_DEFAULT_DATA_RESOURCE)
+                resource = resources.files("mobian").joinpath(self._resource_name)
                 return resource.read_bytes()
             except (OSError, ModuleNotFoundError) as exc:
                 raise UnihanDataError("无法读取内置 Unihan 数据文件") from exc
@@ -65,13 +72,22 @@ class UnihanDictionary:
             raise UnihanDataError("Unihan 数据缺少有效的 meta 或 entries")
         source = meta.get("source", "Unihan")
         source_version = meta.get("source_version", "")
-        if not isinstance(source, str) or not isinstance(source_version, str):
+        source_license = meta.get("license", "")
+        if (
+            not isinstance(source, str)
+            or not isinstance(source_version, str)
+            or not isinstance(source_license, str)
+        ):
             raise UnihanDataError("Unihan meta 字段类型无效")
 
         entries: dict[str, DictionaryEntry] = {}
         for key, record in entries_data.items():
             entry = self._parse_entry(
-                key, record, source=source, source_version=source_version
+                key,
+                record,
+                source=source,
+                source_version=source_version,
+                source_license=source_license,
             )
             if entry is not None:
                 entries[entry.char] = entry
@@ -84,6 +100,7 @@ class UnihanDictionary:
         *,
         source: str,
         source_version: str,
+        source_license: str,
     ) -> DictionaryEntry | None:
         if not isinstance(key, str) or len(key) != 1:
             _LOGGER.warning("跳过无效的 Unihan 记录键：%r", key)
@@ -119,6 +136,7 @@ class UnihanDictionary:
                 radical_stroke=radical_stroke,
                 source=source,
                 source_version=source_version,
+                source_license=source_license,
             )
         except ValueError as exc:
             _LOGGER.warning("跳过无效的 Unihan 记录 %r：%s", char, exc)
