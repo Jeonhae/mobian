@@ -11,8 +11,8 @@ from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import LocalDictionaryMiss
 from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
 from mobian.services.lookup_service import (
+    MODEL_RECOGNITION_WARNING,
     MULTI_CANDIDATE_WARNING,
-    MULTI_FALLBACK_WARNING,
     LookupItem,
 )
 from mobian.ui.result_panel import FieldEditor, ResultCard, ResultPanel
@@ -575,7 +575,7 @@ def test_card_without_warning_has_no_warning_label(qtbot):
     assert panel._cards[0].warning_label is None
 
 
-def test_vlm_fallback_card_marks_model_unverified_and_warns(qtbot):
+def test_model_result_card_marks_model_unverified_and_warns(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     item = LookupItem(
@@ -583,7 +583,7 @@ def test_vlm_fallback_card_marks_model_unverified_and_warns(qtbot):
         error=None,
         source_png=b"first",
         source="model-unverified",
-        warning=MULTI_FALLBACK_WARNING,
+        warning=MODEL_RECOGNITION_WARNING,
     )
     panel.set_items([item])
     card = panel._cards[0]
@@ -592,4 +592,4 @@ def test_vlm_fallback_card_marks_model_unverified_and_warns(qtbot):
     assert "本地生词本" not in card.source_label.text()
     assert card.fact_labels == {}
     assert card.warning_label is not None
-    assert MULTI_FALLBACK_WARNING in card.warning_label.text()
+    assert MODEL_RECOGNITION_WARNING in card.warning_label.text()

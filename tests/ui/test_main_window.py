@@ -20,8 +20,8 @@ from mobian.core.recognition import (
 )
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.services.lookup_service import (
+    MODEL_RECOGNITION_WARNING,
     MULTI_CANDIDATE_WARNING,
-    MULTI_FALLBACK_WARNING,
     LookupItem,
     TooManySegmentsError,
 )
@@ -333,6 +333,7 @@ def test_multi_local_failure_enables_model_button_when_configured(qtbot):
     assert window.model_fallback_button.isEnabled()
     assert window._multi_failed_png == window._query_png
     assert window._query_png is not None
+    assert "配置" not in window.model_fallback_button.toolTip()
 
 
 def test_multi_local_failure_keeps_model_button_disabled_when_unconfigured(qtbot):
@@ -344,6 +345,28 @@ def test_multi_local_failure_keeps_model_button_disabled_when_unconfigured(qtbot
     window = _run_multi_failure(qtbot, lookup, UnconfiguredSettings())
     assert not window.model_fallback_button.isEnabled()
     assert window._multi_failed_png == window._query_png
+    assert "配置" in window.model_fallback_button.toolTip()
+
+
+def test_multi_local_failure_clears_prior_result_cards(qtbot):
+    lookup = LocalMultiFailLookup()
+    window = make_window(qtbot, lookup)
+    window._items = [make_item("甲")]
+    window.result_panel.set_items(window._items)
+    assert window.result_panel._cards
+
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: "多字本地识别失败" in window.statusBar().currentMessage(),
+        timeout=2000,
+    )
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+
+    assert window._items == []
+    assert window.result_panel._items == []
+    assert window.result_panel._cards == []
 
 
 def test_multi_model_button_is_disabled_until_failure(qtbot):
@@ -405,6 +428,32 @@ def test_model_retry_respects_config_gate(qtbot):
     window.candidate_panel.model_button.click()
     assert not lookup.model_retry_called
     assert "配置" in window.statusBar().currentMessage()
+
+
+def test_model_request_without_query_png_shows_status(qtbot):
+    window = make_window(qtbot)
+    window._query_png = None
+
+    window._on_model_requested()
+
+    assert "书写" in window.statusBar().currentMessage()
+    assert window._worker is None
+
+
+def test_clear_cancels_active_recognition_worker(qtbot):
+    window = make_window(qtbot)
+    worker = RecognitionWorker(FakeLookup(), b"png")
+    window._worker = worker
+    window._query_png = b"png"
+    window._query_mode = "multi"
+
+    window._on_clear()
+
+    assert worker._cancelled is True
+    assert window._worker is None
+    assert window._query_png is None
+    assert window._query_mode == "single"
+    assert not window.candidate_panel.isVisible()
 
 
 def test_candidate_model_button_visible_but_disabled_when_unavailable(qtbot):
@@ -1607,41 +1656,36 @@ def test_multi_candidate_warning_visible_in_status_and_card(qtbot):
         assert MULTI_CANDIDATE_WARNING in card.warning_label.text()
 
 
-class MultiFallbackLookup(FakeLookup):
-    def lookup_multi(self, png, strokes=None, canvas_size=None):
-        self.multi_calls += 1
-        return [
-            LookupItem(
-                entry=RareCharEntry("甲", [Reading("x", [], ["义"])], updated_at="t"),
-                error=None,
-                source_png=b"first",
-                source="model-unverified",
-                warning=MULTI_FALLBACK_WARNING,
-            ),
-            LookupItem(
-                entry=RareCharEntry("乙", [Reading("y", [], ["义"])], updated_at="t"),
-                error=None,
-                source_png=b"second",
-                source="model-unverified",
-                warning=MULTI_FALLBACK_WARNING,
-            ),
-        ]
+def test_manual_model_results_render_model_unverified(qtbot):
+    window = make_window(qtbot)
+    items = [
+        LookupItem(
+            entry=RareCharEntry("甲", [Reading("x", [], ["义"])], updated_at="t"),
+            error=None,
+            source_png=b"first",
+            source="model-unverified",
+            warning=MODEL_RECOGNITION_WARNING,
+        ),
+        LookupItem(
+            entry=RareCharEntry("乙", [Reading("y", [], ["义"])], updated_at="t"),
+            error=None,
+            source_png=b"second",
+            source="model-unverified",
+            warning=MODEL_RECOGNITION_WARNING,
+        ),
+    ]
 
+    window._on_items(items)
 
-def test_multi_vlm_fallback_marks_model_unverified(qtbot):
-    window = make_window(qtbot, MultiFallbackLookup())
-    draw_stroke(qtbot, window.canvas)
-    window.mode_multi.setChecked(True)
-    window.query_button.click()
-    qtbot.waitUntil(lambda: len(window.result_panel._cards) == 2, timeout=2000)
-    assert MULTI_FALLBACK_WARNING in window.statusBar().currentMessage()
+    assert MODEL_RECOGNITION_WARNING in window.statusBar().currentMessage()
+    assert len(window.result_panel._cards) == 2
     for card in window.result_panel._cards:
         assert card.source_label is not None
         assert "模型解释（未校验）" in card.source_label.text()
         assert "本地生词本" not in card.source_label.text()
         assert card.fact_labels == {}
         assert card.warning_label is not None
-        assert MULTI_FALLBACK_WARNING in card.warning_label.text()
+        assert MODEL_RECOGNITION_WARNING in card.warning_label.text()
 
 
 def test_multi_relookup_uses_item_source_png_and_preserves_other_card(qtbot):
