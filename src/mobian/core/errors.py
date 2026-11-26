@@ -16,6 +16,11 @@ class LocalDictionaryMiss(UserFacingError):
         super().__init__("本地字库未收录")
 
 
+class LocalMultiRecognitionError(UserFacingError):
+    def __init__(self) -> None:
+        super().__init__("多字本地识别失败，可手动使用模型识别")
+
+
 def redact_secret(text: str, secret: str | None) -> str:
     if not secret:
         return text

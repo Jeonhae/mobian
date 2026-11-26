@@ -6,10 +6,15 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+import pytest
 from PIL import Image, ImageDraw
 
 from mobian.core.dictionary import DictionaryEntry, DictionaryRegistry
-from mobian.core.errors import LocalDictionaryMiss, UserFacingError
+from mobian.core.errors import (
+    LocalDictionaryMiss,
+    LocalMultiRecognitionError,
+    UserFacingError,
+)
 from mobian.core.models import TSV_HEADER, Candidate
 from mobian.infra.image_renderer import (
     SegmentationResult,
@@ -180,7 +185,7 @@ def _base_url(server: HTTPServer) -> str:
     return f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
 
 
-def test_local_hit_uses_only_the_recognition_request(tmp_path: Path):
+def test_local_hit_uses_only_local_recognition(tmp_path: Path):
     requests: list[str] = []
     handler = _make_handler([CANDIDATES, DEFINITION], requests)
     with _running_server(handler) as server:
@@ -188,38 +193,43 @@ def test_local_hit_uses_only_the_recognition_request(tmp_path: Path):
         notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
         notebook.save_rows([{"字": "龘", "拼音": "dá", "现代义项": "龙飞之貌"}])
         lookup = LookupService(
-            client, prepare=lambda p: p, local_lookup=notebook.find_complete_row
+            client,
+            prepare=lambda p: p,
+            local_lookup=notebook.find_complete_row,
+            local_recognizer=FakeLocal([Candidate("龘", 1.0, source="local")]),
         )
 
-        result = lookup.recognize_single(b"fake-png")
+        result = lookup.recognize_single(b"fake-png", [[(1.0, 1.0, 0.5)]])
         assert result.candidates[0].char == "龘"
-        assert len(requests) == 1
-        assert "image_url" in requests[0]
+        assert result.candidates[0].source == "local"
+        assert requests == []
 
         item = lookup.lookup_confirmed(result.candidates[0].char, source_png=b"fake-png")
         assert item.ok()
         assert item.source == "local"
-        assert len(requests) == 1
+        assert requests == []
 
 
-def test_local_miss_is_local_and_sends_only_recognition_request(tmp_path: Path):
+def test_local_miss_is_local_without_model_request(tmp_path: Path):
     requests: list[str] = []
     handler = _make_handler([CANDIDATES], requests)
     with _running_server(handler) as server:
         client = LLMClient(LLMConfig(_base_url(server), "fake", "sk-test"), timeout=5)
         notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
         lookup = LookupService(
-            client, prepare=lambda p: p, local_lookup=notebook.find_complete_row
+            client,
+            prepare=lambda p: p,
+            local_lookup=notebook.find_complete_row,
+            local_recognizer=FakeLocal([Candidate("龘", 1.0, source="local")]),
         )
 
-        result = lookup.recognize_single(b"fake-png")
+        result = lookup.recognize_single(b"fake-png", [[(1.0, 1.0, 0.5)]])
         item = lookup.lookup_confirmed(result.candidates[0].char, source_png=b"fake-png")
 
         assert isinstance(item.error, LocalDictionaryMiss)
         assert item.source is None
         assert item.explanation is None
-        assert len(requests) == 1
-        assert "image_url" in requests[0]
+        assert requests == []
 
 
 class FakeLocal:
@@ -249,7 +259,7 @@ def test_windows_ink_unique_candidate_skips_vlm():
     assert result.warning is None
 
 
-def test_windows_ink_ambiguous_candidates_merge_with_vlm():
+def test_windows_ink_ambiguous_candidates_stay_local():
     requests: list[str] = []
     handler = _make_handler([CANDIDATES], requests)
     with _running_server(handler) as server:
@@ -264,12 +274,11 @@ def test_windows_ink_ambiguous_candidates_merge_with_vlm():
         )
         result = lookup.recognize_single(b"fake-png", [[(1.0, 1.0, 0.5)]])
 
-    assert [c.char for c in result.candidates] == ["甲", "乙", "龘"]
-    assert len(requests) == 1
-    assert "image_url" in requests[0]
+    assert [c.char for c in result.candidates] == ["甲", "乙"]
+    assert requests == []
 
 
-def test_windows_ink_unavailable_falls_back_to_vlm():
+def test_windows_ink_unavailable_stays_local_without_model():
     requests: list[str] = []
     handler = _make_handler([CANDIDATES], requests)
     with _running_server(handler) as server:
@@ -283,9 +292,9 @@ def test_windows_ink_unavailable_falls_back_to_vlm():
         )
         result = lookup.recognize_single(b"fake-png", [[(1.0, 1.0, 0.5)]])
 
-    assert [c.char for c in result.candidates] == ["龘", "龖"]
+    assert result.candidates == []
     assert result.warning == "未安装中文手写语言包"
-    assert len(requests) == 1
+    assert requests == []
 
 
 def test_multi_prefers_local_ink_top_candidate_without_vlm():
@@ -347,7 +356,7 @@ def test_multi_prefers_local_ink_top_candidate_without_vlm():
     assert ink.calls == [[[(10.0, 10.0, 0.5)]], [[(120.0, 10.0, 0.5)]]]
 
 
-def test_multi_falls_back_to_whole_batch_vlm_when_ink_unavailable():
+def test_multi_raises_local_error_when_ink_unavailable_without_model():
     requests: list[str] = []
     handler = _make_handler([DEFINITION], requests)
     with _running_server(handler) as server:
@@ -371,15 +380,10 @@ def test_multi_falls_back_to_whole_batch_vlm_when_ink_unavailable():
             segmenter=lambda png: SegmentationResult([b"vlm-batch"], excessive=False),
         )
 
-        items = lookup.lookup_multi(b"full-png", [[(1.0, 1.0, 0.5)]], (200, 100))
+        with pytest.raises(LocalMultiRecognitionError):
+            lookup.lookup_multi(b"full-png", [[(1.0, 1.0, 0.5)]], (200, 100))
 
-    assert len(items) == 1
-    assert items[0].display_row()["字"] == "龘"
-    assert items[0].source == "model-unverified"
-    assert items[0].source_png == b"vlm-batch"
-    assert items[0].warning and "多字本地识别不可用或失败" in items[0].warning
-    assert len(requests) == 1
-    assert "image_url" in requests[0]
+    assert requests == []
 
 
 def test_local_stage_returns_before_model_is_called():
@@ -438,7 +442,9 @@ def test_lookup_then_save_then_update_dedupes(tmp_path: Path):
         base_url = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
         client = LLMClient(LLMConfig(base_url, "fake", "sk-test"), timeout=5)
         lookup = LookupService(client, prepare=lambda p: p)
-        entry = lookup.lookup_single(b"fake-png")
+        items = lookup.lookup_segments([b"fake-png"])
+        entry = items[0].entry
+        assert entry is not None
         notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
         notebook.save_entries([entry])
         notebook.save_entries([entry])
@@ -708,7 +714,7 @@ def _request_image(request: str) -> Image.Image:
     return Image.open(io.BytesIO(raw)).convert("L")
 
 
-def test_vlm_fallback_uses_content_cropped_segments_in_order():
+def test_multi_with_model_uses_content_cropped_segments_in_order():
     image = Image.new("RGB", (2000, 300), "white")
     draw = ImageDraw.Draw(image)
     draw.rectangle([800, 100, 829, 199], fill="black")
@@ -725,10 +731,11 @@ def test_vlm_fallback_uses_content_cropped_segments_in_order():
     with _running_server(handler) as server:
         client = LLMClient(LLMConfig(_base_url(server), "fake", "sk-test"), timeout=5)
         lookup = LookupService(client, local_lookup=lambda char: None)
-        items = lookup.lookup_multi(full)
+        items = lookup.lookup_multi_with_model(full)
 
     assert [item.display_row()["字"] for item in items] == ["甲", "乙"]
     assert [item.source for item in items] == ["model-unverified"] * 2
+    assert all(item.warning and "已使用模型识别" in item.warning for item in items)
     assert len(requests) == 2
     assert all("image_url" in request for request in requests)
 

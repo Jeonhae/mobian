@@ -12,6 +12,7 @@ from mobian.core.dictionary import (
 )
 from mobian.core.errors import (
     LocalDictionaryMiss,
+    LocalMultiRecognitionError,
     UserFacingError,
     map_exception,
 )
@@ -36,11 +37,10 @@ from mobian.infra.timing import log_timing
 from mobian.infra.windows_ink import LocalHandwritingRecognizer
 from mobian.services.notebook_service import LocalCacheUnavailable
 
-AUTO_MODEL_TIMEOUT = 15.0
 MANUAL_MODEL_TIMEOUT = 60.0
 DICTIONARY_UNAVAILABLE_WARNING = "权威字库不可用"
 READING_ONLY_WARNING = "字库未提供释义"
-MULTI_FALLBACK_WARNING = "多字本地识别不可用或失败，已改用模型识别"
+MODEL_RECOGNITION_WARNING = "已使用模型识别"
 MULTI_CANDIDATE_WARNING = "本地识别有多个候选，已采用第一个，可按字重查"
 
 _LOGGER = logging.getLogger("mobian.lookup")
@@ -98,7 +98,6 @@ class LookupService:
         local_lookup: Callable[[str], dict[str, str] | None] = lambda _: None,
         local_recognizer: LocalHandwritingRecognizer | None = None,
         stroke_segmenter: StrokeSegmenter = segment_strokes,
-        auto_model_timeout: float = AUTO_MODEL_TIMEOUT,
         manual_model_timeout: float = MANUAL_MODEL_TIMEOUT,
         dictionary: AuthoritativeDictionary | None = None,
     ) -> None:
@@ -110,7 +109,6 @@ class LookupService:
         self.local_lookup = local_lookup
         self.local_recognizer = local_recognizer
         self.stroke_segmenter = stroke_segmenter
-        self.auto_model_timeout = auto_model_timeout
         self.manual_model_timeout = manual_model_timeout
         self.dictionary = dictionary
 
@@ -163,15 +161,6 @@ class LookupService:
         )
         return result
 
-    def lookup_single(self, png: bytes) -> RareCharEntry:
-        try:
-            prepared = self._prepare(png, mode="single")
-            return self._parse(self.client.lookup_image(prepared))
-        except UserFacingError:
-            raise
-        except Exception as exc:
-            raise map_exception(exc) from exc
-
     def _local_recognize(
         self, strokes: Sequence[Stroke] | None
     ) -> tuple[list[Candidate], str | None]:
@@ -218,26 +207,7 @@ class LookupService:
         png: bytes,
         strokes: Sequence[Stroke] | None = None,
     ) -> RecognitionResult:
-        local_result = self.recognize_local(strokes)
-        local = local_result.candidates
-        warning = local_result.warning
-        if len(local) == 1:
-            return RecognitionResult(local, warning=warning)
-        try:
-            model = self._model_recognize(png)
-        except Exception as exc:
-            mapped = exc if isinstance(exc, UserFacingError) else map_exception(exc)
-            if local:
-                return RecognitionResult(
-                    local, warning=self._combine_warnings(warning, mapped.message)
-                )
-            if mapped is exc:
-                raise
-            raise mapped from exc
-        return RecognitionResult(
-            merge_candidates(local, model.candidates),
-            warning=warning,
-        )
+        return self.recognize_local(strokes)
 
     def recognize_with_model(
         self,
@@ -307,16 +277,16 @@ class LookupService:
                 )
         return items
 
-    def _lookup_multi_vlm(
-        self, png: bytes, warning: str | None = MULTI_FALLBACK_WARNING
-    ) -> list[LookupItem]:
+    def lookup_multi_with_model(self, png: bytes) -> list[LookupItem]:
         result = self.segmenter(png)
         if result.excessive or len(result.segments) > self.max_segments:
             raise TooManySegmentsError(result.segments)
         items = self.lookup_segments(result.segments)
         for item in items:
             item.source = "model-unverified"
-            item.warning = self._combine_warnings(item.warning, warning)
+            item.warning = self._combine_warnings(
+                item.warning, MODEL_RECOGNITION_WARNING
+            )
         return items
 
     def build_recognition_plan(
@@ -339,7 +309,7 @@ class LookupService:
                     strokes, canvas_size, max_segments=self.max_segments
                 )
             except Exception as exc:
-                _LOGGER.warning("多字本地切分失败，回退模型识别：%s", exc)
+                _LOGGER.warning("多字本地切分失败：%s", exc)
                 return None
             if result.excessive or len(result.segments) > self.max_segments:
                 raise TooManySegmentsError(
@@ -378,14 +348,14 @@ class LookupService:
             RecognitionMode.MULTI, png, strokes, canvas_size
         )
         if plan is None:
-            return self._lookup_multi_vlm(png)
+            raise LocalMultiRecognitionError()
         groups = self.recognize_plan(plan)
         for result in groups:
             if result.candidates:
                 continue
             if result.warning:
-                _LOGGER.warning("多字本地识别失败，回退模型识别：%s", result.warning)
-            return self._lookup_multi_vlm(png)
+                _LOGGER.warning("多字本地识别失败：%s", result.warning)
+            raise LocalMultiRecognitionError()
         items: list[LookupItem] = []
         for result in groups:
             top = result.candidates[0]
