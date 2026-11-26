@@ -13,6 +13,12 @@ from mobian.core.models import (
     Reading,
     RecognitionResult,
 )
+from mobian.core.recognition import (
+    GroupCandidates,
+    RecognitionGroup,
+    RecognitionMode,
+    RecognitionPlan,
+)
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.services.lookup_service import (
     MULTI_CANDIDATE_WARNING,
@@ -46,7 +52,22 @@ LOCAL_ROW = {column: "" for column in TSV_HEADER}
 LOCAL_ROW.update({"字": "甲", "拼音": "jiǎ", "现代义项": "义"})
 
 
-class FakeLookup:
+class SinglePlanFake:
+    def build_recognition_plan(self, mode, png, strokes, canvas_size):
+        group = RecognitionGroup(tuple(strokes or ()), png)
+        return RecognitionPlan(mode, (group,), auto_select=False)
+
+    def recognize_plan(self, plan):
+        results = []
+        for group in plan.groups:
+            result = self.recognize_local(list(group.strokes))
+            results.append(
+                GroupCandidates(group, tuple(result.candidates), result.warning)
+            )
+        return results
+
+
+class FakeLookup(SinglePlanFake):
     def __init__(self):
         self.calls = 0
         self.lookup_calls = 0
@@ -1033,7 +1054,7 @@ def test_save_accepts_non_bmp_char(qtbot):
     assert notebook.saved[0]["字"] == "𠀀"
 
 
-class FakeRecognition:
+class FakeRecognition(SinglePlanFake):
     auto_model_timeout = 15.0
     manual_model_timeout = 60.0
 
@@ -1046,8 +1067,120 @@ class FakeRecognition:
         return RecognitionResult(existing_candidates)
 
 
+def test_recognition_worker_uses_single_plan(qtbot):
+    gate = threading.Event()
+
+    class Service:
+        auto_model_timeout = 15.0
+        manual_model_timeout = 60.0
+
+        def __init__(self):
+            self.plan_args = None
+            self.recognize_plan_calls = 0
+
+        def build_recognition_plan(self, mode, png, strokes, canvas_size):
+            self.plan_args = (mode, png, strokes, canvas_size)
+            group = RecognitionGroup(tuple(strokes), png)
+            return RecognitionPlan(mode, (group,), auto_select=False)
+
+        def recognize_plan(self, plan):
+            self.recognize_plan_calls += 1
+            return [
+                GroupCandidates(
+                    plan.groups[0],
+                    (
+                        Candidate("甲", 1.0, source="local"),
+                        Candidate("乙", 0.6, source="local"),
+                    ),
+                )
+            ]
+
+        def recognize_with_model(self, png, existing, *, timeout=None, warning=None):
+            gate.wait(2)
+            return RecognitionResult(existing)
+
+    service = Service()
+    strokes = [[(1.0, 1.0, 0.5)]]
+    worker = RecognitionWorker(service, b"png", strokes=strokes)
+    order = []
+    worker.localCandidatesReady.connect(lambda r: order.append("local"))
+    worker.modelStarted.connect(lambda: order.append("model"))
+    worker.candidatesReady.connect(lambda r: order.append("final"))
+    worker.start()
+    qtbot.waitUntil(lambda: "model" in order, timeout=2000)
+    assert order[:2] == ["local", "model"]
+    assert service.plan_args == (RecognitionMode.SINGLE, b"png", strokes, None)
+    assert service.recognize_plan_calls == 1
+    gate.set()
+    qtbot.waitUntil(lambda: "final" in order, timeout=2000)
+
+
+def test_recognition_worker_plan_unique_candidate_skips_model(qtbot):
+    class Service:
+        auto_model_timeout = 15.0
+        manual_model_timeout = 60.0
+
+        def build_recognition_plan(self, mode, png, strokes, canvas_size):
+            group = RecognitionGroup(tuple(strokes), png)
+            return RecognitionPlan(mode, (group,), auto_select=False)
+
+        def recognize_plan(self, plan):
+            return [
+                GroupCandidates(
+                    plan.groups[0], (Candidate("甲", 1.0, source="local"),)
+                )
+            ]
+
+        def recognize_with_model(self, *args, **kwargs):
+            raise AssertionError("unique local must not call model")
+
+    worker = RecognitionWorker(Service(), b"png", strokes=[[(1.0, 1.0, 0.5)]])
+    model_started = []
+    finals = []
+    worker.modelStarted.connect(lambda: model_started.append(True))
+    worker.candidatesReady.connect(finals.append)
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+    assert model_started == []
+    assert [c.char for c in finals[0].candidates] == ["甲"]
+
+
+def test_recognition_worker_plan_none_uses_model_only(qtbot):
+    class Service:
+        auto_model_timeout = 15.0
+        manual_model_timeout = 60.0
+
+        def __init__(self):
+            self.model_called = False
+            self.existing = None
+
+        def build_recognition_plan(self, mode, png, strokes, canvas_size):
+            return None
+
+        def recognize_plan(self, plan):
+            raise AssertionError("no plan to recognize")
+
+        def recognize_with_model(self, png, existing, *, timeout=None, warning=None):
+            self.model_called = True
+            self.existing = existing
+            return RecognitionResult([Candidate("龘", 1.0, source="model")])
+
+    service = Service()
+    worker = RecognitionWorker(service, b"png", strokes=[[(1.0, 1.0, 0.5)]])
+    local_results = []
+    final_results = []
+    worker.localCandidatesReady.connect(local_results.append)
+    worker.candidatesReady.connect(final_results.append)
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+    assert service.model_called is True
+    assert service.existing == []
+    assert local_results[0].candidates == []
+    assert [c.char for c in final_results[0].candidates] == ["龘"]
+
+
 def test_recognition_worker_passes_strokes(qtbot):
-    class FakeService:
+    class FakeService(SinglePlanFake):
         auto_model_timeout = 15.0
         manual_model_timeout = 60.0
 
@@ -1103,7 +1236,7 @@ def test_recognition_worker_emits_candidates(qtbot):
 
 
 def test_recognition_worker_reports_failure(qtbot):
-    class Broken:
+    class Broken(SinglePlanFake):
         auto_model_timeout = 15.0
         manual_model_timeout = 60.0
 
@@ -1127,7 +1260,7 @@ def test_recognition_worker_cancel_sets_flag(qtbot):
 def test_recognition_worker_emits_local_before_model(qtbot):
     gate = threading.Event()
 
-    class Service:
+    class Service(SinglePlanFake):
         auto_model_timeout = 15.0
         manual_model_timeout = 60.0
 
@@ -1154,7 +1287,7 @@ def test_recognition_worker_emits_local_before_model(qtbot):
 
 
 def test_recognition_worker_unique_local_skips_model(qtbot):
-    class Service:
+    class Service(SinglePlanFake):
         auto_model_timeout = 15.0
         manual_model_timeout = 60.0
 
@@ -1194,7 +1327,7 @@ def test_recognition_worker_cancel_after_local_skips_final(qtbot):
     gate = threading.Event()
     local_ready = threading.Event()
 
-    class Service:
+    class Service(SinglePlanFake):
         auto_model_timeout = 15.0
         manual_model_timeout = 60.0
 
@@ -1507,7 +1640,7 @@ def test_auto_model_hard_deadline_keeps_local(qtbot):
 def test_recognition_worker_hard_deadline_finishes_without_model(qtbot):
     release = threading.Event()
 
-    class Service:
+    class Service(SinglePlanFake):
         auto_model_timeout = 0.05
         manual_model_timeout = 0.05
 

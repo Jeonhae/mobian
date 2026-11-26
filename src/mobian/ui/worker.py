@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, Signal
 
 from mobian.core.errors import map_exception
 from mobian.core.models import Candidate, RecognitionResult, Stroke
+from mobian.core.recognition import RecognitionMode
 from mobian.infra.timing import log_timing
 from mobian.services.lookup_service import LookupItem, LookupService
 
@@ -216,7 +217,19 @@ class RecognitionWorker(QObject):
                 if result is not None and not self._cancelled:
                     self.candidatesReady.emit(result)
             else:
-                local = self.service.recognize_local(self.strokes)
+                plan = self.service.build_recognition_plan(
+                    RecognitionMode.SINGLE, self.png, self.strokes, None
+                )
+                groups = (
+                    self.service.recognize_plan(plan) if plan is not None else []
+                )
+                local = (
+                    RecognitionResult(
+                        list(groups[0].candidates), warning=groups[0].warning
+                    )
+                    if groups
+                    else RecognitionResult([])
+                )
                 if not self._cancelled:
                     self.localCandidatesReady.emit(local)
                 if self._cancelled:
