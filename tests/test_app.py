@@ -46,6 +46,7 @@ def _install_fakes(monkeypatch, captured):
         ):
             self.resource_name = resource_name
             self.definition_language = definition_language
+            self.source_name = kwargs.get("source_name")
             captured.setdefault("dictionaries", []).append(self)
 
         def ensure_loaded(self):
@@ -132,8 +133,10 @@ def test_main_injects_local_lookup(monkeypatch):
     unihan, chinese = captured["dictionaries"]
     assert unihan.resource_name is None
     assert unihan.definition_language is None
+    assert unihan.source_name is None
     assert chinese.resource_name == app.CHINESE_DICTIONARY_RESOURCE
     assert chinese.definition_language == "zh"
+    assert chinese.source_name == app.CHINESE_DICTIONARY_SOURCE
     assert captured["registry"].primary is unihan
     assert captured["registry"].secondaries == (chinese,)
     assert captured["dictionary_loaded"] is True
@@ -161,6 +164,25 @@ def test_main_tolerates_unihan_data_error(monkeypatch):
 
         def ensure_loaded(self):
             raise UnihanDataError("bad data")
+
+    monkeypatch.setattr(app, "UnihanDictionary", BrokenDictionary)
+
+    assert app.main([]) == 0
+    assert captured["lookup"].dictionary is None
+    assert captured["window"].dictionary is None
+    assert "权威字库不可用" in captured["message"]
+
+
+def test_main_tolerates_unexpected_dictionary_error(monkeypatch):
+    captured = {}
+    _install_fakes(monkeypatch, captured)
+
+    class BrokenDictionary:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def ensure_loaded(self):
+            raise RuntimeError("unexpected loader failure")
 
     monkeypatch.setattr(app, "UnihanDictionary", BrokenDictionary)
 

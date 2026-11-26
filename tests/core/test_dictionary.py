@@ -499,6 +499,19 @@ def test_registry_returns_none_when_no_source_has_record():
     assert registry.lookup("字") is None
 
 
+def test_registry_secondary_preserves_explicit_definition_language():
+    secondary = FakeDictionary(
+        make_chinese_entry(definition_language="zh", source="其他中文字典")
+    )
+    registry = DictionaryRegistry(FakeDictionary(None), [secondary])
+
+    result = registry.lookup("字")
+
+    assert result is not None
+    assert result.definition_source == "其他中文字典"
+    assert result.definition_language == "zh"
+
+
 def test_registry_isolates_primary_failure():
     primary = FakeDictionary(error=UnihanDataError("boom"))
     secondary = FakeDictionary(make_chinese_entry())

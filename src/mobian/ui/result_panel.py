@@ -136,6 +136,14 @@ class ResultCard(QGroupBox):
             if not isinstance(item.error, LocalDictionaryMiss):
                 message = f"失败：{message}"
             layout.addWidget(QLabel(message))
+            correction = QHBoxLayout()
+            correction.addWidget(QLabel("修正识读字"))
+            self.char_input = QLineEdit(item.confirmed_char or "")
+            correction.addWidget(self.char_input)
+            relookup = QPushButton("按字重查")
+            relookup.clicked.connect(lambda: panel.request_relookup(index))
+            correction.addWidget(relookup)
+            layout.addLayout(correction)
             retry = QPushButton("重试")
             retry.clicked.connect(lambda: panel.request_retry(index))
             layout.addWidget(retry)

@@ -1,3 +1,4 @@
+import logging
 import os
 from collections.abc import Sequence
 from pathlib import Path
@@ -11,7 +12,7 @@ from mobian.infra.llm_client import LLMClient, LLMConfig
 from mobian.infra.secret_store import SecretStore
 from mobian.infra.timing import configure_timing_log, log_timing
 from mobian.infra.tsv_repository import TSVRepository
-from mobian.infra.unihan import UnihanDataError, UnihanDictionary
+from mobian.infra.unihan import UnihanDictionary
 from mobian.infra.windows_ink import LocalRecognizerUnavailable, WindowsInkRecognizer
 from mobian.services.lookup_service import DICTIONARY_UNAVAILABLE_WARNING, LookupService
 from mobian.services.notebook_service import NotebookService
@@ -19,8 +20,11 @@ from mobian.services.settings_service import SettingsService
 from mobian.ui.main_window import MainWindow
 
 CHINESE_DICTIONARY_RESOURCE = "data/chinese_dictionary.json.gz"
+CHINESE_DICTIONARY_SOURCE = "汉语拼音辞典"
 UNIHAN_UNAVAILABLE_WARNING = "Unihan 字库不可用"
 CHINESE_DICTIONARY_UNAVAILABLE_WARNING = "汉语拼音辞典不可用"
+
+_LOGGER = logging.getLogger("mobian.app")
 
 
 def config_dir() -> Path:
@@ -44,7 +48,8 @@ def default_notebook_path() -> Path:
 def _load_dictionary(dictionary: UnihanDictionary) -> UnihanDictionary | None:
     try:
         dictionary.ensure_loaded()
-    except UnihanDataError:
+    except Exception:
+        _LOGGER.warning("本地字库加载失败，已跳过", exc_info=True)
         return None
     return dictionary
 
@@ -78,6 +83,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         UnihanDictionary(
             resource_name=CHINESE_DICTIONARY_RESOURCE,
             definition_language="zh",
+            source_name=CHINESE_DICTIONARY_SOURCE,
         )
     )
     dictionary_warnings: list[str] = []

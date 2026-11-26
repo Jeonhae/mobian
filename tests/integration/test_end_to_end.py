@@ -584,6 +584,79 @@ def test_local_dictionary_miss_does_not_call_text_or_explain():
     assert client.calls == []
 
 
+def _real_dictionary_registry() -> DictionaryRegistry:
+    return DictionaryRegistry(
+        UnihanDictionary(),
+        [
+            UnihanDictionary(
+                resource_name="data/chinese_dictionary.json.gz",
+                definition_language="zh",
+                source_name="汉语拼音辞典",
+            )
+        ],
+    )
+
+
+def test_real_sources_prefer_chinese_definitions_and_save(tmp_path: Path):
+    char = "车"
+    client = NoExplanationClient()
+    service = LookupService(
+        client, prepare=lambda p: p, dictionary=_real_dictionary_registry()
+    )
+
+    item = service.lookup_confirmed(char)
+
+    assert item.ok()
+    assert item.source == "local-dictionary"
+    assert item.explanation is None
+    authoritative = item.authoritative
+    assert authoritative is not None
+    assert authoritative.source == "Unihan"
+    assert authoritative.definition_source == "汉语拼音辞典"
+    assert authoritative.definition_language == "zh"
+    assert any("chē" in definition for definition in authoritative.definitions)
+    assert all("cart" not in definition for definition in authoritative.definitions)
+    assert client.calls == []
+
+    notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
+    assert item.entry is not None
+    notebook.save_entries([item.entry])
+    rows = notebook.list_rows()
+    assert len(rows) == 1
+    assert rows[0]["字"] == char
+    assert "chē" in rows[0]["现代义项"]
+    assert "cart" not in rows[0]["现代义项"]
+
+
+def test_real_unihan_english_fallback_save_keeps_english_text(tmp_path: Path):
+    char = "㺷"
+    client = NoExplanationClient()
+    service = LookupService(
+        client, prepare=lambda p: p, dictionary=_real_dictionary_registry()
+    )
+
+    item = service.lookup_confirmed(char)
+
+    assert item.ok()
+    assert item.source == "local-dictionary"
+    assert item.explanation is None
+    authoritative = item.authoritative
+    assert authoritative is not None
+    assert authoritative.source == "Unihan"
+    assert authoritative.definition_source == "Unihan"
+    assert authoritative.definition_language == "en"
+    assert any("jade" in definition for definition in authoritative.definitions)
+    assert client.calls == []
+
+    notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
+    assert item.entry is not None
+    notebook.save_entries([item.entry])
+    rows = notebook.list_rows()
+    assert len(rows) == 1
+    assert rows[0]["字"] == char
+    assert "jade" in rows[0]["现代义项"]
+
+
 def test_reading_only_entry_is_local_without_model_explanation():
     char = "\U00020003"
     client = NoExplanationClient()

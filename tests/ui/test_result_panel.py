@@ -141,6 +141,71 @@ def test_local_dictionary_miss_shows_local_message(qtbot):
     assert card.findChild(QPushButton) is not None
 
 
+def test_dictionary_miss_keeps_manual_correction_and_relookup(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items(
+        [
+            LookupItem(
+                entry=None,
+                error=LocalDictionaryMiss(),
+                source_png=b"",
+                confirmed_char="车",
+            )
+        ]
+    )
+    card = panel._cards[0]
+    assert card.char_input is not None
+    assert card.char_input.text() == "车"
+    button_texts = [button.text() for button in card.findChildren(QPushButton)]
+    assert "按字重查" in button_texts
+    assert "重试" in button_texts
+
+    card.char_input.setText("車")
+    relookup = next(
+        button
+        for button in card.findChildren(QPushButton)
+        if button.text() == "按字重查"
+    )
+    with qtbot.waitSignal(panel.relookupRequested, timeout=1000) as blocker:
+        relookup.click()
+    assert blocker.args == [0, "車"]
+
+
+def test_multi_dictionary_miss_correction_relooks_correct_index(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items(
+        [
+            LookupItem(
+                entry=None,
+                error=LocalDictionaryMiss(),
+                source_png=b"first",
+                confirmed_char="甲",
+            ),
+            LookupItem(
+                entry=None,
+                error=LocalDictionaryMiss(),
+                source_png=b"second",
+                confirmed_char="乙",
+            ),
+        ]
+    )
+    assert [card.char_input.text() for card in panel._cards if card.char_input] == [
+        "甲",
+        "乙",
+    ]
+    panel._cards[1].char_input.setText("丙")
+    relookup = next(
+        button
+        for button in panel._cards[1].findChildren(QPushButton)
+        if button.text() == "按字重查"
+    )
+    with qtbot.waitSignal(panel.relookupRequested, timeout=1000) as blocker:
+        relookup.click()
+    assert blocker.args == [1, "丙"]
+
+
 LOCAL_ROW = {column: "" for column in TSV_HEADER}
 LOCAL_ROW.update({"字": "甲", "拼音": "jiǎ", "现代义项": "义", "更新时间": "t"})
 

@@ -1,5 +1,6 @@
 import gzip
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -280,3 +281,26 @@ def test_ensure_loaded_raises_for_missing_data(tmp_path):
     dictionary = UnihanDictionary(data_path=tmp_path / "missing.json.gz")
     with pytest.raises(UnihanDataError):
         dictionary.ensure_loaded()
+
+
+def test_read_error_uses_configured_source_name(tmp_path):
+    dictionary = UnihanDictionary(
+        data_path=tmp_path / "missing.json.gz", source_name="汉语拼音辞典"
+    )
+    with pytest.raises(UnihanDataError, match="汉语拼音辞典"):
+        dictionary.ensure_loaded()
+
+
+def test_parse_warning_uses_configured_source_name(tmp_path, caplog):
+    path = tmp_path / "chinese.json.gz"
+    write_data(
+        path,
+        entries={"坏": {"char": "坏", "readings": [], "definitions": ["bad"]}},
+    )
+    dictionary = UnihanDictionary(data_path=path, source_name="汉语拼音辞典")
+
+    with caplog.at_level(logging.WARNING, logger="mobian.unihan"):
+        dictionary.ensure_loaded()
+
+    assert "汉语拼音辞典" in caplog.text
+    assert "Unihan" not in caplog.text

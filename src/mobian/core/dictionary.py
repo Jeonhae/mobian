@@ -120,12 +120,15 @@ class DictionaryRegistry:
 
 
 def _with_chinese_definition_provenance(entry: DictionaryEntry) -> DictionaryEntry:
+    language = entry.definition_language
+    if language == "en":
+        language = "zh"
     return replace(
         entry,
         definition_source=entry.source,
         definition_source_version=entry.source_version,
         definition_source_license=entry.source_license,
-        definition_language="zh",
+        definition_language=language,
     )
 
 
