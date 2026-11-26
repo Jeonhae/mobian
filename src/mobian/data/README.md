@@ -1,10 +1,16 @@
-# Unihan 内置数据
+# 内置字库数据
+
+本目录随程序分发两套离线字库快照：Unihan（读音、总笔画、结构）与汉语拼音辞典
+（中文释义）。运行时都通过 `importlib.resources` 读取，不需要网络，也不会访问
+GitHub。
+
+## Unihan
 
 `unihan.json.gz` 是 mobian 离线查询生僻字时使用的权威字库快照，由 Unicode 官方
 Unihan 数据生成。运行时由 `mobian.infra.unihan.UnihanDictionary` 通过
 `importlib.resources` 读取，不需要网络。
 
-## 数据来源
+### 数据来源
 
 | 项目 | 值 |
 |---|---|
@@ -24,7 +30,7 @@ V3 约束；使用、复制或分发该数据时请遵守许可证条款。完�
 `src/mobian/data/LICENSE-Unicode.txt`，PyInstaller 构建通过 `--collect-data mobian`
 一并收集 `src/mobian/data` 下的数据文件。
 
-## 字段映射
+### 字段映射
 
 构建脚本从 Unihan 压缩包中的 `Unihan_Readings.txt` 和
 `Unihan_IRGSources.txt` 读取以下字段：
@@ -60,7 +66,7 @@ V3 约束；使用、复制或分发该数据时请遵守许可证条款。完�
 }
 ```
 
-## 重新生成
+### 重新生成
 
 1. 下载固定版本的官方压缩包：
 
@@ -88,3 +94,88 @@ V3 约束；使用、复制或分发该数据时请遵守许可证条款。完�
 `meta.source_version`，然后重新生成并提交 `unihan.json.gz`。构建过程会跳过
 格式错误的行并输出 warning；缺少 `kMandarin` 读音的记录（包括仅有释义的记录）
 不会写入数据文件。
+
+## 汉语拼音辞典
+
+`chinese_dictionary.json.gz` 提供中文释义，数据来自社区项目
+[`mapull/chinese-dictionary`](https://github.com/mapull/chinese-dictionary)（汉语拼音
+辞典）。本仓库只导入其中的单字数据，不使用 `word.json` 或 `idiom.json`。数据未经
+严格校勘，仅供参考；释义准确性以原始项目为准。
+
+### 数据来源
+
+| 项目 | 值 |
+|---|---|
+| 数据源 | 汉语拼音辞典（mapull/chinese-dictionary） |
+| 版本 | 2021 |
+| 来源 URL | https://github.com/mapull/chinese-dictionary |
+| 许可证 | MIT |
+| 许可证链接 | https://github.com/mapull/chinese-dictionary/blob/master/LICENSE |
+| 许可证文本 | `src/mobian/data/LICENSE-chinese-dictionary.txt` |
+| 生成文件 | `src/mobian/data/chinese_dictionary.json.gz` |
+
+源文件是“一行一个 JSON 对象、行尾逗号”的 JSONL 变体。`char_base.json` 共 21,056
+条，`char_detail.json` 共 21,041 条；`char_detail` 中有 4,820 条只有
+`simplified`/`modern`/`same`/`variant` 而没有 `content`，按释义缺失处理并跳过。
+最终收录 16,221 条。每条记录至少有一条读音和一条中文释义。数据文件受 MIT 许可证
+约束；使用、复制或分发时请遵守 `LICENSE-chinese-dictionary.txt` 中的条款。
+
+### 字段映射
+
+| 源字段 | JSON 字段 | 说明 |
+|---|---|---|
+| `char_base.char` | `char` / 条目键 | 单个码位汉字；空字符或多码位字符跳过 |
+| `char_base.pinyin` | `readings` | 去重后的拼音列表；缺失或为空的记录跳过 |
+| `char_base.strokes` | `total_strokes` | 总笔画数（正整数）；无效值跳过 |
+| `char_detail.pronunciations[].explanations[].content` | `definitions` | 每条转为 `"{pinyin}：{content}"`，按字符串去重；无 `content` 的释义不计入 |
+
+只有 `simplified`/`modern` 等字段而没有 `content` 的条目不算释义；没有释义的字符
+不会写入数据文件。
+
+输出结构：
+
+```json
+{
+  "meta": {
+    "source": "汉语拼音辞典",
+    "source_version": "2021",
+    "source_url": "https://github.com/mapull/chinese-dictionary",
+    "license": "MIT",
+    "license_url": "https://github.com/mapull/chinese-dictionary/blob/master/LICENSE",
+    "generated_at": "YYYY-MM-DDTHH:MM:SSZ"
+  },
+  "entries": {
+    "车": {
+      "char": "车",
+      "readings": ["chē", "jū"],
+      "definitions": ["chē：...", "jū：..."],
+      "total_strokes": 4
+    }
+  }
+}
+```
+
+### 重新生成
+
+1. 获取固定版本的 `mapull/chinese-dictionary` 本地副本，保留
+   `character/char_base.json` 与 `character/char_detail.json`。
+
+2. 运行构建脚本（使用项目环境，避免 `uv sync` 改动）：
+
+   ```powershell
+   uv run --no-sync python scripts/build_chinese_dictionary_data.py `
+     --input-dir "C:\path\to\chinese-dictionary" `
+     --output src/mobian/data/chinese_dictionary.json.gz `
+     --source-version "2021" `
+     --source-url "https://github.com/mapull/chinese-dictionary"
+   ```
+
+3. 运行转换测试：
+
+   ```powershell
+   uv run --no-sync pytest tests/scripts/test_build_chinese_dictionary_data.py -q
+   ```
+
+升级数据版本时，必须同时更新本 README 中的版本、来源 URL、生成命令和
+`meta.source_version`，然后重新生成并提交 `chinese_dictionary.json.gz`。构建过程
+会跳过格式错误的行并输出 warning。
