@@ -75,7 +75,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         local_recognizer = None
     unihan = _load_dictionary(UnihanDictionary())
     chinese = _load_dictionary(
-        UnihanDictionary(resource_name=CHINESE_DICTIONARY_RESOURCE)
+        UnihanDictionary(
+            resource_name=CHINESE_DICTIONARY_RESOURCE,
+            definition_language="zh",
+        )
     )
     dictionary_warnings: list[str] = []
     dictionary: DictionaryRegistry | None

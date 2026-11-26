@@ -177,6 +177,33 @@ def test_meta_source_override_propagates(tmp_path):
     assert entry.source_version == "v2"
 
 
+def test_loader_sets_configured_definition_language(tmp_path):
+    path = tmp_path / "chinese.json.gz"
+    write_data(
+        path,
+        meta={
+            "source": "汉语拼音辞典",
+            "source_version": "2021",
+            "license": "MIT",
+        },
+        entries={
+            "字": {
+                "char": "字",
+                "readings": ["zì"],
+                "definitions": ["zì：文字。"],
+            }
+        },
+    )
+
+    entry = UnihanDictionary(
+        data_path=path, definition_language="zh"
+    ).lookup("字")
+
+    assert entry is not None
+    assert entry.definition_language == "zh"
+    assert entry.source == "汉语拼音辞典"
+
+
 def test_unihan_loader_reads_source_license(tmp_path):
     path = tmp_path / "unihan.json.gz"
     write_data(

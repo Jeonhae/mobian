@@ -457,6 +457,24 @@ def test_registry_falls_back_to_primary_english_definitions():
     assert result.definition_language == "en"
 
 
+def test_registry_keeps_primary_chinese_definition_language():
+    registry = DictionaryRegistry(
+        FakeDictionary(make_chinese_entry(definition_language="zh"))
+    )
+
+    result = registry.lookup("字")
+
+    assert result is not None
+    assert result.definitions == ("zì：文字。",)
+    assert result.source == "汉语拼音辞典"
+    assert result.source_version == "2021"
+    assert result.source_license == "MIT"
+    assert result.definition_source == "汉语拼音辞典"
+    assert result.definition_source_version == "2021"
+    assert result.definition_source_license == "MIT"
+    assert result.definition_language == "zh"
+
+
 def test_registry_uses_secondary_when_primary_has_no_entry():
     primary = FakeDictionary(None)
     secondary = FakeDictionary(make_chinese_entry())

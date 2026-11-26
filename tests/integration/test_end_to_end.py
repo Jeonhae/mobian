@@ -501,6 +501,44 @@ def test_local_dictionary_english_fallback_without_model():
     assert client.calls == []
 
 
+def test_only_chinese_primary_keeps_chinese_definition_language_and_label(qtbot):
+    from mobian.ui.result_panel import ResultPanel
+
+    chinese = UnihanDictionary(
+        resource_name="data/chinese_dictionary.json.gz",
+        definition_language="zh",
+    )
+    client = NoExplanationClient()
+    service = LookupService(
+        client,
+        prepare=lambda p: p,
+        dictionary=DictionaryRegistry(chinese),
+    )
+
+    item = service.lookup_confirmed("车")
+
+    assert item.ok()
+    assert item.source == "local-dictionary"
+    assert item.explanation is None
+    authoritative = item.authoritative
+    assert authoritative is not None
+    assert authoritative.source == "汉语拼音辞典"
+    assert authoritative.source_version == "2021"
+    assert authoritative.source_license == "MIT"
+    assert authoritative.definition_source == "汉语拼音辞典"
+    assert authoritative.definition_source_version == "2021"
+    assert authoritative.definition_source_license == "MIT"
+    assert authoritative.definition_language == "zh"
+
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([item])
+    definition_text = panel._cards[0].fact_labels["字库释义"].text()
+    assert definition_text.startswith("字库释义（汉语拼音辞典）：")
+    assert "英文" not in definition_text
+    assert client.calls == []
+
+
 def test_dictionary_cards_label_chinese_and_english_definition_sources(qtbot):
     from mobian.ui.result_panel import ResultPanel
 

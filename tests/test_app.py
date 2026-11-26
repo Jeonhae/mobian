@@ -41,8 +41,11 @@ def _install_fakes(monkeypatch, captured):
         pass
 
     class FakeDictionary:
-        def __init__(self, *args, resource_name=None, **kwargs):
+        def __init__(
+            self, *args, resource_name=None, definition_language=None, **kwargs
+        ):
             self.resource_name = resource_name
+            self.definition_language = definition_language
             captured.setdefault("dictionaries", []).append(self)
 
         def ensure_loaded(self):
@@ -128,7 +131,9 @@ def test_main_injects_local_lookup(monkeypatch):
     )
     unihan, chinese = captured["dictionaries"]
     assert unihan.resource_name is None
+    assert unihan.definition_language is None
     assert chinese.resource_name == app.CHINESE_DICTIONARY_RESOURCE
+    assert chinese.definition_language == "zh"
     assert captured["registry"].primary is unihan
     assert captured["registry"].secondaries == (chinese,)
     assert captured["dictionary_loaded"] is True
@@ -170,8 +175,11 @@ def test_main_continues_with_chinese_dictionary_when_unihan_missing(monkeypatch)
     _install_fakes(monkeypatch, captured)
 
     class MissingUnihan:
-        def __init__(self, *args, resource_name=None, **kwargs):
+        def __init__(
+            self, *args, resource_name=None, definition_language=None, **kwargs
+        ):
             self.resource_name = resource_name
+            self.definition_language = definition_language
 
         def ensure_loaded(self):
             if self.resource_name is None:
@@ -182,6 +190,7 @@ def test_main_continues_with_chinese_dictionary_when_unihan_missing(monkeypatch)
     assert app.main([]) == 0
     registry = captured["registry"]
     assert registry.primary.resource_name == app.CHINESE_DICTIONARY_RESOURCE
+    assert registry.primary.definition_language == "zh"
     assert registry.secondaries == ()
     assert captured["lookup"].dictionary is registry
     assert "Unihan 字库不可用" in captured["message"]

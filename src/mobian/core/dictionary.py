@@ -97,7 +97,7 @@ class DictionaryRegistry:
                 definition_source=primary_entry.source,
                 definition_source_version=primary_entry.source_version,
                 definition_source_license=primary_entry.source_license,
-                definition_language="en",
+                definition_language=primary_entry.definition_language,
             )
 
         if definition_entry is not None:

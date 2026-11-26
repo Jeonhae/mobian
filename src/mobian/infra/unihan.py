@@ -20,11 +20,13 @@ class UnihanDictionary:
         self,
         data_path: Path | None = None,
         resource_name: str | None = None,
+        definition_language: str = "en",
     ) -> None:
         self._data_path = data_path
         self._resource_name = (
             _DEFAULT_DATA_RESOURCE if resource_name is None else resource_name
         )
+        self._definition_language = definition_language
         self._entries: dict[str, DictionaryEntry] | None = None
 
     def ensure_loaded(self) -> None:
@@ -88,6 +90,7 @@ class UnihanDictionary:
                 source=source,
                 source_version=source_version,
                 source_license=source_license,
+                definition_language=self._definition_language,
             )
             if entry is not None:
                 entries[entry.char] = entry
@@ -101,6 +104,7 @@ class UnihanDictionary:
         source: str,
         source_version: str,
         source_license: str,
+        definition_language: str,
     ) -> DictionaryEntry | None:
         if not isinstance(key, str) or len(key) != 1:
             _LOGGER.warning("跳过无效的 Unihan 记录键：%r", key)
@@ -137,6 +141,7 @@ class UnihanDictionary:
                 source=source,
                 source_version=source_version,
                 source_license=source_license,
+                definition_language=definition_language,
             )
         except ValueError as exc:
             _LOGGER.warning("跳过无效的 Unihan 记录 %r：%s", char, exc)
