@@ -1466,7 +1466,9 @@ def test_on_items_notebook_read_failure_shows_results_and_warning(qtbot):
 
     assert len(window.result_panel._cards) == 1
     assert window.result_panel._cards[0].favorite_button.text() == "☆"
-    assert "读取生词本失败" in window.statusBar().currentMessage()
+    status = window.statusBar().currentMessage()
+    assert "完成 1 个字" in status
+    assert "读取生词本失败" in status
 
 
 def test_replace_item_preserves_favorite_state_without_saving(qtbot):

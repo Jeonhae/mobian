@@ -438,18 +438,19 @@ class MainWindow(QMainWindow):
         if failed:
             succeeded = len(items) - len(failed)
             if succeeded:
-                self.statusBar().showMessage(f"完成 {succeeded} 个字，{len(failed)} 个失败")
+                status = f"完成 {succeeded} 个字，{len(failed)} 个失败"
             else:
                 message = getattr(failed[0].error, "message", None) or "查询失败"
-                self.statusBar().showMessage(f"查询失败：{message}")
+                status = f"查询失败：{message}"
         else:
             warnings = [item.warning for item in items if item.warning]
             if warnings:
-                self.statusBar().showMessage(warnings[0])
+                status = warnings[0]
             else:
-                self.statusBar().showMessage(f"完成 {len(items)} 个字")
+                status = f"完成 {len(items)} 个字"
         if favorite_warning:
-            self.statusBar().showMessage(f"{favorite_warning}；结果仍可查看")
+            status = f"{status}；{favorite_warning}；结果仍可查看"
+        self.statusBar().showMessage(status)
 
     def _on_item_replaced(self, index: int, items: list[LookupItem], message: str) -> None:
         if not items or not 0 <= index < len(self._items):
