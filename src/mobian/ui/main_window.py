@@ -61,6 +61,7 @@ class MainWindow(QMainWindow):
         self._query_mode = "single"
         self._multi_failed_png: bytes | None = None
         self._candidates: list[Candidate] = []
+        self._favorite_chars: set[str] = set()
         self._model_pending = False
         self.setWindowTitle("mobian 生僻字查询")
         self.resize(900, 700)
@@ -88,7 +89,8 @@ class MainWindow(QMainWindow):
         self._sync_model_availability()
 
         self.result_panel = ResultPanel()
-        self.result_panel.saveRequested.connect(self._on_save)
+        self.result_panel.favoriteRequested.connect(self._on_favorite)
+        self.result_panel.unfavoriteRequested.connect(self._on_unfavorite)
         self.result_panel.relookupRequested.connect(self._on_relookup)
         self.result_panel.retryRequested.connect(self._on_retry)
         self.notebook_view = NotebookView(notebook_service)
@@ -415,9 +417,23 @@ class MainWindow(QMainWindow):
         if self._multi_failed_png is not None and self.settings_service.is_configured():
             self.model_fallback_button.setEnabled(True)
 
+    def _load_favorite_chars(self) -> tuple[set[str], str | None]:
+        try:
+            rows = self.notebook_service.list_rows()
+        except Exception as exc:
+            return set(), f"读取生词本失败：{exc}"
+        favorite_chars: set[str] = set()
+        for row in rows:
+            try:
+                favorite_chars.add(normalize_char(str(row.get("字", ""))))
+            except ModelOutputError:
+                continue
+        return favorite_chars, None
+
     def _on_items(self, items: list[LookupItem]) -> None:
         self._items = items
-        self.result_panel.set_items(items)
+        self._favorite_chars, favorite_warning = self._load_favorite_chars()
+        self.result_panel.set_items(items, favorite_chars=self._favorite_chars)
         failed = [item for item in items if not item.ok()]
         if failed:
             succeeded = len(items) - len(failed)
@@ -426,12 +442,14 @@ class MainWindow(QMainWindow):
             else:
                 message = getattr(failed[0].error, "message", None) or "查询失败"
                 self.statusBar().showMessage(f"查询失败：{message}")
-            return
-        warnings = [item.warning for item in items if item.warning]
-        if warnings:
-            self.statusBar().showMessage(warnings[0])
-            return
-        self.statusBar().showMessage(f"完成 {len(items)} 个字")
+        else:
+            warnings = [item.warning for item in items if item.warning]
+            if warnings:
+                self.statusBar().showMessage(warnings[0])
+            else:
+                self.statusBar().showMessage(f"完成 {len(items)} 个字")
+        if favorite_warning:
+            self.statusBar().showMessage(f"{favorite_warning}；结果仍可查看")
 
     def _on_item_replaced(self, index: int, items: list[LookupItem], message: str) -> None:
         if not items or not 0 <= index < len(self._items):
@@ -486,20 +504,45 @@ class MainWindow(QMainWindow):
         self.candidate_panel.set_model_pending(False)
         self._sync_model_availability()
 
-    def _on_save(self, rows: list[dict[str, str]]) -> None:
+    def _on_favorite(self, index: int, row: dict[str, str]) -> None:
         try:
-            normalized = [
-                {**row, "字": normalize_char(str(row.get("字", "")))} for row in rows
-            ]
+            char = normalize_char(str(row.get("字", "")))
         except ModelOutputError as exc:
-            QMessageBox.warning(self, "保存失败", exc.message)
+            QMessageBox.warning(self, "收藏失败", exc.message)
+            return
+        normalized = {**row, "字": char}
+        try:
+            self.notebook_service.save_rows([normalized])
+        except Exception as exc:
+            QMessageBox.warning(self, "收藏失败", str(exc))
+            return
+        self._favorite_chars.add(char)
+        self.result_panel.set_favorite_chars(self._favorite_chars)
+        self.notebook_view.refresh()
+        self.statusBar().showMessage(f"已收藏「{char}」")
+
+    def _on_unfavorite(self, index: int, char: str) -> None:
+        try:
+            char = normalize_char(char)
+        except ModelOutputError as exc:
+            QMessageBox.warning(self, "取消收藏失败", exc.message)
+            return
+        answer = QMessageBox.question(
+            self,
+            "取消收藏",
+            f"从生词本移除「{char}」？",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
             return
         try:
-            self.notebook_service.save_rows(normalized)
-            self.notebook_view.refresh()
-            self.statusBar().showMessage("已保存到生词本")
+            self.notebook_service.remove_char(char)
         except Exception as exc:
-            QMessageBox.warning(self, "保存失败", str(exc))
+            QMessageBox.warning(self, "取消收藏失败", str(exc))
+            return
+        self._favorite_chars.discard(char)
+        self.result_panel.set_favorite_chars(self._favorite_chars)
+        self.notebook_view.refresh()
+        self.statusBar().showMessage(f"已取消收藏「{char}」")
 
     def _on_relookup(self, index: int, char: str) -> None:
         try:

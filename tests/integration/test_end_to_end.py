@@ -766,3 +766,50 @@ def test_multi_with_model_uses_content_cropped_segments_in_order():
     prepared = [_request_image(request) for request in requests]
     assert all(image.getextrema()[0] < 200 for image in prepared)
     assert prepared[0].height > prepared[1].height
+
+
+class _FavoriteWindowSettings:
+    def is_configured(self) -> bool:
+        return False
+
+
+class _FavoriteWindowLookup:
+    pass
+
+
+def test_favorite_star_persists_across_requery_with_real_notebook(qtbot, tmp_path: Path):
+    from mobian.core.models import RareCharEntry, Reading
+    from mobian.services.lookup_service import LookupItem
+    from mobian.ui.main_window import MainWindow
+
+    notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
+    window = MainWindow(
+        _FavoriteWindowSettings(), _FavoriteWindowLookup(), notebook
+    )
+    qtbot.addWidget(window)
+    window.show()
+
+    item = LookupItem(
+        entry=RareCharEntry(
+            "龘", [Reading("dá", [], ["龙飞之貌"])], updated_at="t"
+        ),
+        error=None,
+        source_png=b"png",
+    )
+
+    window._on_items([item])
+    card = window.result_panel._cards[0]
+    assert card.favorite_button.text() == "☆"
+
+    card.favorite_button.click()
+
+    assert card.favorite_button.text() == "★"
+    rows = notebook.list_rows()
+    assert len(rows) == 1
+    assert rows[0]["字"] == "龘"
+
+    window._on_items([item])
+
+    assert window.result_panel._cards[0].favorite_button.text() == "★"
+    assert [row["字"] for row in notebook.list_rows()] == ["龘"]
+

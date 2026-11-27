@@ -18,7 +18,7 @@ from mobian.core.recognition import (
     RecognitionGroup,
     RecognitionPlan,
 )
-from mobian.infra.tsv_repository import TSVRepository
+from mobian.infra.tsv_repository import NotebookFormatError, TSVRepository
 from mobian.services.lookup_service import (
     MODEL_RECOGNITION_WARNING,
     MULTI_CANDIDATE_WARNING,
@@ -146,16 +146,41 @@ class FakeLookup(SinglePlanFake):
 
 
 class FakeNotebook:
-    def __init__(self):
+    def __init__(
+        self,
+        rows=None,
+        *,
+        fail_on_list=False,
+        fail_on_save=False,
+        fail_on_remove=False,
+    ):
         self.saved = None
+        self.removed = []
+        self.rows = [dict(row) for row in rows or []]
+        self.fail_on_list = fail_on_list
+        self.fail_on_save = fail_on_save
+        self.fail_on_remove = fail_on_remove
         self.list_calls = 0
 
     def save_rows(self, rows):
+        if self.fail_on_save:
+            raise OSError("保存失败")
         self.saved = rows
+        for row in rows:
+            self.rows = [item for item in self.rows if item.get("字") != row.get("字")]
+            self.rows.append(dict(row))
 
     def list_rows(self):
         self.list_calls += 1
-        return []
+        if self.fail_on_list:
+            raise NotebookFormatError("生词本表头与固定列不一致")
+        return [dict(row) for row in self.rows]
+
+    def remove_char(self, char):
+        if self.fail_on_remove:
+            raise OSError("删除失败")
+        self.removed.append(char)
+        self.rows = [row for row in self.rows if row.get("字") != char]
 
 
 def make_window(qtbot, lookup=None, notebook=None):
@@ -1168,7 +1193,7 @@ def test_rebuild_updates_notebook_path(qtbot, tmp_path):
     qtbot.addWidget(window)
 
     window._rebuild_lookup()
-    window._on_save([{"字": "甲"}])
+    window._on_favorite(0, {"字": "甲"})
 
     assert (tmp_path / "new.tsv").exists()
     assert not (tmp_path / "old.tsv").exists()
@@ -1223,7 +1248,7 @@ def test_facts_card_correction_relookup_saves_corrected_char(qtbot):
     assert window.result_panel._items[0].entry.char == "甲"
     assert window.result_panel._cards[0].fact_labels["字"].text() == "甲"
 
-    window._on_save(window.result_panel.edited_rows())
+    window.result_panel._cards[0].favorite_button.click()
     assert notebook.saved[0]["字"] == "甲"
 
 
@@ -1274,35 +1299,186 @@ def test_relookup_accepts_non_bmp_char(qtbot):
     qtbot.waitUntil(lambda: window._items[0].entry.char == "𠀀", timeout=2000)
 
 
-def test_save_rejects_empty_char(qtbot, monkeypatch):
+def test_favorite_handler_rejects_empty_char(qtbot, monkeypatch):
     warnings = capture_warnings(monkeypatch)
     notebook = FakeNotebook()
     window = make_window(qtbot, notebook=notebook)
 
-    window._on_save([{"字": ""}])
+    window._on_favorite(0, {"字": ""})
 
     assert notebook.saved is None
     assert warnings and "恰好是一个字" in warnings[0][2]
 
 
-def test_save_rejects_multi_character_char(qtbot, monkeypatch):
+def test_favorite_handler_rejects_multi_character_char(qtbot, monkeypatch):
     warnings = capture_warnings(monkeypatch)
     notebook = FakeNotebook()
     window = make_window(qtbot, notebook=notebook)
 
-    window._on_save([{"字": "甲乙"}])
+    window._on_favorite(0, {"字": "甲乙"})
 
     assert notebook.saved is None
     assert warnings and "恰好是一个字" in warnings[0][2]
 
 
-def test_save_accepts_non_bmp_char(qtbot):
+def test_favorite_handler_accepts_non_bmp_char(qtbot):
     notebook = FakeNotebook()
     window = make_window(qtbot, notebook=notebook)
+    window._on_items([make_item("𠀀")])
 
-    window._on_save([{"字": "𠀀"}])
+    window._on_favorite(0, {"字": "𠀀"})
 
     assert notebook.saved[0]["字"] == "𠀀"
+    assert window.result_panel._cards[0].favorite_button.text() == "★"
+
+
+def test_saved_char_shows_filled_star_and_unsaved_shows_hollow(qtbot):
+    notebook = FakeNotebook(rows=[{"字": "甲", "拼音": "jiǎ", "现代义项": "义"}])
+    window = make_window(qtbot, notebook=notebook)
+
+    window._on_items([make_item("甲"), make_item("乙")])
+
+    assert window.result_panel._cards[0].favorite_button.text() == "★"
+    assert window.result_panel._cards[1].favorite_button.text() == "☆"
+
+
+def test_clicking_hollow_star_saves_one_row_and_syncs_same_char_cards(qtbot):
+    notebook = FakeNotebook()
+    window = make_window(qtbot, notebook=notebook)
+    window._on_items([make_item("甲"), make_item("甲")])
+    before_refresh = notebook.list_calls
+
+    window.result_panel._cards[0].favorite_button.click()
+
+    assert notebook.saved is not None
+    assert len(notebook.saved) == 1
+    assert notebook.saved[0]["字"] == "甲"
+    assert [card.favorite_button.text() for card in window.result_panel._cards] == [
+        "★",
+        "★",
+    ]
+    assert notebook.list_calls > before_refresh
+    assert window.statusBar().currentMessage() == "已收藏「甲」"
+
+
+def test_unfavorite_confirm_yes_removes_row_and_clears_star(qtbot, monkeypatch):
+    notebook = FakeNotebook(rows=[{"字": "甲", "拼音": "jiǎ", "现代义项": "义"}])
+    window = make_window(qtbot, notebook=notebook)
+    window._on_items([make_item("甲")])
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes
+    )
+
+    window.result_panel._cards[0].favorite_button.click()
+
+    assert notebook.removed == ["甲"]
+    assert notebook.rows == []
+    assert window.result_panel._cards[0].favorite_button.text() == "☆"
+    assert window.statusBar().currentMessage() == "已取消收藏「甲」"
+
+
+def test_unfavorite_confirm_no_keeps_row_and_star(qtbot, monkeypatch):
+    notebook = FakeNotebook(rows=[{"字": "甲", "拼音": "jiǎ", "现代义项": "义"}])
+    window = make_window(qtbot, notebook=notebook)
+    window._on_items([make_item("甲")])
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.No
+    )
+
+    window.result_panel._cards[0].favorite_button.click()
+
+    assert notebook.removed == []
+    assert notebook.rows == [{"字": "甲", "拼音": "jiǎ", "现代义项": "义"}]
+    assert window.result_panel._cards[0].favorite_button.text() == "★"
+
+
+def test_favorite_save_failure_keeps_hollow_star_and_shows_error(qtbot, monkeypatch):
+    warnings = capture_warnings(monkeypatch)
+    notebook = FakeNotebook(fail_on_save=True)
+    window = make_window(qtbot, notebook=notebook)
+    window._on_items([make_item("甲")])
+
+    window.result_panel._cards[0].favorite_button.click()
+
+    assert notebook.saved is None
+    assert window.result_panel._cards[0].favorite_button.text() == "☆"
+    assert warnings and warnings[0][1] == "收藏失败"
+    assert "保存失败" in warnings[0][2]
+
+
+def test_unfavorite_delete_failure_keeps_filled_star_and_shows_error(
+    qtbot, monkeypatch
+):
+    warnings = capture_warnings(monkeypatch)
+    notebook = FakeNotebook(
+        rows=[{"字": "甲", "拼音": "jiǎ", "现代义项": "义"}], fail_on_remove=True
+    )
+    window = make_window(qtbot, notebook=notebook)
+    window._on_items([make_item("甲")])
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes
+    )
+
+    window.result_panel._cards[0].favorite_button.click()
+
+    assert notebook.removed == []
+    assert window.result_panel._cards[0].favorite_button.text() == "★"
+    assert warnings and warnings[0][1] == "取消收藏失败"
+    assert "删除失败" in warnings[0][2]
+
+
+def test_edited_local_char_updates_star_and_favorite_uses_normalized_char(qtbot):
+    notebook = FakeNotebook()
+    window = make_window(qtbot, notebook=notebook)
+    local_item = LookupItem(
+        entry=None, error=None, source_png=b"", source="local", row=dict(LOCAL_ROW)
+    )
+    window._on_items([local_item])
+    card = window.result_panel._cards[0]
+
+    card.fields["字"].setText(" 乙 ")
+    assert card.favorite_button.text() == "☆"
+
+    card.favorite_button.click()
+
+    assert notebook.saved[0]["字"] == "乙"
+    assert card.favorite_button.text() == "★"
+
+
+def test_edited_local_char_to_saved_char_fills_star(qtbot):
+    notebook = FakeNotebook(rows=[{"字": "乙", "拼音": "", "现代义项": ""}])
+    window = make_window(qtbot, notebook=notebook)
+    local_item = LookupItem(
+        entry=None, error=None, source_png=b"", source="local", row=dict(LOCAL_ROW)
+    )
+    window._on_items([local_item])
+
+    window.result_panel._cards[0].fields["字"].setText(" 乙 ")
+
+    assert window.result_panel._cards[0].favorite_button.text() == "★"
+
+
+def test_on_items_notebook_read_failure_shows_results_and_warning(qtbot):
+    notebook = FakeNotebook(fail_on_list=True)
+    window = make_window(qtbot, notebook=notebook)
+
+    window._on_items([make_item("甲")])
+
+    assert len(window.result_panel._cards) == 1
+    assert window.result_panel._cards[0].favorite_button.text() == "☆"
+    assert "读取生词本失败" in window.statusBar().currentMessage()
+
+
+def test_replace_item_preserves_favorite_state_without_saving(qtbot):
+    notebook = FakeNotebook(rows=[{"字": "甲", "拼音": "jiǎ", "现代义项": "义"}])
+    window = make_window(qtbot, notebook=notebook)
+    window._on_items([make_item("甲")])
+    assert window.result_panel._cards[0].favorite_button.text() == "★"
+
+    window._on_item_replaced(0, [make_item("甲")], "已重查")
+
+    assert window.result_panel._cards[0].favorite_button.text() == "★"
+    assert notebook.saved is None
 
 
 class FakeRecognition(SinglePlanFake):
