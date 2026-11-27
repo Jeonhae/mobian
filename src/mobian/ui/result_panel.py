@@ -360,7 +360,6 @@ def _field_text(field: QLineEdit | QPlainTextEdit) -> str:
 class ResultPanel(QWidget):
     favoriteRequested = Signal(int, object)
     unfavoriteRequested = Signal(int, str)
-    relookupRequested = Signal(int, str)
     retryRequested = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:

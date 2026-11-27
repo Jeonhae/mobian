@@ -4,7 +4,11 @@ from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mobian.core.dictionary import DictionaryEntry
-from mobian.core.errors import LocalMultiRecognitionError, UserFacingError
+from mobian.core.errors import (
+    LocalDictionaryMiss,
+    LocalMultiRecognitionError,
+    UserFacingError,
+)
 from mobian.core.models import (
     TSV_HEADER,
     Candidate,
@@ -18,10 +22,12 @@ from mobian.core.recognition import (
     RecognitionMode,
     RecognitionPlan,
 )
+from mobian.infra.image_renderer import StrokeSegmentationResult
 from mobian.infra.tsv_repository import NotebookFormatError, TSVRepository
 from mobian.services.lookup_service import (
     MULTI_CANDIDATE_WARNING,
     LookupItem,
+    LookupService,
     TooManySegmentsError,
 )
 from mobian.services.notebook_service import NotebookService
@@ -610,6 +616,60 @@ def test_multi_auto_looks_up_first_candidate_per_group(qtbot):
     assert window.result_panel._cards[0].fields["字"].text() == "甲"
 
 
+class FirstCandidateMissLookup(FakeLookup):
+    def lookup_confirmed(self, char, source_png=None):
+        self.confirmed_chars.append(char)
+        if char == "龘":
+            return LookupItem(
+                entry=None,
+                error=LocalDictionaryMiss(),
+                source_png=source_png,
+                source=None,
+                confirmed_char=char,
+            )
+        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+        return LookupItem(
+            entry=entry,
+            error=None,
+            source_png=source_png,
+            source="local-dictionary",
+            confirmed_char=char,
+        )
+
+
+def test_first_candidate_miss_does_not_try_second_candidate(qtbot):
+    lookup = FirstCandidateMissLookup()
+    window = make_window(qtbot, lookup)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    wait_idle(qtbot, window)
+    assert len(_candidates(window)) == 2
+    assert lookup.confirmed_chars == ["龘"]
+    item = window.result_panel.item_at(0)
+    assert isinstance(item.error, LocalDictionaryMiss)
+
+
+def test_single_missing_recognizer_keeps_manual_input(qtbot):
+    service = LookupService(local_recognizer=None)
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: window.candidate_panel.group_count == 1, timeout=2000)
+    assert _candidates(window) == []
+    assert window.result_panel._states[0].status is GroupStatus.EMPTY
+
+    window.candidate_panel.manual_input.setText("甲")
+    window.candidate_panel.manual_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    assert window.result_panel.item_at(0).confirmed_char == "甲"
+
+
 class ControlledGroupService(FakeGroupService):
     def __init__(self):
         super().__init__()
@@ -1155,6 +1215,7 @@ def test_notebook_refreshes_on_startup_and_tab_change(qtbot):
 def test_window_has_no_relookup_handler(qtbot):
     window = make_window(qtbot)
     assert not hasattr(window, "_on_relookup")
+    assert not hasattr(window.result_panel, "relookupRequested")
 
 
 def test_favorite_handler_rejects_empty_char(qtbot, monkeypatch):
@@ -1532,7 +1593,12 @@ def test_group_recognition_worker_returns_all_groups(qtbot):
     assert service.lookup_calls == 0
 
 
-def test_group_recognition_worker_emits_empty_groups_when_no_plan(qtbot):
+class _LocalInk:
+    def recognize(self, strokes, *, max_candidates=3):
+        return [Candidate("甲", 1.0, source="local")]
+
+
+def test_group_recognition_worker_single_no_plan_emits_empty_group(qtbot):
     class NoPlan:
         def build_recognition_plan(self, mode, png, strokes, canvas_size):
             return None
@@ -1544,7 +1610,93 @@ def test_group_recognition_worker_emits_empty_groups_when_no_plan(qtbot):
     with qtbot.waitSignal(worker.groupsReady, timeout=2000) as blocker:
         worker.start()
 
-    assert blocker.args[0] == []
+    groups = blocker.args[0]
+    assert len(groups) == 1
+    assert groups[0].candidates == ()
+    assert groups[0].group.source_png == b"png"
+
+
+def test_group_recognition_worker_missing_recognizer_multi_is_batch_error(qtbot):
+    service = LookupService(local_recognizer=None)
+    worker = GroupRecognitionWorker(
+        service,
+        RecognitionMode.MULTI,
+        b"png",
+        strokes=[[(1.0, 1.0, 0.5)]],
+        canvas_size=(200, 100),
+    )
+    failures = []
+    worker.failed.connect(failures.append)
+
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+
+    assert isinstance(failures[0], LocalMultiRecognitionError)
+
+
+def test_group_recognition_worker_missing_recognizer_single_keeps_manual(qtbot):
+    service = LookupService(local_recognizer=None)
+    worker = GroupRecognitionWorker(
+        service,
+        RecognitionMode.SINGLE,
+        b"png",
+        strokes=[[(1.0, 1.0, 0.5)]],
+    )
+
+    with qtbot.waitSignal(worker.groupsReady, timeout=2000) as blocker:
+        worker.start()
+
+    groups = blocker.args[0]
+    assert len(groups) == 1
+    assert groups[0].candidates == ()
+    assert groups[0].group.source_png == b"png"
+
+
+def test_group_recognition_worker_raising_segmenter_multi_is_batch_error(qtbot):
+    def raising_segmenter(strokes, size, *, max_segments=12):
+        raise RuntimeError("segmentation failed")
+
+    service = LookupService(
+        local_recognizer=_LocalInk(),
+        stroke_segmenter=raising_segmenter,
+    )
+    worker = GroupRecognitionWorker(
+        service,
+        RecognitionMode.MULTI,
+        b"png",
+        strokes=[[(1.0, 1.0, 0.5)]],
+        canvas_size=(200, 100),
+    )
+    failures = []
+    worker.failed.connect(failures.append)
+
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+
+    assert isinstance(failures[0], LocalMultiRecognitionError)
+
+
+def test_group_recognition_worker_zero_segments_multi_is_batch_error(qtbot):
+    service = LookupService(
+        local_recognizer=_LocalInk(),
+        stroke_segmenter=lambda strokes, size, *, max_segments=12: StrokeSegmentationResult(
+            [], excessive=False
+        ),
+    )
+    worker = GroupRecognitionWorker(
+        service,
+        RecognitionMode.MULTI,
+        b"png",
+        strokes=[[(1.0, 1.0, 0.5)]],
+        canvas_size=(200, 100),
+    )
+    failures = []
+    worker.failed.connect(failures.append)
+
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+
+    assert isinstance(failures[0], LocalMultiRecognitionError)
 
 
 def test_group_recognition_worker_reports_local_failure(qtbot):

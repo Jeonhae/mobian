@@ -522,6 +522,7 @@ def test_panel_has_no_request_relookup(qtbot):
     qtbot.addWidget(panel)
     panel.set_items([make_item()])
     assert not hasattr(panel, "request_relookup")
+    assert not hasattr(panel, "relookupRequested")
 
 
 def test_result_panel_has_no_global_save_or_cancel_controls(qtbot):

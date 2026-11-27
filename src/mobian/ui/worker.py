@@ -5,9 +5,9 @@ from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import QObject, Signal
 
-from mobian.core.errors import map_exception
+from mobian.core.errors import LocalMultiRecognitionError, map_exception
 from mobian.core.models import RecognitionResult, Stroke
-from mobian.core.recognition import GroupCandidates, RecognitionMode
+from mobian.core.recognition import GroupCandidates, RecognitionGroup, RecognitionMode
 from mobian.infra.timing import log_timing
 from mobian.services.lookup_service import LookupItem, LookupService
 
@@ -145,9 +145,18 @@ class GroupRecognitionWorker(QObject):
             plan = self.service.build_recognition_plan(
                 self.mode, self.png, self.strokes, self.canvas_size
             )
-            groups: list[GroupCandidates] = (
-                self.service.recognize_plan(plan) if plan is not None else []
-            )
+            groups: list[GroupCandidates]
+            if plan is None:
+                if self.mode is RecognitionMode.MULTI:
+                    raise LocalMultiRecognitionError()
+                groups = [
+                    GroupCandidates(
+                        RecognitionGroup(tuple(self.strokes or ()), self.png),
+                        (),
+                    )
+                ]
+            else:
+                groups = self.service.recognize_plan(plan)
             if not self._cancelled:
                 self.groupsReady.emit(groups)
         except Exception as exc:
