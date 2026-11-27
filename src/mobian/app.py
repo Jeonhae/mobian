@@ -4,10 +4,16 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mobian.core.dictionary import DictionaryRegistry
 from mobian.infra.config_store import ConfigStore
+from mobian.infra.legacy_cleanup import (
+    LegacyCredentialCleaner,
+    WindowsCredentialBackend,
+    clean_legacy_model_data,
+    detect_legacy_model_data,
+)
 from mobian.infra.timing import configure_timing_log, log_timing
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.infra.unihan import UnihanDictionary
@@ -43,6 +49,30 @@ def default_notebook_path() -> Path:
     return _documents_dir() / "mobian" / "生词本.tsv"
 
 
+def _make_legacy_cleaner() -> LegacyCredentialCleaner:
+    return LegacyCredentialCleaner(WindowsCredentialBackend())
+
+
+def _startup_legacy_warnings(config_path: Path) -> list[str]:
+    if os.environ.get("MOBIAN_SMOKE_TEST") == "1":
+        return []
+    cleaner = _make_legacy_cleaner()
+    data = detect_legacy_model_data(config_path, cleaner)
+    if not data.found:
+        return []
+    answer = QMessageBox.question(
+        None,
+        "清理旧模型数据",
+        "检测到旧的大模型配置或 API Key，是否立即删除？删除后不可恢复。",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    if answer != QMessageBox.StandardButton.Yes:
+        return []
+    result = clean_legacy_model_data(config_path, cleaner, data)
+    return list(result.warnings)
+
+
 def _load_dictionary(dictionary: UnihanDictionary) -> UnihanDictionary | None:
     try:
         dictionary.ensure_loaded()
@@ -60,8 +90,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception:
         pass
 
+    config_path = config_dir() / "config.json"
+    try:
+        legacy_warnings = _startup_legacy_warnings(config_path)
+    except Exception:
+        _LOGGER.warning("旧模型数据清理检查失败，已跳过", exc_info=True)
+        legacy_warnings = []
+
     settings_service = SettingsService(
-        ConfigStore(config_dir() / "config.json"),
+        ConfigStore(config_path),
         default_notebook_path=str(default_notebook_path()),
     )
     settings = settings_service.load()
@@ -102,7 +139,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         local_recognizer=local_recognizer,
         dictionary=dictionary,
     )
-    warnings: list[str] = []
+    warnings: list[str] = list(legacy_warnings)
     if local_recognizer is None:
         warnings.append(
             "Windows 手写识别不可用，单字和多字本地识别均不可用；可手动输入"

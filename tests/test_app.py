@@ -1,3 +1,5 @@
+import json
+from enum import IntFlag
 from pathlib import Path
 
 from mobian import app
@@ -6,7 +8,47 @@ from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.settings_service import Settings
 
 
-def _install_fakes(monkeypatch, captured):
+class FakeMessageBox:
+    class StandardButton(IntFlag):
+        Yes = 1
+        No = 2
+
+    def __init__(self, captured):
+        self.captured = captured
+
+    def question(self, parent, title, text, buttons, default):
+        self.captured.setdefault("prompts", []).append((title, text))
+        return self.captured.get("answer", self.StandardButton.No)
+
+
+class FakeLegacyCleaner:
+    def __init__(self, *, has_key=False, fail_delete=False, fail_read=False):
+        self.has_key = has_key
+        self.fail_delete = fail_delete
+        self.fail_read = fail_read
+        self.deleted = []
+
+    def has_legacy_api_key(self):
+        if self.fail_read:
+            raise RuntimeError("credential read failed")
+        return self.has_key
+
+    def delete_legacy_api_key(self):
+        if self.fail_delete:
+            raise RuntimeError("credential delete failed")
+        self.deleted.append("mobian")
+        self.has_key = False
+        return ("mobian",)
+
+
+def _install_fakes(
+    monkeypatch,
+    captured,
+    *,
+    config_path=None,
+    legacy_cleaner=None,
+    smoke=True,
+):
     class FakeQApplication:
         def __init__(self, argv):
             pass
@@ -92,6 +134,7 @@ def _install_fakes(monkeypatch, captured):
             captured["message"] = message
 
     monkeypatch.setattr(app, "QApplication", FakeQApplication)
+    monkeypatch.setattr(app, "QMessageBox", FakeMessageBox(captured))
     monkeypatch.setattr(app, "SettingsService", FakeSettingsService)
     monkeypatch.setattr(app, "ConfigStore", lambda *a, **k: object())
     monkeypatch.setattr(app, "LookupService", FakeLookupService)
@@ -104,7 +147,14 @@ def _install_fakes(monkeypatch, captured):
     monkeypatch.setattr(app, "default_notebook_path", lambda: Path("C:/nb.tsv"))
     monkeypatch.setattr(app, "configure_timing_log", lambda: "log")
     monkeypatch.setattr(app, "log_timing", lambda *a, **k: None)
-    monkeypatch.setenv("MOBIAN_SMOKE_TEST", "1")
+    if config_path is not None:
+        monkeypatch.setattr(app, "config_dir", lambda: config_path.parent)
+    if legacy_cleaner is not None:
+        monkeypatch.setattr(app, "_make_legacy_cleaner", lambda: legacy_cleaner)
+    if smoke:
+        monkeypatch.setenv("MOBIAN_SMOKE_TEST", "1")
+    else:
+        monkeypatch.delenv("MOBIAN_SMOKE_TEST", raising=False)
 
 
 def test_main_injects_local_lookup(monkeypatch):
@@ -305,3 +355,115 @@ def test_config_dir_uses_appdata(monkeypatch, tmp_path):
 def test_default_notebook_path_is_under_documents(monkeypatch, tmp_path):
     monkeypatch.setattr(app, "_documents_dir", lambda: tmp_path)
     assert app.default_notebook_path() == tmp_path / "mobian" / "生词本.tsv"
+
+
+def test_app_does_not_prompt_without_legacy_data(monkeypatch, tmp_path):
+    captured = {}
+    config_path = tmp_path / "config.json"
+    config_path.write_text('{"notebook_path":"n"}', encoding="utf-8")
+    cleaner = FakeLegacyCleaner()
+    _install_fakes(
+        monkeypatch,
+        captured,
+        config_path=config_path,
+        legacy_cleaner=cleaner,
+        smoke=False,
+    )
+
+    assert app.main([]) == 0
+    assert "prompts" not in captured
+    assert cleaner.deleted == []
+
+
+def test_app_prompts_and_cleans_legacy_data_on_yes(monkeypatch, tmp_path):
+    captured = {}
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        '{"base_url":"u","model":"m","notebook_path":"n"}', encoding="utf-8"
+    )
+    cleaner = FakeLegacyCleaner(has_key=True)
+    _install_fakes(
+        monkeypatch,
+        captured,
+        config_path=config_path,
+        legacy_cleaner=cleaner,
+        smoke=False,
+    )
+    captured["answer"] = FakeMessageBox.StandardButton.Yes
+
+    assert app.main([]) == 0
+    assert len(captured["prompts"]) == 1
+    assert json.loads(config_path.read_text(encoding="utf-8")) == {
+        "notebook_path": "n"
+    }
+    assert cleaner.deleted == ["mobian"]
+    assert cleaner.has_key is False
+
+
+def test_app_declines_legacy_cleanup_and_prompts_again(monkeypatch, tmp_path):
+    captured = {}
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        '{"base_url":"u","model":"m","notebook_path":"n"}', encoding="utf-8"
+    )
+    cleaner = FakeLegacyCleaner(has_key=True)
+    _install_fakes(
+        monkeypatch,
+        captured,
+        config_path=config_path,
+        legacy_cleaner=cleaner,
+        smoke=False,
+    )
+    captured["answer"] = FakeMessageBox.StandardButton.No
+
+    assert app.main([]) == 0
+    assert app.main([]) == 0
+
+    assert len(captured["prompts"]) == 2
+    assert json.loads(config_path.read_text(encoding="utf-8"))["base_url"] == "u"
+    assert cleaner.deleted == []
+    assert cleaner.has_key is True
+
+
+def test_app_smoke_skips_legacy_prompt(monkeypatch, tmp_path):
+    captured = {}
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        '{"base_url":"u","model":"m","notebook_path":"n"}', encoding="utf-8"
+    )
+    cleaner = FakeLegacyCleaner(has_key=True, fail_read=True)
+    _install_fakes(
+        monkeypatch,
+        captured,
+        config_path=config_path,
+        legacy_cleaner=cleaner,
+        smoke=True,
+    )
+
+    assert app.main([]) == 0
+    assert "prompts" not in captured
+    assert json.loads(config_path.read_text(encoding="utf-8"))["base_url"] == "u"
+    assert cleaner.deleted == []
+
+
+def test_app_legacy_cleanup_failure_warns_and_continues(monkeypatch, tmp_path):
+    captured = {}
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        '{"base_url":"u","model":"m","notebook_path":"n"}', encoding="utf-8"
+    )
+    cleaner = FakeLegacyCleaner(has_key=True, fail_delete=True)
+    _install_fakes(
+        monkeypatch,
+        captured,
+        config_path=config_path,
+        legacy_cleaner=cleaner,
+        smoke=False,
+    )
+    captured["answer"] = FakeMessageBox.StandardButton.Yes
+
+    assert app.main([]) == 0
+    assert json.loads(config_path.read_text(encoding="utf-8")) == {
+        "notebook_path": "n"
+    }
+    assert "密钥清理失败" in captured["message"]
