@@ -25,6 +25,13 @@ MISSING_DEFINITION = "字库未提供释义"
 MISSING_FACT = "字库未提供"
 
 
+def _normalized_char(raw: str) -> str | None:
+    try:
+        return normalize_char(raw)
+    except ModelOutputError:
+        return None
+
+
 class FieldEditor(QPlainTextEdit):
     def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
         super().__init__(text, parent)
@@ -244,9 +251,12 @@ class ResultCard(QGroupBox):
     def current_char(self) -> str:
         if self.item.authoritative is not None:
             if self.item.entry is not None:
-                return self.item.entry.char
-            return self.item.authoritative.char
-        return self.edited_row().get("字", "")
+                raw = self.item.entry.char
+            else:
+                raw = self.item.authoritative.char
+        else:
+            raw = self.edited_row().get("字", "")
+        return _normalized_char(raw) or raw
 
     def refresh_favorite(self) -> None:
         self._update_favorite_state()
@@ -342,7 +352,8 @@ class ResultPanel(QWidget):
         self.refresh_favorites()
 
     def is_favorite(self, char: str) -> bool:
-        return char in self._favorite_chars
+        normalized = _normalized_char(char)
+        return normalized is not None and normalized in self._favorite_chars
 
     def refresh_favorites(self) -> None:
         for card in self._cards:

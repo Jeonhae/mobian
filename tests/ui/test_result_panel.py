@@ -315,6 +315,32 @@ def test_star_follows_edited_char_live(qtbot):
     assert card.favorite_button.text() == "☆"
 
 
+def test_whitespace_padded_favorite_char_shows_filled_star_and_unfavorites(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_item("甲")], favorite_chars={"甲"})
+    card = panel._cards[0]
+    card.fields["字"].setText(" 甲 ")
+    assert card.current_char() == "甲"
+    assert card.favorite_button.text() == "★"
+    with qtbot.waitSignal(panel.unfavoriteRequested, timeout=1000) as blocker:
+        card.favorite_button.click()
+    assert blocker.args == [0, "甲"]
+
+
+def test_whitespace_padded_unfavorited_char_shows_hollow_star_and_favorites(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_items([make_item("乙")], favorite_chars={"甲"})
+    card = panel._cards[0]
+    card.fields["字"].setText(" 乙 ")
+    assert card.favorite_button.text() == "☆"
+    with qtbot.waitSignal(panel.favoriteRequested, timeout=1000) as blocker:
+        card.favorite_button.click()
+    assert blocker.args[0] == 0
+    assert blocker.args[1]["字"] == " 乙 "
+
+
 def test_clicking_hollow_star_emits_favorite_request(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
