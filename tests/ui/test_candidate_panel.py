@@ -37,21 +37,14 @@ def test_busy_disables_controls(qtbot):
     assert not panel.manual_button.isEnabled()
 
 
-def test_candidate_button_text_shows_source(qtbot):
+def test_candidate_button_text_shows_local_source(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
     panel.set_candidates([Candidate("龘", 0.82), Candidate("龖", 0.1)])
     assert [button.text() for button in panel.candidate_buttons] == [
-        "龘 82% · 模型识别",
-        "龖 10% · 模型识别",
+        "龘 · 本地识别",
+        "龖 · 本地识别",
     ]
-
-
-def test_candidate_shows_local_source(qtbot):
-    panel = CandidatePanel()
-    qtbot.addWidget(panel)
-    panel.set_candidates([Candidate("龘", 1.0, source="local")])
-    assert "本地识别" in panel.candidate_buttons[0].text()
 
 
 def test_panel_has_no_model_controls(qtbot):

@@ -46,10 +46,7 @@ class CandidatePanel(QWidget):
     def set_candidates(self, candidates: list[Candidate]) -> None:
         self._clear_candidates()
         for candidate in candidates:
-            if candidate.source == "local":
-                text = f"{candidate.char} · 本地识别"
-            else:
-                text = f"{candidate.char} {candidate.confidence:.0%} · 模型识别"
+            text = f"{candidate.char} · 本地识别"
             button = QPushButton(text)
             if candidate.evidence:
                 button.setToolTip(candidate.evidence)

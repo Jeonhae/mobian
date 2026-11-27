@@ -19,7 +19,6 @@ from mobian.core.recognition import (
 )
 from mobian.infra.tsv_repository import NotebookFormatError, TSVRepository
 from mobian.services.lookup_service import (
-    MODEL_RECOGNITION_WARNING,
     MULTI_CANDIDATE_WARNING,
     LookupItem,
     TooManySegmentsError,
@@ -90,7 +89,7 @@ class FakeLookup(SinglePlanFake):
                               source="local", row=LOCAL_ROW, confirmed_char=char)
         entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
         return LookupItem(entry=entry, error=None, source_png=source_png,
-                          source="model-unverified", confirmed_char=char)
+                          source="local-dictionary", confirmed_char=char)
 
     def lookup_multi(self, png, strokes=None, canvas_size=None):
         self.multi_calls += 1
@@ -106,7 +105,7 @@ class FakeLookup(SinglePlanFake):
             entry=entry,
             error=None,
             source_png=source_png,
-            source="model-unverified",
+            source="local-dictionary",
             confirmed_char=char,
         )
 
@@ -526,10 +525,10 @@ def test_relookup_uses_relookup_item_source(qtbot):
     qtbot.waitUntil(
         lambda: lookup.relookup_calls == ["乙"]
         and window.result_panel._items
-        and window.result_panel._items[0].source == "model-unverified",
+        and window.result_panel._items[0].source == "local-dictionary",
         timeout=2000,
     )
-    assert window.result_panel._items[0].source == "model-unverified"
+    assert window.result_panel._items[0].source == "local-dictionary"
 
 
 def test_multi_still_uses_one_shot_lookup(qtbot):
@@ -628,7 +627,7 @@ class GatedRelookup(FakeLookup):
             entry=entry,
             error=None,
             source_png=source_png,
-            source="model-unverified",
+            source="local-dictionary",
             confirmed_char=char,
         )
 
@@ -829,7 +828,7 @@ class ErrorRelookup(FakeLookup):
             entry=None,
             error=UserFacingError("重查接口失败"),
             source_png=source_png,
-            source="model-unverified",
+            source="local-dictionary",
             confirmed_char=char,
         )
 
@@ -854,7 +853,7 @@ class ErrorRetry(FakeLookup):
             entry=None,
             error=UserFacingError("重试接口失败"),
             source_png=source_png,
-            source="model-unverified",
+            source="local-dictionary",
             confirmed_char=char,
         )
 
@@ -1437,38 +1436,6 @@ def test_multi_candidate_warning_visible_in_status_and_card(qtbot):
     for card in window.result_panel._cards:
         assert card.warning_label is not None
         assert MULTI_CANDIDATE_WARNING in card.warning_label.text()
-
-
-def test_manual_model_results_render_model_unverified(qtbot):
-    window = make_window(qtbot)
-    items = [
-        LookupItem(
-            entry=RareCharEntry("甲", [Reading("x", [], ["义"])], updated_at="t"),
-            error=None,
-            source_png=b"first",
-            source="model-unverified",
-            warning=MODEL_RECOGNITION_WARNING,
-        ),
-        LookupItem(
-            entry=RareCharEntry("乙", [Reading("y", [], ["义"])], updated_at="t"),
-            error=None,
-            source_png=b"second",
-            source="model-unverified",
-            warning=MODEL_RECOGNITION_WARNING,
-        ),
-    ]
-
-    window._on_items(items)
-
-    assert MODEL_RECOGNITION_WARNING in window.statusBar().currentMessage()
-    assert len(window.result_panel._cards) == 2
-    for card in window.result_panel._cards:
-        assert card.source_label is not None
-        assert "模型解释（未校验）" in card.source_label.text()
-        assert "本地生词本" not in card.source_label.text()
-        assert card.fact_labels == {}
-        assert card.warning_label is not None
-        assert MODEL_RECOGNITION_WARNING in card.warning_label.text()
 
 
 def test_multi_relookup_uses_item_source_png_and_preserves_other_card(qtbot):

@@ -12,7 +12,6 @@ from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import LocalDictionaryMiss
 from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
 from mobian.services.lookup_service import (
-    MODEL_RECOGNITION_WARNING,
     MULTI_CANDIDATE_WARNING,
     LookupItem,
 )
@@ -230,23 +229,10 @@ def test_local_row_is_displayed_with_source_label(qtbot):
 def test_unknown_source_falls_back_to_source_name(qtbot):
     from mobian.ui.result_panel import ResultCard
 
-    card = ResultCard(make_item(source="legacy-model"), 0, None)
+    card = ResultCard(make_item(source="legacy-source"), 0, None)
     qtbot.addWidget(card)
     assert card.source_label is not None
-    assert card.source_label.text() == "来源：legacy-model"
-
-
-def test_result_panel_labels_unverified_model(qtbot):
-    panel = ResultPanel()
-    qtbot.addWidget(panel)
-    item = LookupItem(
-        entry=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])], updated_at="t"),
-        error=None,
-        source_png=None,
-        source="model-unverified",
-    )
-    panel.set_items([item])
-    assert "模型解释（未校验）" in panel._cards[0].source_label.text()
+    assert card.source_label.text() == "来源：legacy-source"
 
 
 def test_multi_item_without_source_has_no_label(qtbot):
@@ -627,7 +613,7 @@ def test_facts_correction_uses_char_input_not_fields(qtbot):
     assert card.char_input.text() == "龘"
 
 
-def test_model_only_edited_row_uses_existing_fields(qtbot):
+def test_entry_only_edited_row_uses_existing_fields(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     panel.set_items([make_item()])
@@ -729,21 +715,4 @@ def test_card_without_warning_has_no_warning_label(qtbot):
     assert panel._cards[0].warning_label is None
 
 
-def test_model_result_card_marks_model_unverified_and_warns(qtbot):
-    panel = ResultPanel()
-    qtbot.addWidget(panel)
-    item = LookupItem(
-        entry=RareCharEntry("甲", [Reading("x", meanings=["义"])], updated_at="t"),
-        error=None,
-        source_png=b"first",
-        source="model-unverified",
-        warning=MODEL_RECOGNITION_WARNING,
-    )
-    panel.set_items([item])
-    card = panel._cards[0]
-    assert card.source_label is not None
-    assert "模型解释（未校验）" in card.source_label.text()
-    assert "本地生词本" not in card.source_label.text()
-    assert card.fact_labels == {}
-    assert card.warning_label is not None
-    assert MODEL_RECOGNITION_WARNING in card.warning_label.text()
+

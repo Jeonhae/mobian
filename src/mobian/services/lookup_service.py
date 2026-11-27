@@ -29,7 +29,6 @@ from mobian.services.notebook_service import LocalCacheUnavailable
 
 DICTIONARY_UNAVAILABLE_WARNING = "权威字库不可用"
 READING_ONLY_WARNING = "字库未提供释义"
-MODEL_RECOGNITION_WARNING = "已使用模型识别"
 MULTI_CANDIDATE_WARNING = "本地识别有多个候选，已采用第一个，可按字重查"
 
 _LOGGER = logging.getLogger("mobian.lookup")

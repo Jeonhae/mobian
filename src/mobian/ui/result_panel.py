@@ -118,7 +118,6 @@ class ResultCard(QGroupBox):
     _SOURCE_TEXT = {
         "local": "来源：本地生词本",
         "local-dictionary": "来源：本地字库",
-        "model-unverified": "来源：模型解释（未校验）",
     }
 
     def __init__(self, item: LookupItem, index: int, panel: "ResultPanel") -> None:
