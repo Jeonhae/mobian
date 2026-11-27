@@ -1,4 +1,3 @@
-import queue
 import threading
 import time
 import uuid
@@ -8,7 +7,7 @@ from typing import Any
 from PySide6.QtCore import QObject, Signal
 
 from mobian.core.errors import map_exception
-from mobian.core.models import Candidate, RecognitionResult, Stroke
+from mobian.core.models import RecognitionResult, Stroke
 from mobian.core.recognition import RecognitionMode
 from mobian.infra.timing import log_timing
 from mobian.services.lookup_service import LookupItem, LookupService
@@ -25,7 +24,6 @@ class LookupWorker(QObject):
         png: bytes = b"",
         mode: str = "single",
         *,
-        segments: list[bytes] | None = None,
         job: Callable[[], list[LookupItem]] | None = None,
         strokes: Sequence[Stroke] | None = None,
         canvas_size: tuple[int, int] | None = None,
@@ -34,7 +32,6 @@ class LookupWorker(QObject):
         self.service = service
         self.png = png
         self.mode = mode
-        self.segments = segments
         self.job = job
         self.strokes = strokes
         self.canvas_size = canvas_size
@@ -63,7 +60,6 @@ class LookupWorker(QObject):
             query=self.query_id,
             mode=self.mode,
             job=bool(self.job),
-            segments=len(self.segments) if self.segments is not None else 0,
         )
         try:
             if self.job is not None:
@@ -71,9 +67,7 @@ class LookupWorker(QObject):
             else:
                 if self.service is None:
                     raise RuntimeError("LookupWorker 需要 LookupService")
-                if self.segments is not None:
-                    items = self.service.lookup_segments(self.segments)
-                elif self.mode == "multi":
+                if self.mode == "multi":
                     items = self.service.lookup_multi(
                         self.png, self.strokes, self.canvas_size
                     )
@@ -102,13 +96,8 @@ class LookupWorker(QObject):
             self.finished.emit()
 
 
-MODEL_TIMEOUT_WARNING = "模型补充超时"
-
-
 class RecognitionWorker(QObject):
     localCandidatesReady = Signal(object)
-    modelStarted = Signal()
-    candidatesReady = Signal(object)
     failed = Signal(object)
     finished = Signal()
 
@@ -117,13 +106,11 @@ class RecognitionWorker(QObject):
         service: LookupService | None = None,
         png: bytes = b"",
         strokes: Sequence[Stroke] | None = None,
-        existing_candidates: list[Candidate] | None = None,
     ) -> None:
         super().__init__()
         self.service = service
         self.png = png
         self.strokes = strokes
-        self.existing_candidates = existing_candidates
         self.query_id = uuid.uuid4().hex[:8]
         self._cancelled = False
         self._thread: threading.Thread | None = None
@@ -141,58 +128,6 @@ class RecognitionWorker(QObject):
         if self._thread is not None:
             self._thread.join(timeout=timeout)
 
-    @staticmethod
-    def _timeout_warning(warning: str | None) -> str:
-        if warning and MODEL_TIMEOUT_WARNING not in warning:
-            return f"{warning}；{MODEL_TIMEOUT_WARNING}"
-        return warning or MODEL_TIMEOUT_WARNING
-
-    def _model_with_deadline(
-        self,
-        png: bytes,
-        existing: list[Candidate],
-        *,
-        timeout: float,
-        warning: str | None = None,
-    ) -> RecognitionResult | None:
-        service = self.service
-        if service is None:
-            raise RuntimeError("RecognitionWorker 需要 LookupService")
-        outcomes: queue.Queue[tuple[bool, Any]] = queue.Queue(maxsize=1)
-
-        def run() -> None:
-            try:
-                result = service.recognize_with_model(
-                    png,
-                    existing,
-                    timeout=timeout,
-                    warning=warning,
-                )
-            except Exception as exc:
-                outcomes.put((False, exc))
-            else:
-                outcomes.put((True, result))
-
-        threading.Thread(
-            target=run, daemon=True, name=f"model-{self.query_id}"
-        ).start()
-        deadline = time.monotonic() + timeout
-        while True:
-            if self._cancelled:
-                return None
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return RecognitionResult(
-                    list(existing), warning=self._timeout_warning(warning)
-                )
-            try:
-                ok, payload = outcomes.get(timeout=min(remaining, 0.1))
-            except queue.Empty:
-                continue
-            if ok:
-                return payload
-            raise payload
-
     def _run(self) -> None:
         started = time.perf_counter()
         log_timing(
@@ -204,33 +139,21 @@ class RecognitionWorker(QObject):
         try:
             if self.service is None:
                 raise RuntimeError("RecognitionWorker 需要 LookupService")
-            if self.existing_candidates is not None:
-                self.modelStarted.emit()
-                result = self._model_with_deadline(
-                    self.png,
-                    self.existing_candidates,
-                    timeout=self.service.manual_model_timeout,
+            plan = self.service.build_recognition_plan(
+                RecognitionMode.SINGLE, self.png, self.strokes, None
+            )
+            groups = self.service.recognize_plan(plan) if plan is not None else []
+            if plan is not None and len(groups) != 1:
+                raise RuntimeError("单字识别计划必须恰好包含一个分组")
+            local = (
+                RecognitionResult(
+                    list(groups[0].candidates), warning=groups[0].warning
                 )
-                if result is not None and not self._cancelled:
-                    self.candidatesReady.emit(result)
-            else:
-                plan = self.service.build_recognition_plan(
-                    RecognitionMode.SINGLE, self.png, self.strokes, None
-                )
-                groups = (
-                    self.service.recognize_plan(plan) if plan is not None else []
-                )
-                if plan is not None:
-                    assert len(groups) == 1
-                local = (
-                    RecognitionResult(
-                        list(groups[0].candidates), warning=groups[0].warning
-                    )
-                    if groups
-                    else RecognitionResult([])
-                )
-                if not self._cancelled:
-                    self.localCandidatesReady.emit(local)
+                if groups
+                else RecognitionResult([])
+            )
+            if not self._cancelled:
+                self.localCandidatesReady.emit(local)
         except Exception as exc:
             log_timing(
                 "worker_error",

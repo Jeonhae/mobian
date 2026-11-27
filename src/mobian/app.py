@@ -8,7 +8,6 @@ from PySide6.QtWidgets import QApplication
 
 from mobian.core.dictionary import DictionaryRegistry
 from mobian.infra.config_store import ConfigStore
-from mobian.infra.llm_client import LLMClient, LLMConfig
 from mobian.infra.secret_store import SecretStore
 from mobian.infra.timing import configure_timing_log, log_timing
 from mobian.infra.tsv_repository import TSVRepository
@@ -68,11 +67,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         default_notebook_path=str(default_notebook_path()),
     )
     settings = settings_service.load()
-    llm_config = LLMConfig(
-        base_url=settings.base_url,
-        model=settings.model,
-        api_key=settings.api_key,
-    )
     notebook_service = NotebookService(TSVRepository(Path(settings.notebook_path)))
     try:
         local_recognizer = WindowsInkRecognizer()
@@ -99,7 +93,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         dictionary = None
     lookup_service = LookupService(
-        LLMClient(llm_config),
         local_lookup=notebook_service.find_complete_row,
         local_recognizer=local_recognizer,
         dictionary=dictionary,

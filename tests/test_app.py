@@ -61,7 +61,6 @@ def _install_fakes(monkeypatch, captured, *, configured=True):
     class FakeLookupService:
         def __init__(
             self,
-            client,
             *,
             local_lookup=None,
             local_recognizer=None,
@@ -99,8 +98,6 @@ def _install_fakes(monkeypatch, captured, *, configured=True):
     monkeypatch.setattr(app, "SettingsService", FakeSettingsService)
     monkeypatch.setattr(app, "ConfigStore", lambda *a, **k: object())
     monkeypatch.setattr(app, "SecretStore", lambda *a, **k: object())
-    monkeypatch.setattr(app, "LLMConfig", lambda *a, **k: object())
-    monkeypatch.setattr(app, "LLMClient", lambda *a, **k: object())
     monkeypatch.setattr(app, "LookupService", FakeLookupService)
     monkeypatch.setattr(app, "DictionaryRegistry", FakeRegistry)
     monkeypatch.setattr(app, "UnihanDictionary", FakeDictionary)

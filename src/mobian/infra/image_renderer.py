@@ -7,7 +7,6 @@ from PIL import Image, ImageDraw
 
 from mobian.core.models import Stroke
 
-MAX_SIDE = 1024
 DEFAULT_SCALE = 2.0
 DEFAULT_PADDING = 24
 SEGMENT_MARGIN = 8
@@ -84,38 +83,6 @@ def _content_bbox(
 def _encode_segment(image: Image.Image) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-def prepare_for_model(
-    png: bytes,
-    *,
-    padding: int = 32,
-    min_short_side: int = 256,
-    max_side: int = MAX_SIDE,
-) -> bytes:
-    image = Image.open(io.BytesIO(png)).convert("L")
-    ink = np.asarray(image) < 200
-    ys, xs = np.where(ink)
-    if len(xs) == 0:
-        return png
-    left = max(0, int(xs.min()) - padding)
-    top = max(0, int(ys.min()) - padding)
-    right = min(image.width, int(xs.max()) + 1 + padding)
-    bottom = min(image.height, int(ys.max()) + 1 + padding)
-    crop = image.crop((left, top, right, bottom)).convert("RGB")
-    short = min(crop.size)
-    long = max(crop.size)
-    scale = max(1.0, min_short_side / short)
-    if long * scale > max_side:
-        scale = max_side / long
-    if scale != 1.0:
-        crop = crop.resize(
-            (max(1, round(crop.width * scale)), max(1, round(crop.height * scale))),
-            Image.Resampling.LANCZOS,
-        )
-    buffer = io.BytesIO()
-    crop.save(buffer, format="PNG")
     return buffer.getvalue()
 
 

@@ -3,7 +3,7 @@ import logging
 from datetime import datetime, timezone
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import (
@@ -19,49 +19,15 @@ from mobian.core.recognition import (
     RecognitionPlan,
 )
 from mobian.infra.image_renderer import (
-    SegmentationResult,
     StrokeSegment,
     StrokeSegmentationError,
     StrokeSegmentationResult,
-    prepare_for_model,
-    render_strokes,
     segment_strokes,
 )
 from mobian.infra.unihan import UnihanDataError
 from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.lookup_service import LookupItem, LookupService, TooManySegmentsError
 from mobian.services.notebook_service import LocalCacheUnavailable
-
-JSON = (
-    '{"char":"龘","readings":[{"pinyin":"dá","homophones":["达"],"meanings":["龙飞之貌"]}],'
-    '"classical_examples":[],"variants":[],"proper_name_reading":""}'
-)
-
-
-class FakeClient:
-    def __init__(self, replies=None):
-        self.replies = list(replies or [JSON])
-        self.seen = []
-        self.hint_calls = []
-        self.recognize_seen = []
-        self.recognize_timeouts = []
-
-    def lookup_image(self, png):
-        self.seen.append(png)
-        return self.replies.pop(0)
-
-    def recognize_image(self, png, timeout=None):
-        self.recognize_seen.append(png)
-        self.recognize_timeouts.append(timeout)
-        return '{"candidates":[{"char":"龘","confidence":0.9},{"char":"龖","confidence":0.1}]}'
-
-    def lookup_text(self, char):
-        return JSON
-
-    def lookup_with_hint(self, png, char):
-        self.seen.append(png)
-        self.hint_calls.append((png, char))
-        return JSON
 
 
 class FakeDictionary:
@@ -92,34 +58,37 @@ def fixed_now():
     return datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc)
 
 
+def _size(png):
+    return Image.open(io.BytesIO(png)).size
+
+
+def test_lookup_service_constructs_without_model_client():
+    service = LookupService(local_recognizer=FakeLocal([local_candidate("甲")]))
+    assert service is not None
+
+
+def test_lookup_service_has_no_model_entry_points():
+    service = LookupService()
+    for name in (
+        "client",
+        "recognize_with_model",
+        "_model_recognize",
+        "lookup_multi_with_model",
+        "lookup_segments",
+        "prepare",
+    ):
+        assert not hasattr(service, name)
+
+
 def test_recognize_single_stays_local_and_never_calls_model():
-    client = FakeClient()
     local = FakeLocal([local_candidate("甲"), local_candidate("乙")])
-    service = LookupService(client, local_recognizer=local, prepare=lambda p: p)
+    service = LookupService(local_recognizer=local)
     result = service.recognize_single(b"raw", [[(1.0, 1.0, 0.5)]])
     assert [c.char for c in result.candidates] == ["甲", "乙"]
-    assert client.recognize_seen == []
-    assert client.seen == []
-
-
-def test_lookup_multi_with_model_preserves_order_and_partial_failure():
-    client = FakeClient([JSON, "bad json"])
-    service = LookupService(
-        client,
-        now=fixed_now,
-        segmenter=lambda png: SegmentationResult([b"a", b"b"], excessive=False),
-        prepare=lambda p: p,
-    )
-    items = service.lookup_multi_with_model(b"png")
-    assert items[0].ok() and items[0].entry.char == "龘"
-    assert not items[1].ok() and items[1].error is not None
-    assert items[1].source_png == b"b"
-    assert [item.source for item in items] == ["model-unverified", "model-unverified"]
 
 
 def test_lookup_multi_raises_when_too_many_segments_without_model():
     service = LookupService(
-        FakeClient(),
         now=fixed_now,
         local_recognizer=FakeInk([]),
         stroke_segmenter=FakeSegmenter(
@@ -136,65 +105,6 @@ def test_lookup_multi_raises_when_too_many_segments_without_model():
     assert exc.value.segments == [b"a", b"b"]
 
 
-def test_lookup_multi_with_model_raises_when_segments_excessive():
-    client = FakeClient()
-    service = LookupService(
-        client,
-        now=fixed_now,
-        segmenter=lambda png: SegmentationResult([b"a"] * 13, excessive=True),
-        prepare=lambda p: p,
-    )
-    with pytest.raises(TooManySegmentsError) as exc:
-        service.lookup_multi_with_model(b"png")
-    assert exc.value.count == 13
-    assert len(exc.value.segments) == 13
-    assert client.seen == []
-
-
-def _ink_png(width, height, box):
-    image = Image.new("RGB", (width, height), "white")
-    ImageDraw.Draw(image).rectangle(box, fill="black")
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-def _size(png):
-    return Image.open(io.BytesIO(png)).size
-
-
-def test_lookup_segments_prepares_image_before_sending():
-    full = _ink_png(400, 300, [100, 100, 129, 129])
-    client = FakeClient()
-    LookupService(client, now=fixed_now).lookup_segments([full])
-    assert _size(client.seen[0]) == (256, 256)
-
-
-def test_lookup_multi_with_model_prepares_each_segment_in_order():
-    square = _ink_png(200, 100, [50, 40, 69, 59])
-    wide = _ink_png(200, 100, [40, 40, 79, 49])
-    client = FakeClient([JSON, JSON])
-    service = LookupService(
-        client,
-        now=fixed_now,
-        segmenter=lambda png: SegmentationResult([square, wide], excessive=False),
-    )
-    items = service.lookup_multi_with_model(b"full")
-    assert [_size(p) for p in client.seen] == [(256, 256), (360, 256)]
-    assert items[0].source_png == square
-    assert items[1].source_png == wide
-
-
-def test_full_canvas_submission_sends_smaller_tight_image():
-    full = render_strokes([[(100.0, 100.0, 1.0), (160.0, 160.0, 1.0)]], (900, 700))
-    client = FakeClient()
-    LookupService(client, now=fixed_now).lookup_segments([full])
-    sent = _size(client.seen[0])
-    assert max(sent) <= 1024
-    assert min(sent) >= 256
-    assert sent != _size(full)
-
-
 def test_lookup_item_display_row_supports_entry_and_local_row():
     entry = RareCharEntry("龘", [Reading("dá", [], ["义"])], updated_at="t")
     assert LookupItem(entry=entry, error=None, source_png=None).display_row()["字"] == "龘"
@@ -206,25 +116,14 @@ def test_lookup_item_display_row_supports_entry_and_local_row():
 
 def test_lookup_confirmed_uses_local_row_without_model():
     local = {"字": "甲", "拼音": "jiǎ", "现代义项": "义"}
-    client = FakeClient()
-    client.lookup_text = lambda char: (_ for _ in ()).throw(AssertionError("model called"))
-    service = LookupService(client, local_lookup=lambda char: local)
+    service = LookupService(local_lookup=lambda char: local)
     item = service.lookup_confirmed("甲")
     assert item.ok() and item.source == "local" and item.row == local
 
 
-def test_lookup_confirmed_dictionary_hit_is_local_and_skips_model():
+def test_lookup_confirmed_dictionary_hit_is_local():
     dictionary = FakeDictionary(jue_entry())
-    client = FakeClient()
-
-    def unexpected(*args):
-        raise AssertionError("model called")
-
-    client.explain_text = unexpected
-    client.explain_with_hint = unexpected
-    client.lookup_text = unexpected
-    client.lookup_with_hint = unexpected
-    item = LookupService(client, dictionary=dictionary).lookup_confirmed("㺷")
+    item = LookupService(dictionary=dictionary).lookup_confirmed("㺷")
     assert item.ok()
     assert item.source == "local-dictionary"
     assert item.authoritative is not None
@@ -235,17 +134,8 @@ def test_lookup_confirmed_dictionary_hit_is_local_and_skips_model():
     assert dictionary.calls == ["㺷"]
 
 
-def test_lookup_confirmed_dictionary_miss_is_local_miss_without_model():
-    client = FakeClient()
-
-    def unexpected(*args):
-        raise AssertionError("model called")
-
-    client.lookup_text = unexpected
-    client.lookup_with_hint = unexpected
-    item = LookupService(
-        client, dictionary=FakeDictionary(None)
-    ).lookup_confirmed("甲")
+def test_lookup_confirmed_dictionary_miss_is_local_miss():
+    item = LookupService(dictionary=FakeDictionary(None)).lookup_confirmed("甲")
     assert not item.ok()
     assert item.entry is None
     assert isinstance(item.error, LocalDictionaryMiss)
@@ -259,28 +149,17 @@ def test_lookup_confirmed_carries_warning_when_local_cache_unreadable():
         raise LocalCacheUnavailable("bad")
 
     item = LookupService(
-        FakeClient(), local_lookup=broken, dictionary=FakeDictionary(jue_entry())
+        local_lookup=broken, dictionary=FakeDictionary(jue_entry())
     ).lookup_confirmed("㺷")
     assert item.ok()
     assert item.source == "local-dictionary"
     assert item.warning and "bad" in item.warning
 
 
-def test_lookup_confirmed_local_row_still_skips_dictionary_and_model():
+def test_lookup_confirmed_local_row_still_skips_dictionary():
     local = {"字": "甲", "拼音": "jiǎ", "现代义项": "义"}
     dictionary = FakeDictionary(jue_entry())
-    client = FakeClient()
-
-    def unexpected(*args):
-        raise AssertionError("model called")
-
-    client.lookup_text = unexpected
-    client.lookup_with_hint = unexpected
-    client.explain_text = unexpected
-    client.explain_with_hint = unexpected
-    service = LookupService(
-        client, local_lookup=lambda char: local, dictionary=dictionary
-    )
+    service = LookupService(local_lookup=lambda char: local, dictionary=dictionary)
     item = service.lookup_confirmed("甲")
     assert item.source == "local" and item.row == local
     assert dictionary.calls == []
@@ -288,9 +167,7 @@ def test_lookup_confirmed_local_row_still_skips_dictionary_and_model():
 
 def test_lookup_confirmed_dictionary_error_is_local_miss_with_warning():
     dictionary = FakeDictionary(error=UnihanDataError("bad data"))
-    item = LookupService(
-        FakeClient(), dictionary=dictionary
-    ).lookup_confirmed("甲")
+    item = LookupService(dictionary=dictionary).lookup_confirmed("甲")
     assert not item.ok()
     assert isinstance(item.error, LocalDictionaryMiss)
     assert item.warning
@@ -298,34 +175,21 @@ def test_lookup_confirmed_dictionary_error_is_local_miss_with_warning():
 
 
 def test_relookup_dictionary_hit_returns_local_entry_and_keeps_user_char():
-    client = FakeClient()
-    client.explain_text = lambda *args: (_ for _ in ()).throw(
-        AssertionError("model called")
-    )
-    entry = LookupService(
-        client, dictionary=FakeDictionary(jue_entry())
-    ).relookup("㺷")
+    entry = LookupService(dictionary=FakeDictionary(jue_entry())).relookup("㺷")
     assert entry.char == "㺷"
     assert entry.readings[0].pinyin == "xù"
     assert entry.readings[0].meanings == ["jade"]
 
 
 def test_relookup_dictionary_miss_raises_local_miss():
-    client = FakeClient()
-
-    def unexpected(*args):
-        raise AssertionError("model called")
-
-    client.lookup_text = unexpected
-    client.lookup_with_hint = unexpected
-    service = LookupService(client, dictionary=FakeDictionary(None))
+    service = LookupService(dictionary=FakeDictionary(None))
     with pytest.raises(LocalDictionaryMiss) as exc:
         service.relookup("甲")
     assert exc.value.message == "本地字库未收录"
 
 
 def test_relookup_keeps_user_char_when_dictionary_char_differs(caplog):
-    service = LookupService(FakeClient(), dictionary=FakeDictionary(jue_entry()))
+    service = LookupService(dictionary=FakeDictionary(jue_entry()))
     with caplog.at_level(logging.WARNING):
         entry = service.relookup("甲")
     assert entry.char == "甲"
@@ -334,18 +198,9 @@ def test_relookup_keeps_user_char_when_dictionary_char_differs(caplog):
 
 
 def test_relookup_item_dictionary_hit_is_local_without_model():
-    client = FakeClient()
-
-    def unexpected(*args):
-        raise AssertionError("model called")
-
-    client.explain_text = unexpected
-    client.explain_with_hint = unexpected
-    client.lookup_text = unexpected
-    client.lookup_with_hint = unexpected
-    item = LookupService(
-        client, dictionary=FakeDictionary(jue_entry())
-    ).relookup_item("㺷", b"png")
+    item = LookupService(dictionary=FakeDictionary(jue_entry())).relookup_item(
+        "㺷", b"png"
+    )
     assert item.ok()
     assert item.source == "local-dictionary"
     assert item.confirmed_char == "㺷"
@@ -357,14 +212,7 @@ def test_relookup_item_dictionary_hit_is_local_without_model():
 
 def test_dictionary_only_has_facts_and_no_explanation():
     entry = DictionaryEntry("㺷", ("xù",), ("jade",), source_version="test")
-    client = FakeClient()
-
-    def unexpected(*args):
-        raise AssertionError("model called")
-
-    client.explain_text = unexpected
-    client.explain_with_hint = unexpected
-    item = LookupService(client, dictionary=FakeDictionary(entry)).lookup_confirmed("㺷")
+    item = LookupService(dictionary=FakeDictionary(entry)).lookup_confirmed("㺷")
     assert item.authoritative is entry
     assert item.explanation is None
     assert item.source == "local-dictionary"
@@ -374,26 +222,20 @@ def test_dictionary_only_has_facts_and_no_explanation():
 
 def test_local_row_has_no_facts_or_explanation():
     local = {"字": "甲", "拼音": "jiǎ", "现代义项": "义"}
-    item = LookupService(
-        FakeClient(), local_lookup=lambda char: local
-    ).lookup_confirmed("甲")
+    item = LookupService(local_lookup=lambda char: local).lookup_confirmed("甲")
     assert item.authoritative is None
     assert item.explanation is None
 
 
 def test_lookup_confirmed_dictionary_miss_returns_local_miss():
-    item = LookupService(
-        FakeClient(), dictionary=FakeDictionary(None)
-    ).lookup_confirmed("甲")
+    item = LookupService(dictionary=FakeDictionary(None)).lookup_confirmed("甲")
     assert item.authoritative is None
     assert item.explanation is None
     assert isinstance(item.error, LocalDictionaryMiss)
 
 
 def test_relookup_item_dictionary_miss_is_local_miss():
-    item = LookupService(
-        FakeClient(), dictionary=FakeDictionary(None)
-    ).relookup_item("甲")
+    item = LookupService(dictionary=FakeDictionary(None)).relookup_item("甲")
     assert not item.ok()
     assert isinstance(item.error, LocalDictionaryMiss)
     assert item.error.message == "本地字库未收录"
@@ -403,29 +245,16 @@ def test_relookup_item_dictionary_miss_is_local_miss():
 
 def test_lookup_confirmed_reading_only_dictionary_warns_missing_definition():
     entry = DictionaryEntry("㐃", ("qí",), ())
-    client = FakeClient()
-
-    def unexpected(*args):
-        raise AssertionError("model called")
-
-    client.explain_text = unexpected
-    item = LookupService(client, dictionary=FakeDictionary(entry)).lookup_confirmed("㐃")
+    item = LookupService(dictionary=FakeDictionary(entry)).lookup_confirmed("㐃")
     assert item.authoritative is entry
     assert item.authoritative.definitions == ()
     assert item.explanation is None
     assert item.warning and "字库未提供释义" in item.warning
-    assert "模型解释未校验" not in item.warning
 
 
 def test_relookup_item_reading_only_dictionary_warns_missing_definition():
     entry = DictionaryEntry("㐃", ("qí",), ())
-    client = FakeClient()
-
-    def unexpected(*args):
-        raise AssertionError("model called")
-
-    client.explain_text = unexpected
-    item = LookupService(client, dictionary=FakeDictionary(entry)).relookup_item("㐃")
+    item = LookupService(dictionary=FakeDictionary(entry)).relookup_item("㐃")
     assert item.authoritative is entry
     assert item.authoritative.definitions == ()
     assert item.explanation is None
@@ -441,16 +270,13 @@ def test_dictionary_usage_logs_source_and_version(monkeypatch):
     monkeypatch.setattr(
         "mobian.services.lookup_service.log_timing", fake_log_timing
     )
-    LookupService(
-        FakeClient(), dictionary=FakeDictionary(jue_entry())
-    ).lookup_confirmed("㺷")
+    LookupService(dictionary=FakeDictionary(jue_entry())).lookup_confirmed("㺷")
     assert ("dictionary_lookup", {"source": "Unihan", "source_version": "test"}) in calls
 
 
 def test_relookup_item_skips_local_notebook():
     local = {"字": "甲", "拼音": "jiǎ", "现代义项": "义"}
     item = LookupService(
-        FakeClient(),
         local_lookup=lambda char: local,
         dictionary=FakeDictionary(None),
     ).relookup_item("甲")
@@ -460,7 +286,7 @@ def test_relookup_item_skips_local_notebook():
 
 def test_relookup_item_dictionary_error_is_local_miss_with_warning():
     dictionary = FakeDictionary(error=UnihanDataError("bad data"))
-    item = LookupService(FakeClient(), dictionary=dictionary).relookup_item("甲")
+    item = LookupService(dictionary=dictionary).relookup_item("甲")
     assert not item.ok()
     assert isinstance(item.error, LocalDictionaryMiss)
     assert item.warning
@@ -483,121 +309,49 @@ def local_candidate(char):
     return Candidate(char, 1.0, source="local")
 
 
-def test_unique_local_candidate_skips_model():
+def test_unique_local_candidate_stays_local():
     local = FakeLocal([local_candidate("龘")])
-    client = FakeClient()
-    service = LookupService(client, local_recognizer=local, prepare=lambda p: p)
+    service = LookupService(local_recognizer=local)
     result = service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
     assert [c.char for c in result.candidates] == ["龘"]
     assert result.candidates[0].source == "local"
-    assert client.recognize_seen == []
 
 
-def test_multiple_local_candidates_stay_local_without_model():
+def test_multiple_local_candidates_stay_local():
     local = FakeLocal([local_candidate("甲"), local_candidate("乙")])
-    client = FakeClient()
-    service = LookupService(client, local_recognizer=local, prepare=lambda p: p)
+    service = LookupService(local_recognizer=local)
     result = service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
     assert [c.char for c in result.candidates] == ["甲", "乙"]
-    assert client.recognize_seen == []
 
 
-def test_no_local_candidates_return_empty_without_model():
+def test_no_local_candidates_return_empty():
     local = FakeLocal([])
-    client = FakeClient()
-    service = LookupService(client, local_recognizer=local, prepare=lambda p: p)
+    service = LookupService(local_recognizer=local)
     result = service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
     assert result.candidates == []
-    assert client.recognize_seen == []
 
 
-def test_local_unavailable_returns_warning_without_model():
+def test_local_unavailable_returns_warning():
     local = FakeLocal(error=LocalRecognizerUnavailable("未安装中文手写语言包"))
-    client = FakeClient()
-    service = LookupService(client, local_recognizer=local, prepare=lambda p: p)
+    service = LookupService(local_recognizer=local)
     result = service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
     assert result.warning == "未安装中文手写语言包"
     assert result.candidates == []
-    assert client.recognize_seen == []
 
 
-def test_recognize_with_model_merges_existing():
-    existing = [local_candidate("甲")]
-    service = LookupService(FakeClient(), prepare=lambda p: p)
-    result = service.recognize_with_model(b"png", existing)
-    assert [c.char for c in result.candidates] == ["甲", "龘", "龖"]
-
-
-def test_recognize_with_model_failure_keeps_existing():
-    existing = [local_candidate("甲")]
-
-    class Broken(FakeClient):
-        def recognize_image(self, png, timeout=None):
-            raise UserFacingError("模型失败")
-
-    service = LookupService(Broken(), prepare=lambda p: p)
-    result = service.recognize_with_model(b"png", existing)
-    assert [c.char for c in result.candidates] == ["甲"]
-    assert result.warning
-
-
-def test_recognize_local_returns_candidates_without_model():
+def test_recognize_local_returns_candidates():
     local = FakeLocal([local_candidate("甲"), local_candidate("乙")])
-    client = FakeClient()
-    service = LookupService(client, local_recognizer=local, prepare=lambda p: p)
+    service = LookupService(local_recognizer=local)
     result = service.recognize_local([[(1.0, 1.0, 0.5)]])
     assert [c.char for c in result.candidates] == ["甲", "乙"]
-    assert client.recognize_seen == []
 
 
-def test_recognize_local_warns_without_model_when_unavailable():
+def test_recognize_local_warns_when_unavailable():
     local = FakeLocal(error=LocalRecognizerUnavailable("未安装中文手写语言包"))
-    client = FakeClient()
-    service = LookupService(client, local_recognizer=local, prepare=lambda p: p)
+    service = LookupService(local_recognizer=local)
     result = service.recognize_local([[(1.0, 1.0, 0.5)]])
     assert result.candidates == []
     assert result.warning == "未安装中文手写语言包"
-    assert client.recognize_seen == []
-
-
-def test_recognize_with_model_forwards_timeout():
-    service = LookupService(FakeClient(), prepare=lambda p: p)
-    service.recognize_with_model(
-        b"png", [local_candidate("甲")], timeout=60.0
-    )
-    assert service.client.recognize_timeouts == [60.0]
-
-
-def test_recognize_with_model_timeout_keeps_existing_and_warning():
-    existing = [local_candidate("甲")]
-
-    class TimeoutClient(FakeClient):
-        def recognize_image(self, png, timeout=None):
-            raise UserFacingError("请求超时")
-
-    service = LookupService(TimeoutClient(), prepare=lambda p: p)
-    result = service.recognize_with_model(b"png", existing, timeout=15.0)
-    assert [c.char for c in result.candidates] == ["甲"]
-    assert result.warning
-
-
-def test_recognize_with_model_failure_without_existing_returns_warning():
-    class TimeoutClient(FakeClient):
-        def recognize_image(self, png, timeout=None):
-            raise UserFacingError("请求超时")
-
-    service = LookupService(TimeoutClient(), prepare=lambda p: p)
-    result = service.recognize_with_model(b"png", [], timeout=15.0)
-    assert result.candidates == []
-    assert result.warning
-
-
-def test_recognize_with_model_preserves_local_warning():
-    service = LookupService(FakeClient(), prepare=lambda p: p)
-    result = service.recognize_with_model(
-        b"png", [local_candidate("甲")], warning="本地识别不可用"
-    )
-    assert "本地识别不可用" in result.warning
 
 
 class FakeSegmenter:
@@ -631,13 +385,10 @@ def test_multi_prefers_local_top_candidate_without_vlm():
             [Candidate("乙", 1.0, source="local")],
         ]
     )
-    client = FakeClient()
     service = LookupService(
-        client,
         local_recognizer=ink,
         stroke_segmenter=FakeSegmenter(segments),
         local_lookup=lambda char: {"字": char, "拼音": "x", "现代义项": "义"},
-        prepare=lambda p: p,
     )
     items = service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
     assert [item.confirmed_char for item in items] == ["甲", "乙"]
@@ -649,7 +400,6 @@ def test_multi_prefers_local_top_candidate_without_vlm():
     assert len(ink.calls) == 2
     assert ink.calls[0] == [[(10, 10, 0.5)]]
     assert ink.calls[1] == [[(100, 10, 0.5)]]
-    assert client.seen == []
 
 
 def test_multi_dictionary_hits_are_local_without_explanation_model():
@@ -672,21 +422,10 @@ def test_multi_dictionary_hits_are_local_without_explanation_model():
             )
 
     dictionary = CharDictionary()
-    client = FakeClient()
-
-    def unexpected(*args):
-        raise AssertionError("model called")
-
-    client.explain_text = unexpected
-    client.explain_with_hint = unexpected
-    client.lookup_text = unexpected
-    client.lookup_with_hint = unexpected
     service = LookupService(
-        client,
         local_recognizer=ink,
         stroke_segmenter=FakeSegmenter(segments),
         dictionary=dictionary,
-        prepare=lambda p: p,
     )
     items = service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
     assert [item.source for item in items] == ["local-dictionary", "local-dictionary"]
@@ -716,10 +455,8 @@ def test_multi_passes_segment_png_to_lookup_confirmed(monkeypatch):
         )
 
     service = LookupService(
-        FakeClient(),
         local_recognizer=ink,
         stroke_segmenter=FakeSegmenter(segments),
-        prepare=lambda p: p,
     )
     monkeypatch.setattr(service, "lookup_confirmed", fake_lookup)
     items = service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
@@ -733,7 +470,6 @@ def test_multi_empty_local_candidates_raise_without_model():
         StrokeSegment(([(100, 10, 0.5)],), b"png-2"),
     ]
     ink = FakeInk([[Candidate("甲", 1.0)], []])
-    client = FakeClient([JSON])
     confirmed = []
 
     def local_lookup(char):
@@ -741,17 +477,13 @@ def test_multi_empty_local_candidates_raise_without_model():
         return {"字": char, "拼音": "x", "现代义项": "义"}
 
     service = LookupService(
-        client,
         local_recognizer=ink,
         stroke_segmenter=FakeSegmenter(segments),
-        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
         local_lookup=local_lookup,
-        prepare=lambda p: p,
     )
     with pytest.raises(LocalMultiRecognitionError):
         service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
     assert confirmed == []
-    assert client.seen == []
 
 
 def test_multi_local_exception_raises_without_model():
@@ -761,18 +493,13 @@ def test_multi_local_exception_raises_without_model():
         def recognize(self, strokes, *, max_candidates=3):
             raise UserFacingError("ink broke")
 
-    client = FakeClient([JSON])
     service = LookupService(
-        client,
         local_recognizer=BrokenInk(),
         stroke_segmenter=FakeSegmenter(segments),
-        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
         local_lookup=lambda char: (_ for _ in ()).throw(AssertionError("local called")),
-        prepare=lambda p: p,
     )
     with pytest.raises(LocalMultiRecognitionError):
         service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-    assert client.seen == []
 
 
 def test_multi_stroke_segmentation_error_raises_without_model():
@@ -780,68 +507,38 @@ def test_multi_stroke_segmentation_error_raises_without_model():
         def __call__(self, strokes, size, *, max_segments):
             raise StrokeSegmentationError("bad grouping")
 
-    client = FakeClient([JSON])
     service = LookupService(
-        client,
         local_recognizer=FakeInk([]),
         stroke_segmenter=BrokenSegmenter(),
-        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
-        prepare=lambda p: p,
     )
     with pytest.raises(LocalMultiRecognitionError):
         service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-    assert client.seen == []
 
 
 def test_multi_without_local_recognizer_raises_without_model():
-    client = FakeClient([JSON])
-    service = LookupService(
-        client,
-        stroke_segmenter=FakeSegmenter([]),
-        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
-        prepare=lambda p: p,
-    )
+    service = LookupService(stroke_segmenter=FakeSegmenter([]))
     with pytest.raises(LocalMultiRecognitionError):
         service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-    assert client.seen == []
 
 
 def test_multi_without_strokes_or_size_raises_without_model():
-    client = FakeClient([JSON, JSON])
     service = LookupService(
-        client,
         local_recognizer=FakeInk([[Candidate("甲", 1.0)]]),
         stroke_segmenter=FakeSegmenter([]),
-        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
         local_lookup=lambda char: (_ for _ in ()).throw(AssertionError("local called")),
-        prepare=lambda p: p,
     )
     with pytest.raises(LocalMultiRecognitionError):
         service.lookup_multi(b"png", None, (200, 100))
     with pytest.raises(LocalMultiRecognitionError):
         service.lookup_multi(b"png", [[(1, 1, 0.5)]], None)
-    assert client.seen == []
-
-
-def test_lookup_multi_with_model_is_explicit_and_marks_source():
-    client = FakeClient([JSON])
-    service = LookupService(
-        client,
-        local_recognizer=FakeInk([]),
-        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
-        prepare=lambda p: p,
-    )
-    items = service.lookup_multi_with_model(b"png")
-    assert len(items) == 1
-    assert items[0].source == "model-unverified"
-    assert items[0].warning and "已使用模型识别" in items[0].warning
-    assert client.seen == [b"vlm"]
 
 
 def test_multi_excessive_stroke_segments_raise():
-    segments = [StrokeSegment(([(10, 10, 0.5)],), b"a"), StrokeSegment(([(100, 10, 0.5)],), b"b")]
+    segments = [
+        StrokeSegment(([(10, 10, 0.5)],), b"a"),
+        StrokeSegment(([(100, 10, 0.5)],), b"b"),
+    ]
     service = LookupService(
-        FakeClient(),
         local_recognizer=FakeInk([]),
         stroke_segmenter=FakeSegmenter(segments, excessive=True),
     )
@@ -857,7 +554,6 @@ def test_multi_passes_max_segments_to_stroke_segmenter():
     )
     ink = FakeInk([[Candidate("甲", 1.0)]])
     service = LookupService(
-        FakeClient(),
         local_recognizer=ink,
         stroke_segmenter=segmenter,
         local_lookup=lambda char: {"字": char, "拼音": "x", "现代义项": "义"},
@@ -867,17 +563,14 @@ def test_multi_passes_max_segments_to_stroke_segmenter():
     assert segmenter.max_segments == 7
 
 
-def test_multi_stroke_segmentation_error_logs_fallback_reason(caplog):
+def test_multi_stroke_segmentation_error_logs_reason(caplog):
     class BrokenSegmenter:
         def __call__(self, strokes, size, *, max_segments):
             raise StrokeSegmentationError("bad grouping")
 
     service = LookupService(
-        FakeClient([JSON]),
         local_recognizer=FakeInk([]),
         stroke_segmenter=BrokenSegmenter(),
-        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
-        prepare=lambda p: p,
     )
     with caplog.at_level(logging.WARNING, logger="mobian.lookup"):
         with pytest.raises(LocalMultiRecognitionError):
@@ -894,26 +587,14 @@ def test_multi_local_recognition_error_logs_reason(caplog):
             raise UserFacingError("ink broke")
 
     service = LookupService(
-        FakeClient([JSON]),
         local_recognizer=BrokenInk(),
         stroke_segmenter=FakeSegmenter(segments),
-        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
-        prepare=lambda p: p,
     )
     with caplog.at_level(logging.WARNING, logger="mobian.lookup"):
         with pytest.raises(LocalMultiRecognitionError):
             service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
     assert "多字本地识别失败" in caplog.text
     assert "ink broke" in caplog.text
-
-
-def test_lookup_segments_marks_model_results_unverified():
-    client = FakeClient([JSON, "bad json"])
-    service = LookupService(client, now=fixed_now, prepare=lambda p: p)
-    items = service.lookup_segments([b"a", b"b"])
-    assert items[0].ok() and items[0].source == "model-unverified"
-    assert items[1].error is not None and items[1].source == "model-unverified"
-    assert [item.source_png for item in items] == [b"a", b"b"]
 
 
 def test_multi_wide_canvas_centered_local_uses_content_cropped_segments():
@@ -928,9 +609,7 @@ def test_multi_wide_canvas_centered_local_uses_content_cropped_segments():
         ]
     )
     rows = {char: {"字": char, "拼音": "x", "现代义项": "义"} for char in ("甲", "乙")}
-    client = FakeClient()
     service = LookupService(
-        client,
         local_recognizer=ink,
         local_lookup=rows.get,
         stroke_segmenter=segment_strokes,
@@ -948,57 +627,19 @@ def test_multi_wide_canvas_centered_local_uses_content_cropped_segments():
         [[(800, 100, 0.5), (840, 100, 0.5)]],
         [[(860, 100, 0.5), (900, 100, 0.5)]],
     ]
-    assert client.seen == []
-
-
-def test_multi_with_model_uses_content_cropped_segments_in_order():
-    image = Image.new("RGB", (2000, 300), "white")
-    draw = ImageDraw.Draw(image)
-    draw.rectangle([800, 100, 829, 199], fill="black")
-    draw.rectangle([870, 100, 949, 199], fill="black")
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    full = buffer.getvalue()
-
-    prepared_inputs = []
-
-    def prepare(png):
-        prepared_inputs.append(png)
-        return prepare_for_model(png)
-
-    client = FakeClient([JSON, JSON])
-    service = LookupService(client, now=fixed_now, prepare=prepare)
-
-    items = service.lookup_multi_with_model(full)
-
-    assert len(items) == 2
-    assert all(item.warning and "已使用模型识别" in item.warning for item in items)
-    assert [item.source for item in items] == ["model-unverified"] * 2
-    source_widths = [_size(item.source_png)[0] for item in items]
-    assert all(width < 300 for width in source_widths)
-    assert source_widths[0] < source_widths[1]
-    assert prepared_inputs == [item.source_png for item in items]
-    assert client.seen == [prepare_for_model(png) for png in prepared_inputs]
-    for item in items:
-        assert _size(item.source_png) != _size(full)
 
 
 def test_multi_no_ink_raises_without_calling_model():
     blank = Image.new("RGB", (2000, 300), "white")
     buffer = io.BytesIO()
     blank.save(buffer, format="PNG")
-    client = FakeClient()
     service = LookupService(
-        client,
         local_recognizer=FakeInk([]),
         local_lookup=lambda char: {"字": char, "拼音": "x", "现代义项": "义"},
-        prepare=lambda p: p,
     )
 
     with pytest.raises(LocalMultiRecognitionError):
         service.lookup_multi(buffer.getvalue(), [], (2000, 300))
-
-    assert client.seen == []
 
 
 class SequenceLocal:
@@ -1013,9 +654,7 @@ class SequenceLocal:
 
 
 def test_single_plan_has_one_group_and_source_png():
-    service = LookupService(
-        FakeClient(), local_recognizer=FakeLocal([]), prepare=lambda p: p
-    )
+    service = LookupService(local_recognizer=FakeLocal([]))
     strokes = [[(1.0, 1.0, 0.5)]]
     plan = service.build_recognition_plan(
         RecognitionMode.SINGLE, b"png", strokes, (100, 100)
@@ -1029,16 +668,14 @@ def test_single_plan_has_one_group_and_source_png():
 
 
 def test_single_plan_returns_none_without_local_or_strokes():
-    no_local = LookupService(FakeClient(), prepare=lambda p: p)
+    no_local = LookupService()
     assert (
         no_local.build_recognition_plan(
             RecognitionMode.SINGLE, b"png", [[(1.0, 1.0, 0.5)]], (100, 100)
         )
         is None
     )
-    service = LookupService(
-        FakeClient(), local_recognizer=FakeLocal([]), prepare=lambda p: p
-    )
+    service = LookupService(local_recognizer=FakeLocal([]))
     assert (
         service.build_recognition_plan(RecognitionMode.SINGLE, b"png", None, (100, 100))
         is None
@@ -1050,9 +687,7 @@ def test_single_plan_returns_none_without_local_or_strokes():
 
 
 def test_build_recognition_plan_rejects_unknown_mode():
-    service = LookupService(
-        FakeClient(), local_recognizer=FakeLocal([]), prepare=lambda p: p
-    )
+    service = LookupService(local_recognizer=FakeLocal([]))
     with pytest.raises(ValueError):
         service.build_recognition_plan(
             "stamp",  # type: ignore[arg-type]
@@ -1069,11 +704,9 @@ def test_multi_plan_uses_segmenter_groups_and_auto_select():
     ]
     segmenter = FakeSegmenter(segments)
     service = LookupService(
-        FakeClient(),
         local_recognizer=FakeInk([]),
         stroke_segmenter=segmenter,
         max_segments=9,
-        prepare=lambda p: p,
     )
     plan = service.build_recognition_plan(
         RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
@@ -1091,10 +724,8 @@ def test_multi_plan_uses_segmenter_groups_and_auto_select():
 
 def test_multi_plan_returns_none_without_local_strokes_or_size():
     service = LookupService(
-        FakeClient(),
         local_recognizer=FakeInk([]),
         stroke_segmenter=FakeSegmenter([]),
-        prepare=lambda p: p,
     )
     assert (
         service.build_recognition_plan(
@@ -1112,9 +743,7 @@ def test_multi_plan_returns_none_without_local_strokes_or_size():
         )
         is None
     )
-    no_local = LookupService(
-        FakeClient(), stroke_segmenter=FakeSegmenter([]), prepare=lambda p: p
-    )
+    no_local = LookupService(stroke_segmenter=FakeSegmenter([]))
     assert (
         no_local.build_recognition_plan(
             RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
@@ -1125,10 +754,8 @@ def test_multi_plan_returns_none_without_local_strokes_or_size():
 
 def test_multi_plan_returns_none_when_segmenter_has_no_groups():
     service = LookupService(
-        FakeClient(),
         local_recognizer=FakeInk([]),
         stroke_segmenter=FakeSegmenter([]),
-        prepare=lambda p: p,
     )
     assert (
         service.build_recognition_plan(
@@ -1144,10 +771,8 @@ def test_multi_plan_returns_none_when_segmenter_raises(caplog):
             raise StrokeSegmentationError("bad grouping")
 
     service = LookupService(
-        FakeClient(),
         local_recognizer=FakeInk([]),
         stroke_segmenter=BrokenSegmenter(),
-        prepare=lambda p: p,
     )
     with caplog.at_level(logging.WARNING, logger="mobian.lookup"):
         plan = service.build_recognition_plan(
@@ -1164,10 +789,8 @@ def test_multi_plan_excessive_segments_raise():
         StrokeSegment(([(100, 10, 0.5)],), b"b"),
     ]
     service = LookupService(
-        FakeClient(),
         local_recognizer=FakeInk([]),
         stroke_segmenter=FakeSegmenter(segments, excessive=True),
-        prepare=lambda p: p,
     )
     with pytest.raises(TooManySegmentsError) as exc:
         service.build_recognition_plan(
@@ -1182,11 +805,9 @@ def test_multi_plan_too_many_segments_raise():
         StrokeSegment(([(index, 10, 0.5)],), bytes([index])) for index in range(3)
     ]
     service = LookupService(
-        FakeClient(),
         local_recognizer=FakeInk([]),
         stroke_segmenter=FakeSegmenter(segments),
         max_segments=2,
-        prepare=lambda p: p,
     )
     with pytest.raises(TooManySegmentsError) as exc:
         service.build_recognition_plan(
@@ -1207,10 +828,8 @@ def test_recognize_plan_preserves_candidate_and_group_order():
         ]
     )
     service = LookupService(
-        FakeClient(),
         local_recognizer=local,
         stroke_segmenter=FakeSegmenter(segments),
-        prepare=lambda p: p,
     )
     plan = service.build_recognition_plan(
         RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
@@ -1232,10 +851,8 @@ def test_recognize_plan_preserves_empty_candidates_and_local_warning():
     ]
     local = SequenceLocal([[], LocalRecognizerUnavailable("未安装中文手写语言包")])
     service = LookupService(
-        FakeClient(),
         local_recognizer=local,
         stroke_segmenter=FakeSegmenter(segments),
-        prepare=lambda p: p,
     )
     plan = service.build_recognition_plan(
         RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
@@ -1249,7 +866,7 @@ def test_recognize_plan_preserves_empty_candidates_and_local_warning():
 
 
 def test_multi_adapter_uses_recognition_plan_groups_in_order(monkeypatch):
-    service = LookupService(FakeClient(), prepare=lambda p: p)
+    service = LookupService()
     groups = (
         RecognitionGroup(([(10, 10, 0.5)],), b"png-1"),
         RecognitionGroup(([(100, 10, 0.5)],), b"png-2"),
@@ -1306,12 +923,7 @@ def test_multi_adapter_uses_recognition_plan_groups_in_order(monkeypatch):
 
 
 def test_multi_adapter_empty_group_raises_without_partial_lookups(monkeypatch):
-    client = FakeClient([JSON])
-    service = LookupService(
-        client,
-        prepare=lambda p: p,
-        segmenter=lambda png: SegmentationResult([b"vlm"], excessive=False),
-    )
+    service = LookupService()
     groups = (
         RecognitionGroup(([(10, 10, 0.5)],), b"png-1"),
         RecognitionGroup(([(100, 10, 0.5)],), b"png-2"),
@@ -1333,6 +945,3 @@ def test_multi_adapter_empty_group_raises_without_partial_lookups(monkeypatch):
 
     with pytest.raises(LocalMultiRecognitionError):
         service.lookup_multi(b"full", [[(1, 1, 0.5)]], (200, 100))
-
-    assert client.seen == []
-

@@ -9,7 +9,6 @@ from mobian.infra.image_renderer import (
     SEGMENT_MARGIN,
     StrokeSegmentationError,
     _content_bbox,
-    prepare_for_model,
     render_strokes,
     segment_png,
     segment_strokes,
@@ -58,56 +57,8 @@ def test_many_segments_flagged_excessive():
     assert result.excessive is True
     assert len(result.segments) == 13
 
-def _ink_png(width, height, box):
-    image = Image.new("RGB", (width, height), "white")
-    ImageDraw.Draw(image).rectangle(box, fill="black")
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
 def _size(png):
     return Image.open(io.BytesIO(png)).size
-
-
-def test_prepare_crops_to_ink_with_padding():
-    png = _ink_png(200, 120, [50, 30, 79, 59])
-    assert _size(prepare_for_model(png, padding=10, min_short_side=0)) == (50, 50)
-
-
-def test_prepare_clamps_padding_at_edges():
-    png = _ink_png(100, 100, [0, 0, 9, 9])
-    assert _size(prepare_for_model(png, padding=10, min_short_side=0)) == (20, 20)
-
-
-def test_prepare_upscales_small_ink_to_short_side():
-    png = _ink_png(100, 100, [10, 10, 19, 19])
-    assert _size(prepare_for_model(png, padding=0)) == (256, 256)
-
-
-def test_prepare_downscales_long_side():
-    png = _ink_png(2000, 1000, [0, 0, 1999, 999])
-    assert _size(prepare_for_model(png, padding=0)) == (1024, 512)
-
-
-def test_prepare_extreme_aspect_prioritizes_long_side():
-    png = _ink_png(2000, 100, [0, 0, 1999, 99])
-    width, height = _size(prepare_for_model(png, padding=0))
-    assert width == 1024
-    assert height < 256
-
-
-def test_prepare_preserves_aspect_ratio():
-    png = _ink_png(200, 100, [50, 25, 149, 74])
-    assert _size(prepare_for_model(png, padding=0)) == (512, 256)
-
-
-def test_prepare_no_ink_returns_original_bytes():
-    image = Image.new("RGB", (100, 100), "white")
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    png = buffer.getvalue()
-    assert prepare_for_model(png, padding=10) == png
 
 
 def test_render_strokes_does_not_pre_shrink():

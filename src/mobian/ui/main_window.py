@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
 from mobian.core.errors import LocalMultiRecognitionError
 from mobian.core.models import Candidate, Stroke
 from mobian.core.validation import ModelOutputError, normalize_char
-from mobian.infra.llm_client import LLMClient, LLMConfig
 from mobian.infra.timing import log_timing
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.services.lookup_service import LookupItem, LookupService, TooManySegmentsError
@@ -172,7 +171,6 @@ class MainWindow(QMainWindow):
         notebook_service = NotebookService(TSVRepository(Path(settings.notebook_path)))
         self.notebook_service = notebook_service
         self.lookup_service = LookupService(
-            LLMClient(LLMConfig(settings.base_url, settings.model, settings.api_key)),
             local_lookup=notebook_service.find_complete_row,
             local_recognizer=self.local_recognizer,
             dictionary=self.dictionary,
@@ -231,12 +229,6 @@ class MainWindow(QMainWindow):
         self._query_png = png
         worker.localCandidatesReady.connect(
             lambda result, w=worker: self._on_local_candidates(w, result)
-        )
-        worker.modelStarted.connect(
-            lambda w=worker: self._on_model_started(w)
-        )
-        worker.candidatesReady.connect(
-            lambda result, w=worker: self._on_candidates(w, result)
         )
         worker.failed.connect(
             lambda error, w=worker: self._on_worker_failed(
