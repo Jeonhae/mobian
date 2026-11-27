@@ -9,18 +9,131 @@ from PySide6.QtWidgets import (
 )
 
 from mobian.core.dictionary import DictionaryEntry
-from mobian.core.errors import LocalDictionaryMiss
+from mobian.core.errors import LocalDictionaryMiss, UserFacingError
 from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
 from mobian.services.lookup_service import (
     MULTI_CANDIDATE_WARNING,
     LookupItem,
 )
-from mobian.ui.result_panel import FieldEditor, ResultCard, ResultPanel
+from mobian.ui.result_panel import (
+    FieldEditor,
+    GroupResultView,
+    GroupStatus,
+    ResultCard,
+    ResultPanel,
+)
 
 
 def make_item(char="龘", source=None):
     entry = RareCharEntry(char, [Reading("dá", ["达"], ["龙飞之貌"])], updated_at="t")
     return LookupItem(entry=entry, error=None, source_png=b"img", source=source)
+
+
+def test_pending_and_empty_cards(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [
+            GroupResultView(0, GroupStatus.PENDING),
+            GroupResultView(1, GroupStatus.EMPTY),
+        ]
+    )
+    assert panel._cards[0].placeholder_text() == "更新中"
+    assert panel._cards[1].placeholder_text().startswith("第 2 字")
+    assert panel._cards[1].favorite_button is None
+
+
+def test_result_card_has_no_char_correction(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_result(0, make_item())
+    card = panel._cards[0]
+    assert card.char_input is None
+    assert not hasattr(panel, "request_relookup")
+    assert "按字重查" not in [
+        button.text() for button in card.findChildren(QPushButton)
+    ]
+
+
+def test_updating_placeholder_has_no_favorite_or_controls(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states([GroupResultView(0, GroupStatus.UPDATING)])
+    card = panel._cards[0]
+    assert card.placeholder_text() == "更新中"
+    assert card.favorite_button is None
+    assert card.char_input is None
+    assert card.findChildren(QPushButton) == []
+
+
+def test_single_empty_placeholder_is_not_numbered(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states([GroupResultView(0, GroupStatus.EMPTY)])
+    assert panel._cards[0].placeholder_text() == "等待手动输入"
+
+
+def test_ready_group_state_shows_normal_card(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [
+            GroupResultView(0, GroupStatus.READY, make_item("甲")),
+            GroupResultView(1, GroupStatus.EMPTY),
+        ]
+    )
+    card = panel._cards[0]
+    assert card.fields["字"].text() == "甲"
+    assert card.favorite_button is not None
+    assert panel._cards[1].placeholder_text().startswith("第 2 字")
+
+
+def test_set_group_result_replaces_placeholder(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [
+            GroupResultView(0, GroupStatus.PENDING),
+            GroupResultView(1, GroupStatus.PENDING),
+        ]
+    )
+    panel.set_group_result(0, make_item("甲"))
+    card = panel._cards[0]
+    assert card.fields["字"].text() == "甲"
+    assert card.favorite_button is not None
+    assert panel._cards[1].placeholder_text() == "更新中"
+
+
+def test_set_group_status_replaces_result_with_placeholder(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_result(0, make_item("甲"))
+    panel.set_group_status(0, GroupStatus.UPDATING)
+    card = panel._cards[0]
+    assert card.placeholder_text() == "更新中"
+    assert card.favorite_button is None
+    assert card.fields == {}
+
+
+def test_error_state_renders_failure_with_retry(qtbot):
+    item = LookupItem(
+        entry=None,
+        error=UserFacingError("查询坏了"),
+        source_png=b"img",
+        confirmed_char="甲",
+    )
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states([GroupResultView(0, GroupStatus.ERROR, item)])
+    card = panel._cards[0]
+    texts = [label.text() for label in card.findChildren(QLabel)]
+    assert any("查询坏了" in text for text in texts)
+    retry = next(
+        button for button in card.findChildren(QPushButton) if button.text() == "重试"
+    )
+    with qtbot.waitSignal(panel.retryRequested, timeout=1000) as blocker:
+        retry.click()
+    assert blocker.args == [0]
 
 
 def make_facts_item(
@@ -141,7 +254,7 @@ def test_local_dictionary_miss_shows_local_message(qtbot):
     assert card.findChild(QPushButton) is not None
 
 
-def test_dictionary_miss_keeps_manual_correction_and_relookup(qtbot):
+def test_dictionary_miss_has_no_char_correction_and_keeps_retry(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     panel.set_items(
@@ -155,24 +268,15 @@ def test_dictionary_miss_keeps_manual_correction_and_relookup(qtbot):
         ]
     )
     card = panel._cards[0]
-    assert card.char_input is not None
-    assert card.char_input.text() == "车"
+    texts = [label.text() for label in card.findChildren(QLabel)]
+    assert any("本地字库未收录" in text for text in texts)
+    assert card.char_input is None
     button_texts = [button.text() for button in card.findChildren(QPushButton)]
-    assert "按字重查" in button_texts
+    assert "按字重查" not in button_texts
     assert "重试" in button_texts
 
-    card.char_input.setText("車")
-    relookup = next(
-        button
-        for button in card.findChildren(QPushButton)
-        if button.text() == "按字重查"
-    )
-    with qtbot.waitSignal(panel.relookupRequested, timeout=1000) as blocker:
-        relookup.click()
-    assert blocker.args == [0, "車"]
 
-
-def test_multi_dictionary_miss_correction_relooks_correct_index(qtbot):
+def test_multi_dictionary_miss_cards_have_no_char_correction(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     panel.set_items(
@@ -191,19 +295,12 @@ def test_multi_dictionary_miss_correction_relooks_correct_index(qtbot):
             ),
         ]
     )
-    assert [card.char_input.text() for card in panel._cards if card.char_input] == [
-        "甲",
-        "乙",
-    ]
-    panel._cards[1].char_input.setText("丙")
-    relookup = next(
-        button
-        for button in panel._cards[1].findChildren(QPushButton)
-        if button.text() == "按字重查"
-    )
-    with qtbot.waitSignal(panel.relookupRequested, timeout=1000) as blocker:
-        relookup.click()
-    assert blocker.args == [1, "丙"]
+    assert len(panel._cards) == 2
+    for card in panel._cards:
+        assert card.char_input is None
+        button_texts = [button.text() for button in card.findChildren(QPushButton)]
+        assert "按字重查" not in button_texts
+        assert "重试" in button_texts
 
 
 LOCAL_ROW = {column: "" for column in TSV_HEADER}
@@ -256,14 +353,11 @@ def test_edit_char_and_favorite_emits_current_row(qtbot):
     assert blocker.args[1]["字"] == "乙"
 
 
-def test_relookup_emits_index_and_corrected_char(qtbot):
+def test_panel_has_no_request_relookup(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     panel.set_items([make_item()])
-    panel.set_edited_char(0, "乙")
-    with qtbot.waitSignal(panel.relookupRequested, timeout=1000) as blocker:
-        panel.request_relookup(0)
-    assert blocker.args == [0, "乙"]
+    assert not hasattr(panel, "request_relookup")
 
 
 def test_result_panel_has_no_global_save_or_cancel_controls(qtbot):
@@ -349,13 +443,13 @@ def test_clicking_filled_star_emits_unfavorite_request(qtbot):
     assert blocker.args == [0, "甲"]
 
 
-def test_authoritative_char_input_does_not_change_star(qtbot):
+def test_authoritative_card_has_no_char_correction_and_star_uses_facts(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     panel.set_items([make_facts_item("㺷")], favorite_chars={"㺷"})
     card = panel._cards[0]
-    assert card.char_input is not None
-    card.char_input.setText("龘")
+    assert card.char_input is None
+    assert card.fields == {}
     assert card.current_char() == "㺷"
     assert card.favorite_button.text() == "★"
     with qtbot.waitSignal(panel.unfavoriteRequested, timeout=1000) as blocker:
@@ -591,10 +685,6 @@ def test_facts_edited_row_uses_facts_char_and_pinyin(qtbot):
     qtbot.addWidget(panel)
     panel.set_items([make_facts_item()])
     card = panel._cards[0]
-    panel.set_edited_char(0, "龘")
-    with qtbot.waitSignal(panel.relookupRequested, timeout=1000) as blocker:
-        panel.request_relookup(0)
-    assert blocker.args == [0, "龘"]
     row = card.edited_row()
     assert row["字"] == "㺷"
     assert row["拼音"] == "xù"
@@ -602,15 +692,15 @@ def test_facts_edited_row_uses_facts_char_and_pinyin(qtbot):
     assert set(row) == set(TSV_HEADER)
 
 
-def test_facts_correction_uses_char_input_not_fields(qtbot):
+def test_facts_card_has_no_char_input(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     panel.set_items([make_facts_item()])
     card = panel._cards[0]
-    assert card.char_input is not None
-    assert card.char_input.text() == "㺷"
+    assert card.char_input is None
+    assert "字" not in card.fields
     panel.set_edited_char(0, "龘")
-    assert card.char_input.text() == "龘"
+    assert card.current_char() == "㺷"
 
 
 def test_entry_only_edited_row_uses_existing_fields(qtbot):

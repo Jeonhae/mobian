@@ -1,3 +1,6 @@
+from dataclasses import dataclass
+from enum import Enum
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
@@ -23,6 +26,25 @@ LONG_FIELDS = {"同音字", "现代义项", "文言语境例句", "异体通假"
 FACT_COLUMNS = ("字", "拼音", "字库释义", "结构/笔画", "来源/版本")
 MISSING_DEFINITION = "字库未提供释义"
 MISSING_FACT = "字库未提供"
+PENDING_TEXT = "更新中"
+UPDATING_TEXT = "更新中"
+EMPTY_TEXT = "等待手动输入"
+ERROR_TEXT = "查询失败"
+
+
+class GroupStatus(Enum):
+    PENDING = "pending"
+    UPDATING = "updating"
+    READY = "ready"
+    EMPTY = "empty"
+    ERROR = "error"
+
+
+@dataclass
+class GroupResultView:
+    index: int
+    status: GroupStatus
+    item: LookupItem | None = None
 
 
 def _normalized_char(raw: str) -> str | None:
@@ -128,7 +150,7 @@ class ResultCard(QGroupBox):
         self.fields: dict[str, QLineEdit | QPlainTextEdit] = {}
         self.fact_labels: dict[str, QLabel] = {}
         self.explanation_fields: dict[str, QLineEdit | QPlainTextEdit] = {}
-        self.char_input: QLineEdit | None = None
+        self.char_input = None
         self.source_label: QLabel | None = None
         self.warning_label: QLabel | None = None
         self.favorite_button: QToolButton | None = None
@@ -142,20 +164,11 @@ class ResultCard(QGroupBox):
         elif item.display_row():
             self._build_fields(layout, item.display_row())
             self._add_source_label(layout, item)
-            self._add_relookup(layout)
         else:
             message = item.error.message if item.error else "未知错误"
             if not isinstance(item.error, LocalDictionaryMiss):
                 message = f"失败：{message}"
             layout.addWidget(QLabel(message))
-            correction = QHBoxLayout()
-            correction.addWidget(QLabel("修正识读字"))
-            self.char_input = QLineEdit(item.confirmed_char or "")
-            correction.addWidget(self.char_input)
-            relookup = QPushButton("按字重查")
-            relookup.clicked.connect(lambda: panel.request_relookup(index))
-            correction.addWidget(relookup)
-            layout.addLayout(correction)
             retry = QPushButton("重试")
             retry.clicked.connect(lambda: panel.request_retry(index))
             layout.addWidget(retry)
@@ -210,26 +223,10 @@ class ResultCard(QGroupBox):
                 layout.addWidget(QLabel(column))
                 layout.addWidget(label)
 
-        correction = QHBoxLayout()
-        correction.addWidget(QLabel("修正识读字"))
-        self.char_input = QLineEdit(item.confirmed_char or authoritative.char)
-        correction.addWidget(self.char_input)
-        relookup = QPushButton("按字重查")
-        relookup.clicked.connect(lambda: self.panel.request_relookup(self.index))
-        correction.addWidget(relookup)
-        layout.addLayout(correction)
-
     def _add_source_label(self, layout: QVBoxLayout, item: LookupItem) -> None:
         if item.source is not None:
             self.source_label = QLabel(self._source_text(item.source))
             layout.addWidget(self.source_label)
-
-    def _add_relookup(self, layout: QVBoxLayout) -> None:
-        buttons = QHBoxLayout()
-        relookup = QPushButton("按字重查")
-        relookup.clicked.connect(lambda: self.panel.request_relookup(self.index))
-        buttons.addWidget(relookup)
-        layout.addLayout(buttons)
 
     def edited_row(self) -> dict[str, str]:
         if self.item.authoritative is not None:
@@ -303,6 +300,58 @@ class ResultCard(QGroupBox):
         return self._SOURCE_TEXT.get(source, f"来源：{source}")
 
 
+class PlaceholderCard(QGroupBox):
+    def __init__(
+        self,
+        view: GroupResultView,
+        panel: "ResultPanel",
+        numbered: bool,
+    ) -> None:
+        super().__init__(f"结果 {view.index + 1}")
+        self.index = view.index
+        self.panel = panel
+        self.status = view.status
+        self.item = view.item
+        self.fields: dict[str, QLineEdit | QPlainTextEdit] = {}
+        self.fact_labels: dict[str, QLabel] = {}
+        self.explanation_fields: dict[str, QLineEdit | QPlainTextEdit] = {}
+        self.char_input = None
+        self.favorite_button = None
+        self.favorite_error_label: QLabel | None = None
+        self.source_label: QLabel | None = None
+        self.warning_label: QLabel | None = None
+        self._text = self._placeholder_text(view, numbered)
+        layout = QVBoxLayout(self)
+        label = QLabel(self._text)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        if view.status is GroupStatus.ERROR and view.item is not None:
+            if view.item.confirmed_char is not None:
+                retry = QPushButton("重试")
+                retry.clicked.connect(lambda: panel.request_retry(view.index))
+                layout.addWidget(retry)
+
+    @staticmethod
+    def _placeholder_text(view: GroupResultView, numbered: bool) -> str:
+        if view.status is GroupStatus.EMPTY:
+            text = EMPTY_TEXT
+        elif view.status is GroupStatus.ERROR:
+            error = view.item.error if view.item is not None else None
+            message = getattr(error, "message", None) or ERROR_TEXT
+            text = ERROR_TEXT if message == ERROR_TEXT else f"{ERROR_TEXT}：{message}"
+        else:
+            text = PENDING_TEXT if view.status is GroupStatus.PENDING else UPDATING_TEXT
+        if numbered and view.status in (GroupStatus.EMPTY, GroupStatus.ERROR):
+            return f"第 {view.index + 1} 字：{text}"
+        return text
+
+    def placeholder_text(self) -> str:
+        return self._text
+
+    def refresh_favorite(self) -> None:
+        return None
+
+
 def _field_text(field: QLineEdit | QPlainTextEdit) -> str:
     return field.text() if isinstance(field, QLineEdit) else field.toPlainText()
 
@@ -316,7 +365,8 @@ class ResultPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._items: list[LookupItem] = []
-        self._cards: list[ResultCard] = []
+        self._states: list[GroupResultView] = []
+        self._cards: list[ResultCard | PlaceholderCard] = []
         self._favorite_chars: set[str] = set()
         self._layout = QVBoxLayout(self)
         self._scroll = QScrollArea()
@@ -334,16 +384,28 @@ class ResultPanel(QWidget):
     ) -> None:
         self._items = items
         self._favorite_chars = set(favorite_chars) if favorite_chars else set()
-        while self._cards_layout.count():
-            layout_item = self._cards_layout.takeAt(0)
-            widget = layout_item.widget() if layout_item is not None else None
-            if widget:
-                widget.deleteLater()
-        self._cards = []
-        for index, item in enumerate(items):
-            card = ResultCard(item, index, self)
-            self._cards.append(card)
-            self._cards_layout.addWidget(card)
+        self.set_group_states(
+            [
+                GroupResultView(index, GroupStatus.READY, item)
+                for index, item in enumerate(items)
+            ]
+        )
+
+    def set_group_states(self, states: list[GroupResultView]) -> None:
+        self._states = sorted(states, key=lambda view: view.index)
+        self._rebuild_cards()
+
+    def set_group_result(self, index: int, item: LookupItem) -> None:
+        self._ensure_length(index + 1)
+        self._states[index] = GroupResultView(index, GroupStatus.READY, item)
+        self._replace_card(index)
+        self.refresh_favorites()
+
+    def set_group_status(self, index: int, status: GroupStatus) -> None:
+        self._ensure_length(index + 1)
+        existing = self._states[index]
+        self._states[index] = GroupResultView(index, status, existing.item)
+        self._replace_card(index)
         self.refresh_favorites()
 
     def set_favorite_chars(self, chars: set[str]) -> None:
@@ -361,32 +423,61 @@ class ResultPanel(QWidget):
     def replace_item(self, index: int, item: LookupItem) -> None:
         if not 0 <= index < len(self._items):
             return
-        old_card = self._cards[index]
-        self._cards_layout.removeWidget(old_card)
-        old_card.deleteLater()
         self._items[index] = item
-        card = ResultCard(item, index, self)
-        self._cards[index] = card
-        self._cards_layout.insertWidget(index, card)
+        self._states[index] = GroupResultView(index, GroupStatus.READY, item)
+        self._replace_card(index)
         self.refresh_favorites()
 
     def set_edited_char(self, index: int, char: str) -> None:
-        card = self._cards[index]
-        if card.char_input is not None:
-            card.char_input.setText(char)
+        if not 0 <= index < len(self._cards):
             return
-        field = card.fields.get("字")
+        field = self._cards[index].fields.get("字")
         if isinstance(field, QLineEdit):
             field.setText(char)
 
-    def request_relookup(self, index: int) -> None:
-        card = self._cards[index]
-        if card.char_input is not None:
-            char = card.char_input.text().strip()
-        else:
-            field = card.fields.get("字")
-            char = field.text().strip() if isinstance(field, QLineEdit) else ""
-        self.relookupRequested.emit(index, char)
-
     def request_retry(self, index: int) -> None:
         self.retryRequested.emit(index)
+
+    def _ensure_length(self, length: int) -> None:
+        if len(self._states) >= length:
+            return
+        for next_index in range(len(self._states), length):
+            self._states.append(GroupResultView(next_index, GroupStatus.PENDING))
+        self._rebuild_cards()
+
+    def _rebuild_cards(self) -> None:
+        while self._cards_layout.count():
+            layout_item = self._cards_layout.takeAt(0)
+            widget = layout_item.widget() if layout_item is not None else None
+            if widget:
+                widget.deleteLater()
+        self._cards = []
+        numbered = len(self._states) > 1
+        for view in self._states:
+            card = self._make_card(view, numbered)
+            self._cards.append(card)
+            self._cards_layout.addWidget(card)
+        self.refresh_favorites()
+
+    def _replace_card(self, index: int) -> None:
+        old_card = self._cards[index]
+        self._cards_layout.removeWidget(old_card)
+        old_card.deleteLater()
+        card = self._make_card(self._states[index], len(self._states) > 1)
+        self._cards[index] = card
+        self._cards_layout.insertWidget(index, card)
+
+    def _make_card(
+        self,
+        view: GroupResultView,
+        numbered: bool,
+    ) -> ResultCard | PlaceholderCard:
+        if view.status is GroupStatus.READY and view.item is not None:
+            return ResultCard(view.item, view.index, self)
+        if (
+            view.status is GroupStatus.ERROR
+            and view.item is not None
+            and not view.item.ok()
+        ):
+            return ResultCard(view.item, view.index, self)
+        return PlaceholderCard(view, self, numbered)

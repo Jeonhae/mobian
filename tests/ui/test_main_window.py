@@ -526,8 +526,7 @@ def test_relookup_uses_relookup_item_source(qtbot):
     window.candidate_panel.manual_input.setText("甲")
     window.candidate_panel.manual_button.click()
     qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
-    window.result_panel.set_edited_char(0, "乙")
-    window.result_panel.request_relookup(0)
+    window._on_relookup(0, "乙")
     qtbot.waitUntil(
         lambda: lookup.relookup_calls == ["乙"]
         and window.result_panel._items
@@ -559,8 +558,7 @@ def test_relookup_updates_item(qtbot):
     window.candidate_panel.manual_input.setText("甲")
     window.candidate_panel.manual_button.click()
     qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
-    window.result_panel.set_edited_char(0, "乙")
-    window.result_panel.request_relookup(0)
+    window._on_relookup(0, "乙")
     qtbot.waitUntil(
         lambda: window.result_panel._items[0].entry is not None
         and window.result_panel._items[0].entry.char == "乙",
@@ -718,9 +716,7 @@ def test_relookup_runs_in_worker_and_replaces_target(qtbot):
     window = make_window(qtbot, lookup)
     window._items = [make_item()]
     window.result_panel.set_items(window._items)
-    window.result_panel.set_edited_char(0, "甲")
-
-    window.result_panel.request_relookup(0)
+    window._on_relookup(0, "甲")
 
     assert lookup.started.wait(1.0)
     assert window._worker is not None
@@ -803,8 +799,7 @@ def test_relookup_is_blocked_while_worker_is_active(qtbot):
     window.result_panel.set_items(window._items)
     window._worker = LookupWorker(job=lambda: [])
 
-    window.result_panel.set_edited_char(0, "甲")
-    window.result_panel.request_relookup(0)
+    window._on_relookup(0, "甲")
 
     assert not lookup.started.wait(0.2)
     assert window.statusBar().currentMessage() == "请等待当前查询完成"
@@ -816,9 +811,7 @@ def test_relookup_failure_surfaces_warning(qtbot, monkeypatch):
     window = make_window(qtbot, FailingRelookup())
     window._items = [make_item()]
     window.result_panel.set_items(window._items)
-    window.result_panel.set_edited_char(0, "甲")
-
-    window.result_panel.request_relookup(0)
+    window._on_relookup(0, "甲")
 
     qtbot.waitUntil(lambda: bool(warnings), timeout=2000)
     assert warnings[0][1] == "重查失败"
@@ -869,9 +862,7 @@ def test_relookup_error_item_reports_failure_status(qtbot):
     window = make_window(qtbot, lookup)
     window._items = [make_item()]
     window.result_panel.set_items(window._items)
-    window.result_panel.set_edited_char(0, "乙")
-
-    window.result_panel.request_relookup(0)
+    window._on_relookup(0, "乙")
 
     qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
     status = window.statusBar().currentMessage()
@@ -886,9 +877,7 @@ def test_relookup_warning_item_is_surfaced(qtbot):
     window = make_window(qtbot, lookup)
     window._items = [make_item()]
     window.result_panel.set_items(window._items)
-    window.result_panel.set_edited_char(0, "乙")
-
-    window.result_panel.request_relookup(0)
+    window._on_relookup(0, "乙")
 
     qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
     assert window.statusBar().currentMessage() == "权威字库字符为 甲，已保留 乙"
@@ -1010,9 +999,7 @@ def test_facts_card_correction_relookup_saves_corrected_char(qtbot):
     )
     window._items = [facts_item]
     window.result_panel.set_items(window._items)
-    window.result_panel.set_edited_char(0, "甲")
-
-    window.result_panel.request_relookup(0)
+    window._on_relookup(0, "甲")
 
     qtbot.waitUntil(lambda: lookup.relookup_calls == ["甲"], timeout=2000)
     qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
@@ -1027,7 +1014,6 @@ def test_relookup_preserves_other_card_edits(qtbot):
     window = make_window(qtbot)
     window._items = [make_item("甲"), make_item("乙")]
     window.result_panel.set_items(window._items)
-    window.result_panel.set_edited_char(0, "丙")
     window.result_panel.set_edited_char(1, "保留")
 
     window._on_relookup(0, "丙")
@@ -1452,9 +1438,7 @@ def test_multi_relookup_uses_item_source_png_and_preserves_other_card(qtbot):
         make_multi_facts_item("玊", "sù", b"second"),
     ]
     window.result_panel.set_items(window._items)
-    window.result_panel.set_edited_char(1, "玉")
-
-    window.result_panel.request_relookup(1)
+    window._on_relookup(1, "玉")
 
     qtbot.waitUntil(lambda: lookup.relookup_calls == ["玉"], timeout=2000)
     qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
