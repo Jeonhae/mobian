@@ -1,3 +1,4 @@
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QLabel,
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import (
 from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import LocalDictionaryMiss, UserFacingError
 from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
+from mobian.core.recognition import RecognitionMode
 from mobian.services.lookup_service import (
     MULTI_CANDIDATE_WARNING,
     LookupItem,
@@ -36,7 +38,8 @@ def test_pending_and_empty_cards(qtbot):
         [
             GroupResultView(0, GroupStatus.PENDING),
             GroupResultView(1, GroupStatus.EMPTY),
-        ]
+        ],
+        RecognitionMode.MULTI,
     )
     assert panel._cards[0].placeholder_text() == "第 1 字更新中"
     assert panel._cards[1].placeholder_text().startswith("第 2 字")
@@ -50,7 +53,8 @@ def test_multi_updating_groups_have_distinct_numbered_text(qtbot):
         [
             GroupResultView(0, GroupStatus.UPDATING),
             GroupResultView(1, GroupStatus.UPDATING),
-        ]
+        ],
+        RecognitionMode.MULTI,
     )
     texts = [card.placeholder_text() for card in panel._cards]
     assert texts == ["第 1 字更新中", "第 2 字更新中"]
@@ -64,10 +68,53 @@ def test_multi_pending_and_updating_texts_are_numbered(qtbot):
         [
             GroupResultView(0, GroupStatus.PENDING),
             GroupResultView(1, GroupStatus.UPDATING),
-        ]
+        ],
+        RecognitionMode.MULTI,
     )
     assert panel._cards[0].placeholder_text() == "第 1 字更新中"
     assert panel._cards[1].placeholder_text() == "第 2 字更新中"
+
+
+def test_single_group_pending_is_unnumbered(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [GroupResultView(0, GroupStatus.PENDING)],
+        RecognitionMode.SINGLE,
+    )
+    assert panel._cards[0].placeholder_text() == "更新中"
+
+
+def test_multi_single_group_pending_and_updating_are_numbered(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    for status in (GroupStatus.PENDING, GroupStatus.UPDATING):
+        panel.set_group_states(
+            [GroupResultView(0, status)],
+            RecognitionMode.MULTI,
+        )
+        assert panel._cards[0].placeholder_text() == "第 1 字更新中"
+
+
+def test_non_contiguous_or_out_of_order_indices_are_rejected(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    with pytest.raises(ValueError):
+        panel.set_group_states(
+            [
+                GroupResultView(1, GroupStatus.PENDING),
+                GroupResultView(0, GroupStatus.PENDING),
+            ],
+            RecognitionMode.MULTI,
+        )
+    with pytest.raises(ValueError):
+        panel.set_group_states(
+            [
+                GroupResultView(0, GroupStatus.PENDING),
+                GroupResultView(2, GroupStatus.PENDING),
+            ],
+            RecognitionMode.MULTI,
+        )
 
 
 def test_result_card_has_no_char_correction(qtbot):
@@ -107,7 +154,8 @@ def test_ready_group_state_shows_normal_card(qtbot):
         [
             GroupResultView(0, GroupStatus.READY, make_item("甲")),
             GroupResultView(1, GroupStatus.EMPTY),
-        ]
+        ],
+        RecognitionMode.MULTI,
     )
     card = panel._cards[0]
     assert card.fields["字"].text() == "甲"
@@ -122,7 +170,8 @@ def test_set_group_result_replaces_placeholder(qtbot):
         [
             GroupResultView(0, GroupStatus.PENDING),
             GroupResultView(1, GroupStatus.PENDING),
-        ]
+        ],
+        RecognitionMode.MULTI,
     )
     panel.set_group_result(0, make_item("甲"))
     card = panel._cards[0]
@@ -139,7 +188,8 @@ def test_set_group_result_at_nonzero_index_replaces_only_that_group(qtbot):
             GroupResultView(0, GroupStatus.PENDING),
             GroupResultView(1, GroupStatus.PENDING),
             GroupResultView(2, GroupStatus.PENDING),
-        ]
+        ],
+        RecognitionMode.MULTI,
     )
     panel.set_group_result(1, make_item("甲"))
     assert panel._cards[0].placeholder_text() == "第 1 字更新中"
@@ -154,13 +204,68 @@ def test_duplicate_chars_are_bound_by_group_index(qtbot):
         [
             GroupResultView(0, GroupStatus.EMPTY),
             GroupResultView(1, GroupStatus.EMPTY),
-        ]
+        ],
+        RecognitionMode.MULTI,
     )
     panel.set_group_result(0, make_item("甲"))
     panel.set_group_result(1, make_item("甲"))
     panel.set_group_status(0, GroupStatus.UPDATING)
     assert panel._cards[0].placeholder_text() == "第 1 字更新中"
     assert panel._cards[1].fields["字"].text() == "甲"
+
+
+def test_group_result_updates_states_and_items_together(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [
+            GroupResultView(0, GroupStatus.PENDING),
+            GroupResultView(1, GroupStatus.PENDING),
+        ],
+        RecognitionMode.MULTI,
+    )
+    item = make_item("甲")
+    panel.set_group_result(1, item)
+    assert panel.item_at(1) is item
+    assert panel._items == [None, item]
+
+
+def test_retry_after_streamed_result_targets_group_item(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [
+            GroupResultView(0, GroupStatus.PENDING),
+            GroupResultView(1, GroupStatus.PENDING),
+        ],
+        RecognitionMode.MULTI,
+    )
+    item = make_item("甲")
+    panel.set_group_result(1, item)
+    with qtbot.waitSignal(panel.retryRequested, timeout=1000) as blocker:
+        panel.request_retry(1)
+    assert blocker.args == [1]
+    assert panel.item_at(1) is item
+
+
+def test_replace_item_does_not_indexerror_when_items_are_desynchronized(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [
+            GroupResultView(0, GroupStatus.PENDING),
+            GroupResultView(1, GroupStatus.PENDING),
+        ],
+        RecognitionMode.MULTI,
+    )
+    panel._items.clear()
+    item = make_item("甲")
+    panel.replace_item(1, item)
+    assert panel.item_at(1) is item
+    assert panel._items == [None, item]
+    panel.replace_item(5, make_item("乙"))
+    assert panel.item_at(5) is None
+    assert len(panel._items) == 2
 
 
 def test_set_group_status_replaces_result_with_placeholder(qtbot):

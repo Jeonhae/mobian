@@ -27,6 +27,7 @@ from mobian.services.lookup_service import (
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import Settings
 from mobian.ui.main_window import MainWindow
+from mobian.ui.result_panel import GroupResultView, GroupStatus
 from mobian.ui.worker import (
     GroupLookupWorker,
     GroupRecognitionWorker,
@@ -790,6 +791,37 @@ def test_retry_runs_in_worker_and_replaces_target(qtbot):
     )
     qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
     assert window.query_button.isEnabled()
+
+
+def test_retry_uses_streamed_group_item_when_window_items_are_stale(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
+    stale = LookupItem(
+        entry=None,
+        error=UserFacingError("旧失败"),
+        source_png=b"old",
+        confirmed_char="旧",
+    )
+    window._items = [stale, stale]
+    window.result_panel.set_group_states(
+        [
+            GroupResultView(0, GroupStatus.EMPTY),
+            GroupResultView(1, GroupStatus.EMPTY),
+        ],
+        RecognitionMode.MULTI,
+    )
+    streamed = LookupItem(
+        entry=None,
+        error=UserFacingError("失败"),
+        source_png=b"streamed",
+        confirmed_char="新",
+    )
+    window.result_panel.set_group_result(1, streamed)
+
+    window.result_panel.request_retry(1)
+
+    qtbot.waitUntil(lambda: lookup.confirmed_chars == ["新"], timeout=2000)
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
 
 
 def test_relookup_is_blocked_while_worker_is_active(qtbot):

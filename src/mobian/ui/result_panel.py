@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import LocalDictionaryMiss
 from mobian.core.models import TSV_HEADER
+from mobian.core.recognition import RecognitionMode
 from mobian.core.validation import ModelOutputError, normalize_char
 from mobian.services.lookup_service import LookupItem
 
@@ -364,10 +365,11 @@ class ResultPanel(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._items: list[LookupItem] = []
+        self._items: list[LookupItem | None] = []
         self._states: list[GroupResultView] = []
         self._cards: list[ResultCard | PlaceholderCard] = []
         self._favorite_chars: set[str] = set()
+        self._numbered = False
         self._layout = QVBoxLayout(self)
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
@@ -382,31 +384,46 @@ class ResultPanel(QWidget):
         items: list[LookupItem],
         favorite_chars: set[str] | None = None,
     ) -> None:
-        self._items = items
         self._favorite_chars = set(favorite_chars) if favorite_chars else set()
         self.set_group_states(
             [
                 GroupResultView(index, GroupStatus.READY, item)
                 for index, item in enumerate(items)
-            ]
+            ],
+            RecognitionMode.SINGLE,
         )
 
-    def set_group_states(self, states: list[GroupResultView]) -> None:
-        self._states = sorted(states, key=lambda view: view.index)
+    def set_group_states(
+        self,
+        states: list[GroupResultView],
+        mode: RecognitionMode | bool = RecognitionMode.SINGLE,
+    ) -> None:
+        self._validate_states(states)
+        self._states = list(states)
+        self._numbered = mode if isinstance(mode, bool) else mode is RecognitionMode.MULTI
+        self._sync_items()
         self._rebuild_cards()
 
     def set_group_result(self, index: int, item: LookupItem) -> None:
         self._ensure_length(index + 1)
         self._states[index] = GroupResultView(index, GroupStatus.READY, item)
+        self._sync_items()
         self._replace_card(index)
         self.refresh_favorites()
 
     def set_group_status(self, index: int, status: GroupStatus) -> None:
         self._ensure_length(index + 1)
         existing = self._states[index]
-        self._states[index] = GroupResultView(index, status, existing.item)
+        item = existing.item if status is GroupStatus.READY else None
+        self._states[index] = GroupResultView(index, status, item)
+        self._sync_items()
         self._replace_card(index)
         self.refresh_favorites()
+
+    def item_at(self, index: int) -> LookupItem | None:
+        if not 0 <= index < len(self._states):
+            return None
+        return self._states[index].item
 
     def set_favorite_chars(self, chars: set[str]) -> None:
         self._favorite_chars = set(chars)
@@ -421,12 +438,9 @@ class ResultPanel(QWidget):
             card.refresh_favorite()
 
     def replace_item(self, index: int, item: LookupItem) -> None:
-        if not 0 <= index < len(self._items):
+        if not 0 <= index < len(self._states):
             return
-        self._items[index] = item
-        self._states[index] = GroupResultView(index, GroupStatus.READY, item)
-        self._replace_card(index)
-        self.refresh_favorites()
+        self.set_group_result(index, item)
 
     def set_edited_char(self, index: int, char: str) -> None:
         if not 0 <= index < len(self._cards):
@@ -438,11 +452,20 @@ class ResultPanel(QWidget):
     def request_retry(self, index: int) -> None:
         self.retryRequested.emit(index)
 
+    @staticmethod
+    def _validate_states(states: list[GroupResultView]) -> None:
+        if [view.index for view in states] != list(range(len(states))):
+            raise ValueError("group result views must use contiguous indices from 0")
+
+    def _sync_items(self) -> None:
+        self._items = [view.item for view in self._states]
+
     def _ensure_length(self, length: int) -> None:
         if len(self._states) >= length:
             return
         for next_index in range(len(self._states), length):
             self._states.append(GroupResultView(next_index, GroupStatus.PENDING))
+        self._sync_items()
         self._rebuild_cards()
 
     def _rebuild_cards(self) -> None:
@@ -452,9 +475,8 @@ class ResultPanel(QWidget):
             if widget:
                 widget.deleteLater()
         self._cards = []
-        numbered = len(self._states) > 1
         for view in self._states:
-            card = self._make_card(view, numbered)
+            card = self._make_card(view, self._numbered)
             self._cards.append(card)
             self._cards_layout.addWidget(card)
         self.refresh_favorites()
@@ -463,7 +485,7 @@ class ResultPanel(QWidget):
         old_card = self._cards[index]
         self._cards_layout.removeWidget(old_card)
         old_card.deleteLater()
-        card = self._make_card(self._states[index], len(self._states) > 1)
+        card = self._make_card(self._states[index], self._numbered)
         self._cards[index] = card
         self._cards_layout.insertWidget(index, card)
 

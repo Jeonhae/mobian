@@ -429,9 +429,9 @@ class MainWindow(QMainWindow):
         if self._worker is not None:
             self.statusBar().showMessage("请等待当前查询完成")
             return
-        if not 0 <= index < len(self._items):
+        item = self.result_panel.item_at(index)
+        if item is None:
             return
-        item = self._items[index]
         confirmed_char = item.confirmed_char
         if confirmed_char is None:
             self.statusBar().showMessage("无法重试，请重新书写或手动输入")
