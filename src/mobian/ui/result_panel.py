@@ -341,8 +341,8 @@ class PlaceholderCard(QGroupBox):
             text = ERROR_TEXT if message == ERROR_TEXT else f"{ERROR_TEXT}：{message}"
         else:
             text = PENDING_TEXT if view.status is GroupStatus.PENDING else UPDATING_TEXT
-        if numbered and view.status in (GroupStatus.EMPTY, GroupStatus.ERROR):
-            return f"第 {view.index + 1} 字：{text}"
+        if numbered:
+            return f"第 {view.index + 1} 字{text}"
         return text
 
     def placeholder_text(self) -> str:

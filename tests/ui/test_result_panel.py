@@ -38,9 +38,36 @@ def test_pending_and_empty_cards(qtbot):
             GroupResultView(1, GroupStatus.EMPTY),
         ]
     )
-    assert panel._cards[0].placeholder_text() == "更新中"
+    assert panel._cards[0].placeholder_text() == "第 1 字更新中"
     assert panel._cards[1].placeholder_text().startswith("第 2 字")
     assert panel._cards[1].favorite_button is None
+
+
+def test_multi_updating_groups_have_distinct_numbered_text(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [
+            GroupResultView(0, GroupStatus.UPDATING),
+            GroupResultView(1, GroupStatus.UPDATING),
+        ]
+    )
+    texts = [card.placeholder_text() for card in panel._cards]
+    assert texts == ["第 1 字更新中", "第 2 字更新中"]
+    assert texts[0] != texts[1]
+
+
+def test_multi_pending_and_updating_texts_are_numbered(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [
+            GroupResultView(0, GroupStatus.PENDING),
+            GroupResultView(1, GroupStatus.UPDATING),
+        ]
+    )
+    assert panel._cards[0].placeholder_text() == "第 1 字更新中"
+    assert panel._cards[1].placeholder_text() == "第 2 字更新中"
 
 
 def test_result_card_has_no_char_correction(qtbot):
@@ -101,7 +128,39 @@ def test_set_group_result_replaces_placeholder(qtbot):
     card = panel._cards[0]
     assert card.fields["字"].text() == "甲"
     assert card.favorite_button is not None
-    assert panel._cards[1].placeholder_text() == "更新中"
+    assert panel._cards[1].placeholder_text() == "第 2 字更新中"
+
+
+def test_set_group_result_at_nonzero_index_replaces_only_that_group(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [
+            GroupResultView(0, GroupStatus.PENDING),
+            GroupResultView(1, GroupStatus.PENDING),
+            GroupResultView(2, GroupStatus.PENDING),
+        ]
+    )
+    panel.set_group_result(1, make_item("甲"))
+    assert panel._cards[0].placeholder_text() == "第 1 字更新中"
+    assert panel._cards[1].fields["字"].text() == "甲"
+    assert panel._cards[2].placeholder_text() == "第 3 字更新中"
+
+
+def test_duplicate_chars_are_bound_by_group_index(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [
+            GroupResultView(0, GroupStatus.EMPTY),
+            GroupResultView(1, GroupStatus.EMPTY),
+        ]
+    )
+    panel.set_group_result(0, make_item("甲"))
+    panel.set_group_result(1, make_item("甲"))
+    panel.set_group_status(0, GroupStatus.UPDATING)
+    assert panel._cards[0].placeholder_text() == "第 1 字更新中"
+    assert panel._cards[1].fields["字"].text() == "甲"
 
 
 def test_set_group_status_replaces_result_with_placeholder(qtbot):
