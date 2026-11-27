@@ -4,36 +4,57 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
 from mobian.core.models import Candidate
+from mobian.core.recognition import GroupCandidates, RecognitionGroup, RecognitionMode
 from mobian.core.validation import ModelOutputError, normalize_char
 
+MAX_CANDIDATES = 3
+EMPTY_CANDIDATES_NOTICE = "本地未识别到候选，请手动输入"
 
-class CandidatePanel(QWidget):
+
+class CandidateGroupWidget(QWidget):
     candidateSelected = Signal(str)
     manualSubmitted = Signal(str)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        index: int,
+        mode: RecognitionMode,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
+        self.index = index
         self._busy = False
         self.candidate_buttons: list[QPushButton] = []
+        self.manual_inputs: list[QLineEdit] = []
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("识别候选"))
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.label = QLabel(self._number_text(index, mode))
+        self.label.setVisible(bool(self.label.text()))
+        layout.addWidget(self.label)
+
         self._candidates_layout = QHBoxLayout()
         layout.addLayout(self._candidates_layout)
+
+        self.empty_label = QLabel("")
+        self.empty_label.setWordWrap(True)
+        layout.addWidget(self.empty_label)
 
         manual_row = QHBoxLayout()
         manual_row.addWidget(QLabel("都不是，手动输入："))
         self.manual_input = QLineEdit()
         self.manual_input.setPlaceholderText("输入一个字")
+        self.manual_input.textChanged.connect(self._clear_error)
         self.manual_button = QPushButton("查释义")
         self.manual_button.clicked.connect(self._submit_manual)
         self.manual_input.returnPressed.connect(self._submit_manual)
-        self.manual_input.textChanged.connect(self._clear_error)
+        self.manual_inputs.append(self.manual_input)
         manual_row.addWidget(self.manual_input)
         manual_row.addWidget(self.manual_button)
         layout.addLayout(manual_row)
@@ -43,18 +64,34 @@ class CandidatePanel(QWidget):
         self.error_label.setWordWrap(True)
         layout.addWidget(self.error_label)
 
-    def set_candidates(self, candidates: list[Candidate]) -> None:
+    @staticmethod
+    def _number_text(index: int, mode: RecognitionMode) -> str:
+        if mode == RecognitionMode.MULTI:
+            return f"第 {index + 1} 字"
+        return ""
+
+    def set_candidates(
+        self,
+        candidates: tuple[Candidate, ...],
+        warning: str | None = None,
+    ) -> None:
         self._clear_candidates()
-        for candidate in candidates:
+        for candidate in candidates[:MAX_CANDIDATES]:
             text = f"{candidate.char} · 本地识别"
             button = QPushButton(text)
             if candidate.evidence:
                 button.setToolTip(candidate.evidence)
             char = candidate.char
-            button.clicked.connect(lambda _checked=False, c=char: self.candidateSelected.emit(c))
+            button.clicked.connect(
+                lambda _checked=False, c=char: self.candidateSelected.emit(c)
+            )
             button.setEnabled(not self._busy)
             self.candidate_buttons.append(button)
             self._candidates_layout.addWidget(button)
+        if self.candidate_buttons:
+            self.empty_label.clear()
+        else:
+            self.empty_label.setText(warning or EMPTY_CANDIDATES_NOTICE)
 
     def set_busy(self, busy: bool) -> None:
         self._busy = busy
@@ -67,6 +104,7 @@ class CandidatePanel(QWidget):
         self._clear_candidates()
         self.manual_input.clear()
         self.error_label.clear()
+        self.empty_label.clear()
 
     def _clear_candidates(self) -> None:
         while self._candidates_layout.count():
@@ -86,4 +124,125 @@ class CandidatePanel(QWidget):
             self.error_label.setText(exc.message)
             return
         self.error_label.clear()
+        self.manualSubmitted.emit(char)
+
+
+class CandidatePanel(QWidget):
+    groupSelected = Signal(int, str)
+    candidateSelected = Signal(str)
+    manualSubmitted = Signal(str)
+    groupManualSubmitted = Signal(int, str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._busy = False
+        self.group_widgets: list[CandidateGroupWidget] = []
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("识别候选"))
+
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._groups_container = QWidget()
+        self._groups_layout = QVBoxLayout(self._groups_container)
+        self._scroll.setWidget(self._groups_container)
+        layout.addWidget(self._scroll)
+
+        self._show_default_group()
+
+    @property
+    def group_count(self) -> int:
+        return len(self.group_widgets)
+
+    @property
+    def candidate_buttons(self) -> list[QPushButton]:
+        return [
+            button
+            for group_widget in self.group_widgets
+            for button in group_widget.candidate_buttons
+        ]
+
+    @property
+    def manual_inputs(self) -> list[QLineEdit]:
+        return [
+            manual_input
+            for group_widget in self.group_widgets
+            for manual_input in group_widget.manual_inputs
+        ]
+
+    @property
+    def manual_input(self) -> QLineEdit:
+        return self.group_widgets[0].manual_input
+
+    @property
+    def manual_button(self) -> QPushButton:
+        return self.group_widgets[0].manual_button
+
+    @property
+    def error_label(self) -> QLabel:
+        return self.group_widgets[0].error_label
+
+    def set_groups(
+        self,
+        groups: list[GroupCandidates],
+        mode: RecognitionMode,
+    ) -> None:
+        self._clear_groups()
+        if not groups:
+            self._show_default_group(mode)
+            return
+        for index, group in enumerate(groups):
+            self._append_group(group.candidates, group.warning, mode, index)
+        self._groups_layout.addStretch(1)
+
+    def set_candidates(self, candidates: list[Candidate]) -> None:
+        group = GroupCandidates(RecognitionGroup((), b""), tuple(candidates))
+        self.set_groups([group], RecognitionMode.SINGLE)
+
+    def set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        for group_widget in self.group_widgets:
+            group_widget.set_busy(busy)
+
+    def clear(self) -> None:
+        self._clear_groups()
+        self._show_default_group()
+
+    def _show_default_group(self, mode: RecognitionMode = RecognitionMode.SINGLE) -> None:
+        self._append_group((), None, mode, 0)
+        self._groups_layout.addStretch(1)
+
+    def _append_group(
+        self,
+        candidates: tuple[Candidate, ...],
+        warning: str | None,
+        mode: RecognitionMode,
+        index: int,
+    ) -> None:
+        group_widget = CandidateGroupWidget(index, mode)
+        group_widget.set_candidates(candidates, warning)
+        group_widget.set_busy(self._busy)
+        group_widget.candidateSelected.connect(
+            lambda char, i=index: self._on_group_candidate(i, char)
+        )
+        group_widget.manualSubmitted.connect(
+            lambda char, i=index: self._on_group_manual(i, char)
+        )
+        self.group_widgets.append(group_widget)
+        self._groups_layout.addWidget(group_widget)
+
+    def _clear_groups(self) -> None:
+        while self._groups_layout.count():
+            item = self._groups_layout.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.deleteLater()
+        self.group_widgets = []
+
+    def _on_group_candidate(self, index: int, char: str) -> None:
+        self.groupSelected.emit(index, char)
+        self.candidateSelected.emit(char)
+
+    def _on_group_manual(self, index: int, char: str) -> None:
+        self.groupManualSubmitted.emit(index, char)
         self.manualSubmitted.emit(char)
