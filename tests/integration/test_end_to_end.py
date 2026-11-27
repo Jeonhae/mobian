@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import QPoint, Qt
 
 from mobian.core.dictionary import DictionaryEntry, DictionaryRegistry
 from mobian.core.errors import LocalDictionaryMiss, LocalMultiRecognitionError
@@ -532,3 +533,67 @@ def test_favorite_star_persists_across_requery_with_real_notebook(qtbot, tmp_pat
 
     assert window.result_panel._cards[0].favorite_button.text() == "★"
     assert [row["字"] for row in notebook.list_rows()] == ["龘"]
+
+
+def test_grouped_multi_query_streams_results_by_group(qtbot, tmp_path: Path):
+    from mobian.ui.main_window import MainWindow
+
+    segments = [
+        StrokeSegment(([(10.0, 10.0, 0.5)],), b"png-1"),
+        StrokeSegment(([(120.0, 10.0, 0.5)],), b"png-2"),
+    ]
+
+    class FakeInk:
+        def __init__(self):
+            self.calls: list[list] = []
+            self.results = [
+                [
+                    Candidate("甲", 1.0, source="local"),
+                    Candidate("由", 0.6, source="local"),
+                ],
+                [Candidate("乙", 1.0, source="local")],
+            ]
+
+        def recognize(self, strokes, *, max_candidates=3):
+            self.calls.append(list(strokes))
+            return self.results.pop(0)
+
+    ink = FakeInk()
+    rows = {
+        char: {"字": char, "拼音": "x", "现代义项": "义"}
+        for char in ("甲", "乙")
+    }
+    lookup = LookupService(
+        local_lookup=rows.get,
+        local_recognizer=ink,
+        stroke_segmenter=lambda strokes, size, *, max_segments=12: StrokeSegmentationResult(
+            segments, excessive=False
+        ),
+    )
+    notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
+    window = MainWindow(_FavoriteWindowSettings(), lookup, notebook)
+    qtbot.addWidget(window)
+    window.show()
+    window.canvas.resize(200, 200)
+    qtbot.mousePress(window.canvas, Qt.LeftButton, pos=QPoint(10, 10))
+    qtbot.mouseMove(window.canvas, pos=QPoint(30, 30))
+    qtbot.mouseRelease(window.canvas, Qt.LeftButton, pos=QPoint(30, 30))
+
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+
+    qtbot.waitUntil(lambda: window.candidate_panel.group_count == 2, timeout=3000)
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(1) is not None,
+        timeout=3000,
+    )
+    assert [
+        window.result_panel.item_at(index).confirmed_char for index in (0, 1)
+    ] == ["甲", "乙"]
+    assert [
+        window.result_panel.item_at(index).source_png for index in (0, 1)
+    ] == [b"png-1", b"png-2"]
+    assert [
+        widget.label.text() for widget in window.candidate_panel.group_widgets
+    ] == ["第 1 字", "第 2 字"]

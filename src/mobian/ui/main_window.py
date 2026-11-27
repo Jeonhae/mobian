@@ -1,6 +1,5 @@
 import time
-from collections.abc import Callable
-from functools import partial
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -19,17 +18,23 @@ from PySide6.QtWidgets import (
 
 from mobian.core.errors import LocalMultiRecognitionError
 from mobian.core.models import Candidate, Stroke
+from mobian.core.recognition import GroupCandidates, RecognitionMode
 from mobian.core.validation import ModelOutputError, normalize_char
 from mobian.infra.timing import log_timing
 from mobian.infra.tsv_repository import TSVRepository
-from mobian.services.lookup_service import LookupItem, LookupService, TooManySegmentsError
+from mobian.services.lookup_service import (
+    MULTI_CANDIDATE_WARNING,
+    LookupItem,
+    LookupService,
+    TooManySegmentsError,
+)
 from mobian.services.notebook_service import NotebookService
 from mobian.ui.candidate_panel import CandidatePanel
 from mobian.ui.canvas import Canvas
 from mobian.ui.notebook_view import NotebookView
-from mobian.ui.result_panel import ResultPanel
+from mobian.ui.result_panel import GroupResultView, GroupStatus, ResultPanel
 from mobian.ui.settings_dialog import SettingsDialog
-from mobian.ui.worker import LookupWorker, RecognitionWorker
+from mobian.ui.worker import GroupLookupWorker, GroupRecognitionWorker
 
 
 class MainWindow(QMainWindow):
@@ -54,11 +59,17 @@ class MainWindow(QMainWindow):
             else getattr(lookup_service, "dictionary", None)
         )
         self._items: list[LookupItem] = []
-        self._worker: LookupWorker | RecognitionWorker | None = None
+        self._candidates: list[Candidate] = []
+        self._recognition_worker: GroupRecognitionWorker | None = None
+        self._group_workers: dict[int, GroupLookupWorker] = {}
+        self._group_generations: list[int] = []
+        self._group_candidate_warnings: list[str | None] = []
+        self._group_recognition_warnings: list[str | None] = []
+        self._group_empty: list[bool] = []
+        self._query_token = 0
         self._query_png: bytes | None = None
         self._query_strokes: list[Stroke] | None = None
-        self._query_mode = "single"
-        self._candidates: list[Candidate] = []
+        self._query_mode = RecognitionMode.SINGLE
         self._favorite_chars: set[str] = set()
         self.setWindowTitle("mobian 生僻字查询")
         self.resize(900, 700)
@@ -75,16 +86,13 @@ class MainWindow(QMainWindow):
         self.settings_button.clicked.connect(self._open_settings)
 
         self.candidate_panel = CandidatePanel()
-        self.candidate_panel.candidateSelected.connect(self._on_candidate_selected)
-        self.candidate_panel.manualSubmitted.connect(
-            lambda _index, char: self._on_candidate_selected(char)
-        )
+        self.candidate_panel.groupSelected.connect(self._on_group_selected)
+        self.candidate_panel.manualSubmitted.connect(self._on_group_selected)
         self.candidate_panel.setVisible(False)
 
         self.result_panel = ResultPanel()
         self.result_panel.favoriteRequested.connect(self._on_favorite)
         self.result_panel.unfavoriteRequested.connect(self._on_unfavorite)
-        self.result_panel.relookupRequested.connect(self._on_relookup)
         self.result_panel.retryRequested.connect(self._on_retry)
         self.notebook_view = NotebookView(notebook_service)
 
@@ -120,18 +128,32 @@ class MainWindow(QMainWindow):
         if index == self._notebook_tab:
             self.notebook_view.refresh()
 
+    def _cancel_workers(self) -> None:
+        self._query_token += 1
+        if self._recognition_worker is not None:
+            self._recognition_worker.cancel()
+            self._recognition_worker = None
+        for worker in self._group_workers.values():
+            worker.cancel()
+        self._group_workers.clear()
+        self._group_generations.clear()
+        self._group_candidate_warnings.clear()
+        self._group_recognition_warnings.clear()
+        self._group_empty.clear()
+
     def _on_clear(self) -> None:
-        if isinstance(self._worker, RecognitionWorker):
-            self._worker.cancel()
-            self._worker = None
-            self.candidate_panel.set_busy(False)
-            self.query_button.setEnabled(True)
+        self._cancel_workers()
         self.canvas.clear()
         self.candidate_panel.clear()
+        self.candidate_panel.set_busy(False)
         self.candidate_panel.setVisible(False)
-        self._query_mode = "single"
+        self.result_panel.set_group_states([], RecognitionMode.SINGLE)
+        self._query_mode = RecognitionMode.SINGLE
         self._query_png = None
         self._query_strokes = None
+        self._items = []
+        self._candidates = []
+        self.query_button.setEnabled(True)
 
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self.settings_service, self)
@@ -152,141 +174,290 @@ class MainWindow(QMainWindow):
         self.notebook_view.refresh()
         self.statusBar().showMessage("设置已保存")
 
-    def _launch(
-        self,
-        worker: LookupWorker,
-        on_items: Callable[[list[LookupItem]], None],
-        on_failed: Callable[[Any], None],
-    ) -> None:
-        worker.itemsReady.connect(
-            lambda items, w=worker: self._on_worker_items(w, items, on_items)
-        )
-        worker.failed.connect(
-            lambda error, w=worker: self._on_worker_failed(w, on_failed, error)
-        )
-        worker.finished.connect(lambda w=worker: self._on_finished(w))
-        self._worker = worker
-        self.query_button.setEnabled(False)
-        worker.start()
-
-    def _on_worker_items(
-        self,
-        worker: LookupWorker,
-        items: list[LookupItem],
-        on_items: Callable[[list[LookupItem]], None],
-    ) -> None:
-        if worker is not self._worker:
-            return
-        on_items(items)
-
-    def _on_worker_failed(
-        self,
-        worker: LookupWorker,
-        on_failed: Callable[[Any], None],
-        error: Any,
-    ) -> None:
-        if worker is not self._worker:
-            return
-        try:
-            on_failed(error)
-        finally:
-            if self._worker is worker:
-                self._worker = None
-                self.query_button.setEnabled(True)
-                self.candidate_panel.set_busy(False)
-
-    def _launch_recognition(self, worker: RecognitionWorker, png: bytes) -> None:
-        self._query_png = png
-        worker.localCandidatesReady.connect(
-            lambda result, w=worker: self._on_local_candidates(w, result)
-        )
-        worker.failed.connect(
-            lambda error, w=worker: self._on_worker_failed(
-                w, partial(self._show_failure, "识别失败"), error
-            )
-        )
-        worker.finished.connect(lambda w=worker: self._on_finished(w))
-        self._worker = worker
-        self.query_button.setEnabled(False)
-        self.candidate_panel.set_busy(True)
-        worker.start()
-
-    def _on_local_candidates(self, worker: RecognitionWorker, result: Any) -> None:
-        if worker is not self._worker:
-            return
-        self._items = []
-        self._candidates = list(result.candidates)
-        self.result_panel.set_items([])
-        self.candidate_panel.set_candidates(result.candidates)
-        self.candidate_panel.setVisible(True)
-        self.candidate_panel.set_busy(False)
-        if result.warning:
-            self.statusBar().showMessage(result.warning)
-        elif result.candidates:
-            self.statusBar().showMessage("本地候选已显示，请选择或手动输入")
-        else:
-            self.statusBar().showMessage("本地无候选，可手动输入")
-
-    def _on_candidate_selected(self, char: str) -> None:
-        worker = self._worker
-        if isinstance(worker, RecognitionWorker):
-            worker.cancel()
-            self._worker = None
-            self.candidate_panel.set_busy(False)
-            self.query_button.setEnabled(True)
-        elif worker is not None:
-            self.statusBar().showMessage("请等待当前查询完成")
-            return
-        source_png = self._query_png
-        service = self.lookup_service
-        self.candidate_panel.set_busy(True)
-        worker = LookupWorker(
-            service,
-            job=lambda: [service.lookup_confirmed(char, source_png)],
-        )
-        self._launch(worker, self._on_items, partial(self._show_failure, "查询失败"))
-
     def _on_query(self) -> None:
-        mode = "multi" if self.mode_multi.isChecked() else "single"
+        mode = (
+            RecognitionMode.MULTI
+            if self.mode_multi.isChecked()
+            else RecognitionMode.SINGLE
+        )
         started = time.perf_counter()
         png = self.canvas.render_png()
         log_timing(
             "render",
             (time.perf_counter() - started) * 1000,
-            mode=mode,
+            mode=mode.value,
             bytes=len(png),
         )
         if not png:
             self.statusBar().showMessage("请先在画布上写字")
             return
-        if self._worker is not None:
-            return
+        self._cancel_workers()
+        token = self._query_token
         self._query_mode = mode
-        if mode == "multi":
-            self._query_png = png
-            self._items = []
-            self._candidates = []
-            self.result_panel.set_items([])
+        self._query_png = png
+        self._query_strokes = list(self.canvas.strokes)
+        self._items = []
+        self._candidates = []
+        self.candidate_panel.clear()
+        self.candidate_panel.set_busy(False)
+        self.candidate_panel.setVisible(False)
+        self.result_panel.set_group_states([], mode)
+        self.statusBar().showMessage("识别中…")
+
+        worker = GroupRecognitionWorker(
+            self.lookup_service,
+            mode,
+            png,
+            strokes=self._query_strokes,
+            canvas_size=(self.canvas.width(), self.canvas.height()),
+        )
+        worker.groupsReady.connect(
+            lambda groups, w=worker, t=token: self._on_groups_ready(w, t, groups)
+        )
+        worker.failed.connect(
+            lambda error, w=worker, t=token: self._on_recognition_failed(w, t, error)
+        )
+        worker.finished.connect(lambda w=worker: self._on_recognition_finished(w))
+        self._recognition_worker = worker
+        self.query_button.setEnabled(False)
+        worker.start()
+
+    def _on_groups_ready(
+        self,
+        worker: GroupRecognitionWorker,
+        token: int,
+        groups: list[GroupCandidates],
+    ) -> None:
+        if token != self._query_token or worker is not self._recognition_worker:
+            return
+        self._recognition_worker = None
+        self.query_button.setEnabled(True)
+        self._group_generations = [0] * len(groups)
+        self._group_candidate_warnings = [
+            MULTI_CANDIDATE_WARNING if len(group.candidates) > 1 else None
+            for group in groups
+        ]
+        self._group_recognition_warnings = [group.warning for group in groups]
+        self._group_empty = [not group.candidates for group in groups]
+        if not groups:
             self.candidate_panel.clear()
             self.candidate_panel.setVisible(False)
-            self._query_strokes = None
-            worker = LookupWorker(
-                self.lookup_service,
-                png,
-                mode,
-                strokes=list(self.canvas.strokes),
-                canvas_size=(self.canvas.width(), self.canvas.height()),
-            )
-            self._launch(worker, self._on_items, self._on_failed)
+            self.result_panel.set_group_states([], self._query_mode)
+            self._refresh_status()
             return
-        self.candidate_panel.clear()
-        self.candidate_panel.setVisible(False)
-        self._candidates = []
-        self._query_strokes = list(self.canvas.strokes)
-        recognition_worker = RecognitionWorker(
-            self.lookup_service, png, strokes=self._query_strokes
+        self.candidate_panel.set_groups(groups, self._query_mode)
+        self.candidate_panel.set_busy(False)
+        self.candidate_panel.setVisible(True)
+        self._candidates = (
+            list(groups[0].candidates) if len(groups) == 1 else []
         )
-        self._launch_recognition(recognition_worker, png)
+        self.result_panel.set_group_states(
+            [
+                GroupResultView(
+                    index,
+                    GroupStatus.EMPTY if not group.candidates else GroupStatus.PENDING,
+                )
+                for index, group in enumerate(groups)
+            ],
+            self._query_mode,
+        )
+        self._favorite_chars, favorite_warning = self._load_favorite_chars()
+        self.result_panel.set_favorite_chars(self._favorite_chars)
+        if favorite_warning:
+            self._group_recognition_warnings = [
+                _combine_warnings(warning, favorite_warning)
+                for warning in self._group_recognition_warnings
+            ]
+        self._refresh_status()
+        for index, group in enumerate(groups):
+            if group.candidates:
+                self._start_group_lookup(
+                    index,
+                    group.candidates[0].char,
+                    group.group.source_png,
+                    auto=True,
+                )
+
+    def _on_group_selected(self, index: int, char: str) -> None:
+        if not 0 <= index < len(self._group_generations):
+            return
+        source_png = self.candidate_panel.group_widgets[index].source_png
+        self._start_group_lookup(index, char, source_png, auto=False)
+
+    def _start_group_lookup(
+        self,
+        index: int,
+        char: str,
+        source_png: bytes | None,
+        *,
+        auto: bool,
+    ) -> None:
+        if not 0 <= index < len(self._group_generations):
+            return
+        old_worker = self._group_workers.pop(index, None)
+        if old_worker is not None:
+            old_worker.cancel()
+        generation = self._group_generations[index] + 1
+        self._group_generations[index] = generation
+        if index < len(self._group_empty):
+            self._group_empty[index] = False
+        if not auto:
+            self.result_panel.set_group_status(index, GroupStatus.UPDATING)
+            self._refresh_status()
+        token = self._query_token
+        worker = GroupLookupWorker(self.lookup_service, index, char, source_png)
+        worker.resultReady.connect(
+            lambda i, item, w=worker, t=token, g=generation: self._on_group_result(
+                w, t, g, i, item
+            )
+        )
+        worker.failed.connect(
+            lambda i, error, w=worker, t=token, g=generation: self._on_group_failed(
+                w, t, g, i, error
+            )
+        )
+        worker.finished.connect(
+            lambda w=worker, i=index: self._on_group_finished(i, w)
+        )
+        self._group_workers[index] = worker
+        worker.start()
+
+    def _on_group_result(
+        self,
+        worker: GroupLookupWorker,
+        token: int,
+        generation: int,
+        index: int,
+        item: LookupItem,
+    ) -> None:
+        if token != self._query_token:
+            return
+        if not 0 <= index < len(self._group_generations):
+            return
+        if self._group_generations[index] != generation:
+            return
+        candidate_warning = (
+            self._group_candidate_warnings[index]
+            if index < len(self._group_candidate_warnings)
+            else None
+        )
+        combined_warning = _combine_warnings(item.warning, candidate_warning)
+        if combined_warning != item.warning:
+            item = replace(item, warning=combined_warning)
+        self.result_panel.set_group_result(index, item)
+        self._refresh_status()
+
+    def _on_group_failed(
+        self,
+        worker: GroupLookupWorker,
+        token: int,
+        generation: int,
+        index: int,
+        error: Any,
+    ) -> None:
+        if token != self._query_token:
+            return
+        if not 0 <= index < len(self._group_generations):
+            return
+        if self._group_generations[index] != generation:
+            return
+        item = LookupItem(
+            entry=None,
+            error=error,
+            source_png=worker.source_png,
+            confirmed_char=worker.char,
+        )
+        self.result_panel.set_group_result(index, item)
+        self._refresh_status()
+
+    def _on_group_finished(self, index: int, worker: GroupLookupWorker) -> None:
+        if self._group_workers.get(index) is worker:
+            del self._group_workers[index]
+
+    def _on_recognition_finished(self, worker: GroupRecognitionWorker) -> None:
+        if worker is not self._recognition_worker:
+            return
+        self._recognition_worker = None
+        self.query_button.setEnabled(True)
+
+    def _on_recognition_failed(
+        self,
+        worker: GroupRecognitionWorker,
+        token: int,
+        error: Any,
+    ) -> None:
+        if token != self._query_token or worker is not self._recognition_worker:
+            return
+        self._recognition_worker = None
+        self.query_button.setEnabled(True)
+        self.candidate_panel.set_busy(False)
+        self.candidate_panel.setVisible(False)
+        self._items = []
+        self._candidates = []
+        self._group_generations = []
+        self._group_candidate_warnings = []
+        self._group_recognition_warnings = []
+        self._group_empty = []
+        self.result_panel.set_group_states([], self._query_mode)
+        if (
+            isinstance(error, LocalMultiRecognitionError)
+            and self._query_mode is RecognitionMode.MULTI
+        ):
+            self.statusBar().showMessage(error.message)
+            return
+        if isinstance(error, TooManySegmentsError):
+            self.statusBar().showMessage(error.message)
+            self._show_failure("切分过碎", error)
+            return
+        self.statusBar().showMessage(getattr(error, "message", str(error)))
+        self._show_failure("识别失败", error)
+
+    def _group_label(self, index: int) -> str:
+        if self._query_mode is RecognitionMode.MULTI:
+            return f"第 {index + 1} 字"
+        return ""
+
+    def _refresh_status(self) -> None:
+        total = len(self._group_generations)
+        items = [self.result_panel.item_at(index) for index in range(total)]
+        failures = [
+            (index, item)
+            for index, item in enumerate(items)
+            if item is not None and not item.ok()
+        ]
+        warnings: list[str] = []
+        for item in items:
+            if item is not None and item.warning:
+                warnings.append(item.warning)
+        for index in range(total):
+            if index < len(self._group_recognition_warnings):
+                warning = self._group_recognition_warnings[index]
+                if warning:
+                    warnings.append(warning)
+        if failures:
+            if len(failures) == 1:
+                index, item = failures[0]
+                message = getattr(item.error, "message", None) or "查询失败"
+                label = self._group_label(index)
+                prefix = f"{label}" if label else ""
+                self.statusBar().showMessage(f"{prefix}查询失败：{message}")
+            else:
+                self.statusBar().showMessage(f"{len(failures)} 个字查询失败")
+            return
+        if warnings:
+            self.statusBar().showMessage("；".join(dict.fromkeys(warnings)))
+            return
+        ready = [item for item in items if item is not None]
+        if ready:
+            self.statusBar().showMessage(f"完成 {len(ready)} 个字")
+            return
+        if total:
+            pending = any(not empty for empty in self._group_empty)
+            self.statusBar().showMessage(
+                "查询中…" if pending else "等待手动输入"
+            )
+            return
+        self.statusBar().showMessage("本地无候选，请重新书写")
 
     def _load_favorite_chars(self) -> tuple[set[str], str | None]:
         try:
@@ -341,27 +512,6 @@ class MainWindow(QMainWindow):
     def _show_failure(self, title: str, error: Any) -> None:
         QMessageBox.warning(self, title, getattr(error, "message", str(error)))
 
-    def _on_failed(self, error: Any) -> None:
-        if isinstance(error, LocalMultiRecognitionError) and self._query_mode == "multi":
-            self._items = []
-            self.result_panel.set_items([])
-            self.statusBar().showMessage(error.message)
-            return
-        if isinstance(error, TooManySegmentsError):
-            self._items = []
-            self.result_panel.set_items([])
-            self.statusBar().showMessage(error.message)
-            self._show_failure("切分过碎", error)
-            return
-        self._show_failure("查询失败", error)
-
-    def _on_finished(self, worker: LookupWorker | RecognitionWorker) -> None:
-        if worker is not self._worker:
-            return
-        self._worker = None
-        self.query_button.setEnabled(True)
-        self.candidate_panel.set_busy(False)
-
     def _on_favorite(self, index: int, row: dict[str, str]) -> None:
         try:
             char = normalize_char(str(row.get("字", "")))
@@ -402,33 +552,14 @@ class MainWindow(QMainWindow):
         self.notebook_view.refresh()
         self.statusBar().showMessage(f"已取消收藏「{char}」")
 
-    def _on_relookup(self, index: int, char: str) -> None:
-        try:
-            char = normalize_char(char)
-        except ModelOutputError as exc:
-            QMessageBox.warning(self, "字无效", exc.message)
-            return
-        if self._worker is not None:
-            self.statusBar().showMessage("请等待当前查询完成")
-            return
-        if not 0 <= index < len(self._items):
-            return
-        source_png = self._items[index].source_png
-        service = self.lookup_service
-        worker = LookupWorker(
-            service,
-            job=lambda: [service.relookup_item(char, source_png)],
-        )
-        self._launch(
-            worker,
-            lambda items: self._on_item_replaced(index, items, f"已按“{char}”重查"),
-            partial(self._show_failure, "重查失败"),
-        )
+    def _ensure_group_slot(self, index: int) -> None:
+        while len(self._group_generations) <= index:
+            self._group_generations.append(0)
+            self._group_candidate_warnings.append(None)
+            self._group_recognition_warnings.append(None)
+            self._group_empty.append(False)
 
     def _on_retry(self, index: int) -> None:
-        if self._worker is not None:
-            self.statusBar().showMessage("请等待当前查询完成")
-            return
         item = self.result_panel.item_at(index)
         if item is None:
             return
@@ -436,22 +567,27 @@ class MainWindow(QMainWindow):
         if confirmed_char is None:
             self.statusBar().showMessage("无法重试，请重新书写或手动输入")
             return
-        source_png = item.source_png
-        service = self.lookup_service
-
-        def job() -> list[LookupItem]:
-            return [service.lookup_confirmed(confirmed_char, source_png)]
-
-        worker = LookupWorker(service, job=job)
-        self._launch(
-            worker,
-            lambda items: self._on_item_replaced(index, items, "已重试"),
-            partial(self._show_failure, "重试失败"),
+        self._ensure_group_slot(index)
+        self._start_group_lookup(
+            index, confirmed_char, item.source_png, auto=False
         )
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self._worker is not None:
-            self._worker.cancel()
-            self._worker.wait(2.0)
+        workers: list[GroupLookupWorker | GroupRecognitionWorker] = list(
+            self._group_workers.values()
+        )
+        if self._recognition_worker is not None:
+            workers.append(self._recognition_worker)
+        for worker in workers:
+            worker.cancel()
+        for worker in workers:
+            worker.wait(2.0)
         super().closeEvent(event)
 
+
+def _combine_warnings(*warnings: str | None) -> str | None:
+    combined: list[str] = []
+    for warning in warnings:
+        if warning and warning not in combined:
+            combined.append(warning)
+    return "；".join(combined) if combined else None

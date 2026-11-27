@@ -162,11 +162,95 @@ def make_window(qtbot, lookup=None, notebook=None):
     return window
 
 
+class FakeGroupService:
+    def __init__(self):
+        self.plan_args = None
+        self.lookup_args = None
+        self.lookup_calls = 0
+        self.lookup_chars = []
+
+    def build_recognition_plan(self, mode, png, strokes, canvas_size):
+        self.plan_args = (mode, png, strokes, canvas_size)
+        groups = (
+            RecognitionGroup((((1.0, 1.0, 0.5),),), b"seg-1"),
+            RecognitionGroup((((2.0, 2.0, 0.5),),), b"seg-2"),
+        )
+        return RecognitionPlan(mode, groups, auto_select=True)
+
+    def recognize_plan(self, plan):
+        return [
+            GroupCandidates(
+                plan.groups[0],
+                (
+                    Candidate("甲", 1.0, source="local"),
+                    Candidate("由", 0.5, source="local"),
+                ),
+                "第一个分组有多个候选",
+            ),
+            GroupCandidates(
+                plan.groups[1],
+                (Candidate("乙", 1.0, source="local"),),
+            ),
+        ]
+
+    def lookup_confirmed(self, char, source_png=None):
+        self.lookup_calls += 1
+        self.lookup_chars.append(char)
+        self.lookup_args = (char, source_png)
+        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+        return LookupItem(
+            entry=entry,
+            error=None,
+            source_png=source_png,
+            source="local-dictionary",
+            confirmed_char=char,
+        )
+
+
+class MultiFactsGroupService(FakeGroupService):
+    def build_recognition_plan(self, mode, png, strokes, canvas_size):
+        self.plan_args = (mode, png, strokes, canvas_size)
+        groups = (
+            RecognitionGroup((((1.0, 1.0, 0.5),),), b"first"),
+            RecognitionGroup((((2.0, 2.0, 0.5),),), b"second"),
+        )
+        return RecognitionPlan(mode, groups, auto_select=True)
+
+    def recognize_plan(self, plan):
+        return [
+            GroupCandidates(
+                plan.groups[0],
+                (
+                    Candidate("㺷", 1.0, source="local"),
+                    Candidate("由", 0.5, source="local"),
+                ),
+            ),
+            GroupCandidates(
+                plan.groups[1],
+                (Candidate("玊", 1.0, source="local"),),
+            ),
+        ]
+
+    def lookup_confirmed(self, char, source_png=None):
+        self.lookup_calls += 1
+        self.lookup_chars.append(char)
+        self.lookup_args = (char, source_png)
+        pinyin = {"㺷": "xù", "玊": "sù"}.get(char, "x")
+        return make_multi_facts_item(char, pinyin, source_png)
+
+
 def draw_stroke(qtbot, canvas):
     canvas.resize(200, 200)
     qtbot.mousePress(canvas, Qt.LeftButton, pos=QPoint(10, 10))
     qtbot.mouseMove(canvas, pos=QPoint(30, 30))
     qtbot.mouseRelease(canvas, Qt.LeftButton, pos=QPoint(30, 30))
+
+
+def wait_idle(qtbot, window, timeout=3000):
+    qtbot.waitUntil(
+        lambda: window._recognition_worker is None and not window._group_workers,
+        timeout=timeout,
+    )
 
 
 def test_empty_canvas_shows_message_and_does_not_query(qtbot):
@@ -176,17 +260,22 @@ def test_empty_canvas_shows_message_and_does_not_query(qtbot):
     assert lookup.calls == 0
 
 
-def test_single_lookup_shows_result(qtbot):
-    window = make_window(qtbot)
+def test_single_query_auto_looks_up_first_candidate(qtbot):
+    lookup = FakeLookup()
+    window = make_window(qtbot, lookup)
     draw_stroke(qtbot, window.canvas)
     window.mode_single.setChecked(True)
     window.query_button.click()
     qtbot.waitUntil(
         lambda: len(window.candidate_panel.candidate_buttons) == 2, timeout=2000
     )
-    window.candidate_panel.candidate_buttons[0].click()
-    qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
-    assert window.result_panel._items[0].entry.char == "龘"
+    qtbot.waitUntil(lambda: lookup.confirmed_chars == ["龘"], timeout=2000)
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    assert window.result_panel.item_at(0).entry.char == "龘"
+    assert window.candidate_panel.group_count == 1
+    assert window.candidate_panel.group_widgets[0].label.text() == ""
 
 
 def test_single_query_passes_strokes(qtbot):
@@ -206,7 +295,7 @@ def test_single_local_candidates_do_not_auto_start_model(qtbot):
     qtbot.waitUntil(
         lambda: len(window.candidate_panel.candidate_buttons) == 2, timeout=2000
     )
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    wait_idle(qtbot, window)
     status = window.statusBar().currentMessage()
     assert "等待模型补充" not in status
     assert "模型识别中" not in status
@@ -229,36 +318,37 @@ def test_recognition_warning_shows_in_status(qtbot):
     )
 
 
-def test_multi_does_not_open_single_candidate_panel(qtbot):
-    lookup = FakeLookup()
+def test_multi_shows_numbered_candidate_groups(qtbot):
+    lookup = FakeGroupService()
     window = make_window(qtbot, lookup)
     draw_stroke(qtbot, window.canvas)
     window.mode_multi.setChecked(True)
     window.query_button.click()
-    qtbot.waitUntil(lambda: lookup.multi_calls == 1, timeout=2000)
-    assert lookup.recognize_strokes is None
-    assert not window.candidate_panel.isVisible()
+    qtbot.waitUntil(lambda: window.candidate_panel.group_count == 2, timeout=2000)
+    assert window.candidate_panel.isVisible()
+    labels = [
+        widget.label.text() for widget in window.candidate_panel.group_widgets
+    ]
+    assert labels == ["第 1 字", "第 2 字"]
+    assert [len(group.candidate_buttons) for group in window.candidate_panel.group_widgets] == [2, 1]
 
 
 def test_multi_query_passes_strokes_and_canvas_size(qtbot):
-    lookup = FakeLookup()
+    lookup = FakeGroupService()
     window = make_window(qtbot, lookup)
     draw_stroke(qtbot, window.canvas)
     window.mode_multi.setChecked(True)
     window.query_button.click()
-    qtbot.waitUntil(lambda: lookup.multi_calls == 1, timeout=2000)
-    assert lookup.multi_strokes
-    assert lookup.multi_canvas_size == (
-        window.canvas.width(),
-        window.canvas.height(),
-    )
+    qtbot.waitUntil(lambda: lookup.plan_args is not None, timeout=2000)
+    mode, _png, strokes, canvas_size = lookup.plan_args
+    assert mode == RecognitionMode.MULTI
+    assert strokes
+    assert canvas_size == (window.canvas.width(), window.canvas.height())
 
 
-class LocalMultiFailLookup(FakeLookup):
-    def lookup_multi(self, png, strokes=None, canvas_size=None):
-        self.multi_calls += 1
-        self.multi_strokes = strokes
-        self.multi_canvas_size = canvas_size
+class LocalMultiFailLookup(FakeGroupService):
+    def build_recognition_plan(self, mode, png, strokes, canvas_size):
+        self.plan_args = (mode, png, strokes, canvas_size)
         raise LocalMultiRecognitionError()
 
 
@@ -273,7 +363,7 @@ def _run_multi_failure(qtbot, lookup):
         lambda: "多字本地识别失败" in window.statusBar().currentMessage(),
         timeout=2000,
     )
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
     return window
 
 
@@ -300,7 +390,7 @@ def test_multi_local_failure_clears_prior_result_cards(qtbot):
         lambda: "多字本地识别失败" in window.statusBar().currentMessage(),
         timeout=2000,
     )
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
 
     assert window._items == []
     assert window.result_panel._items == []
@@ -326,19 +416,24 @@ def test_lookup_worker_multi_passes_strokes_and_canvas_size(qtbot):
     assert service.args == (b"png", strokes, (200, 100))
 
 
-def test_clear_cancels_active_recognition_worker(qtbot):
+def test_clear_cancels_active_recognition_and_group_workers(qtbot):
     window = make_window(qtbot)
-    worker = RecognitionWorker(FakeLookup(), b"png")
-    window._worker = worker
+    recognition = GroupRecognitionWorker(FakeLookup(), RecognitionMode.MULTI, b"png")
+    group_worker = GroupLookupWorker(FakeLookup(), 0, "甲", b"png")
+    window._recognition_worker = recognition
+    window._group_workers = {0: group_worker}
+    window._group_generations = [1]
     window._query_png = b"png"
-    window._query_mode = "multi"
+    window._query_mode = RecognitionMode.MULTI
 
     window._on_clear()
 
-    assert worker._cancelled is True
-    assert window._worker is None
+    assert recognition._cancelled is True
+    assert group_worker._cancelled is True
+    assert window._recognition_worker is None
+    assert window._group_workers == {}
     assert window._query_png is None
-    assert window._query_mode == "single"
+    assert window._query_mode == RecognitionMode.SINGLE
     assert not window.candidate_panel.isVisible()
 
 
@@ -361,40 +456,7 @@ def test_failed_query_with_modal_warning_reenables_button(qtbot):
     QTimer.singleShot(20, close_modal)
     window.query_button.click()
     qtbot.waitUntil(lambda: window.query_button.isEnabled(), timeout=3000)
-    assert window._worker is None
-
-
-def test_failed_worker_reenables_button_even_without_finished_signal(qtbot):
-    window = make_window(qtbot)
-    worker = LookupWorker(job=lambda: [])
-    window._worker = worker
-    window.query_button.setEnabled(False)
-    window._on_worker_failed(
-        worker, lambda error: None, UserFacingError("没有识别到字")
-    )
-    assert window._worker is None
-    assert window.query_button.isEnabled()
-
-
-def test_stale_worker_failure_does_not_clear_current_worker(qtbot):
-    window = make_window(qtbot)
-    old = LookupWorker(job=lambda: [])
-    new = LookupWorker(job=lambda: [])
-    window._worker = new
-    window.query_button.setEnabled(False)
-    window._on_worker_failed(old, lambda error: None, UserFacingError("stale"))
-    assert window._worker is new
-    assert not window.query_button.isEnabled()
-
-
-def test_stale_worker_items_do_not_replace_results(qtbot):
-    window = make_window(qtbot)
-    old = LookupWorker(job=lambda: [])
-    new = LookupWorker(job=lambda: [])
-    window._worker = new
-    called = []
-    window._on_worker_items(old, [], lambda items: called.append(items))
-    assert called == []
+    assert window._recognition_worker is None
 
 
 def test_worker_cancel_sets_flag(qtbot):
@@ -403,8 +465,8 @@ def test_worker_cancel_sets_flag(qtbot):
     assert worker._cancelled is True
 
 
-class TooManyLookup(FakeLookup):
-    def lookup_multi(self, png, strokes=None, canvas_size=None):
+class TooManyLookup(FakeGroupService):
+    def build_recognition_plan(self, mode, png, strokes, canvas_size):
         raise TooManySegmentsError([b"a", b"b"])
 
 
@@ -412,29 +474,34 @@ def _candidates(window):
     return window.candidate_panel.candidate_buttons
 
 
-def test_single_query_shows_candidates_without_lookup(qtbot):
+def test_single_query_auto_looks_up_only_first_candidate(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
     qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
-    assert window.result_panel._items == []
-    assert lookup.confirmed_chars == []
+    wait_idle(qtbot, window)
+    assert lookup.confirmed_chars == ["龘"]
+    assert window.result_panel.item_at(0).confirmed_char == "龘"
 
 
-def test_selecting_candidate_triggers_confirmed_lookup(qtbot):
+def test_selecting_other_candidate_replaces_group_result(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
-    qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
-    _candidates(window)[0].click()
     qtbot.waitUntil(
-        lambda: lookup.confirmed_chars == ["龘"]
-        and len(window.result_panel._items) == 1,
+        lambda: len(_candidates(window)) == 2
+        and lookup.confirmed_chars == ["龘"],
         timeout=2000,
     )
-    assert window.result_panel._items[0].confirmed_char == "龘"
+    _candidates(window)[1].click()
+    qtbot.waitUntil(
+        lambda: lookup.confirmed_chars == ["龘", "龖"]
+        and window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(0).confirmed_char == "龖",
+        timeout=2000,
+    )
 
 
 def test_local_result_shows_source(qtbot):
@@ -444,7 +511,11 @@ def test_local_result_shows_source(qtbot):
     qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
     window.candidate_panel.manual_input.setText("甲")
     window.candidate_panel.manual_button.click()
-    qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(0).confirmed_char == "甲",
+        timeout=2000,
+    )
     assert window.result_panel._cards[0].source_label is not None
     assert "本地生词本" in window.result_panel._cards[0].source_label.text()
 
@@ -468,11 +539,18 @@ def test_stage2_error_retry_uses_confirmed_char(qtbot):
     window = make_window(qtbot, lookup)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
-    qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
-    _candidates(window)[0].click()
-    qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and not window.result_panel.item_at(0).ok(),
+        timeout=2000,
+    )
     window.result_panel.request_retry(0)
     qtbot.waitUntil(lambda: lookup.confirmed_chars == ["龘", "龘"], timeout=2000)
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(0).ok(),
+        timeout=2000,
+    )
     assert lookup.lookup_calls == 0
 
 
@@ -487,9 +565,9 @@ def test_stage2_error_item_shows_failure_status(qtbot):
     window = make_window(qtbot, FailingConfirm())
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
-    qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
-    _candidates(window)[0].click()
-    qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
     status = window.statusBar().currentMessage()
     assert "完成 1 个字" not in status
     assert "失败" in status
@@ -518,53 +596,245 @@ def test_batch_status_prefers_failure_over_warning(qtbot):
     assert "权威字库不可用" not in status
 
 
-def test_relookup_uses_relookup_item_source(qtbot):
-    lookup = FakeLookup()
-    window = make_window(qtbot, lookup)
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
-    qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
-    window.candidate_panel.manual_input.setText("甲")
-    window.candidate_panel.manual_button.click()
-    qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
-    window._on_relookup(0, "乙")
-    qtbot.waitUntil(
-        lambda: lookup.relookup_calls == ["乙"]
-        and window.result_panel._items
-        and window.result_panel._items[0].source == "local-dictionary",
-        timeout=2000,
-    )
-    assert window.result_panel._items[0].source == "local-dictionary"
-
-
-def test_multi_still_uses_one_shot_lookup(qtbot):
-    lookup = FakeLookup()
+def test_multi_auto_looks_up_first_candidate_per_group(qtbot):
+    lookup = FakeGroupService()
     window = make_window(qtbot, lookup)
     draw_stroke(qtbot, window.canvas)
     window.mode_multi.setChecked(True)
     window.query_button.click()
-    qtbot.waitUntil(lambda: lookup.multi_calls == 1, timeout=2000)
-    assert lookup.recognize_calls == 0
-    assert window.candidate_panel.candidate_buttons == []
+    qtbot.waitUntil(lambda: lookup.lookup_calls == 2, timeout=2000)
+    wait_idle(qtbot, window)
+    assert lookup.lookup_chars == ["甲", "乙"]
+    assert window.result_panel.item_at(0).confirmed_char == "甲"
+    assert window.result_panel.item_at(1).confirmed_char == "乙"
+    assert window.result_panel._cards[0].fields["字"].text() == "甲"
 
 
-def test_relookup_updates_item(qtbot):
-    window = make_window(qtbot)
+class ControlledGroupService(FakeGroupService):
+    def __init__(self):
+        super().__init__()
+        self.started = {}
+        self.release = {}
+
+    def build_recognition_plan(self, mode, png, strokes, canvas_size):
+        self.plan_args = (mode, png, strokes, canvas_size)
+        groups = (
+            RecognitionGroup((((1.0, 1.0, 0.5),),), b"seg-1"),
+            RecognitionGroup((((2.0, 2.0, 0.5),),), b"seg-2"),
+        )
+        return RecognitionPlan(mode, groups, auto_select=True)
+
+    def recognize_plan(self, plan):
+        return [
+            GroupCandidates(
+                plan.groups[0],
+                (
+                    Candidate("甲", 1.0, source="local"),
+                    Candidate("乙", 0.9, source="local"),
+                ),
+            ),
+            GroupCandidates(
+                plan.groups[1],
+                (Candidate("丙", 1.0, source="local"),),
+            ),
+        ]
+
+    def lookup_confirmed(self, char, source_png=None):
+        self.lookup_calls += 1
+        self.lookup_chars.append(char)
+        self.started.setdefault(char, threading.Event()).set()
+        self.release.setdefault(char, threading.Event()).wait(2.0)
+        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+        return LookupItem(
+            entry=entry,
+            error=None,
+            source_png=source_png,
+            source="local-dictionary",
+            confirmed_char=char,
+        )
+
+
+class GatedEmptyGroupService(ControlledGroupService):
+    def recognize_plan(self, plan):
+        return [
+            GroupCandidates(
+                plan.groups[0],
+                (Candidate("甲", 1.0, source="local"),),
+            ),
+            GroupCandidates(plan.groups[1], ()),
+        ]
+
+
+class DuplicateGroupService(FakeGroupService):
+    def recognize_plan(self, plan):
+        return [
+            GroupCandidates(
+                plan.groups[0],
+                (Candidate("甲", 1.0, source="local"),),
+            ),
+            GroupCandidates(
+                plan.groups[1],
+                (Candidate("甲", 1.0, source="local"),),
+            ),
+        ]
+
+
+class GatedSingleService(FakeGroupService):
+    def __init__(self):
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def build_recognition_plan(self, mode, png, strokes, canvas_size):
+        self.plan_args = (mode, png, strokes, canvas_size)
+        group = RecognitionGroup((((1.0, 1.0, 0.5),),), png)
+        return RecognitionPlan(mode, (group,), auto_select=False)
+
+    def recognize_plan(self, plan):
+        return [
+            GroupCandidates(
+                plan.groups[0],
+                (Candidate("甲", 1.0, source="local"),),
+            )
+        ]
+
+    def lookup_confirmed(self, char, source_png=None):
+        self.lookup_calls += 1
+        self.lookup_chars.append(char)
+        self.started.set()
+        self.release.wait(2.0)
+        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+        return LookupItem(
+            entry=entry,
+            error=None,
+            source_png=source_png,
+            confirmed_char=char,
+        )
+
+
+def test_single_pending_group_is_unnumbered_before_auto_result(qtbot):
+    service = GatedSingleService()
+    window = make_window(qtbot, service)
     draw_stroke(qtbot, window.canvas)
     window.mode_single.setChecked(True)
     window.query_button.click()
+    qtbot.waitUntil(lambda: service.started.is_set(), timeout=2000)
+    assert window.result_panel._states[0].status is GroupStatus.PENDING
+    assert window.result_panel._cards[0].placeholder_text() == "更新中"
+    service.release.set()
     qtbot.waitUntil(
-        lambda: len(window.candidate_panel.candidate_buttons) == 2, timeout=2000
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
     )
-    window.candidate_panel.manual_input.setText("甲")
-    window.candidate_panel.manual_button.click()
-    qtbot.waitUntil(lambda: len(window.result_panel._items) == 1, timeout=2000)
-    window._on_relookup(0, "乙")
+    assert window.result_panel.item_at(0).confirmed_char == "甲"
+
+
+def test_user_change_wins_over_pending_auto_result(qtbot):
+    service = ControlledGroupService()
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
     qtbot.waitUntil(
-        lambda: window.result_panel._items[0].entry is not None
-        and window.result_panel._items[0].entry.char == "乙",
+        lambda: "甲" in service.started and "丙" in service.started,
         timeout=2000,
     )
+    assert window.result_panel._states[0].status is GroupStatus.PENDING
+    assert window.result_panel.item_at(0) is None
+
+    window.candidate_panel.group_widgets[0].candidate_buttons[1].click()
+
+    assert window.result_panel._states[0].status is GroupStatus.UPDATING
+    assert window.result_panel.item_at(0) is None
+    service.release["甲"].set()
+    qtbot.wait(100)
+    assert window.result_panel.item_at(0) is None
+    assert window.result_panel._states[0].status is GroupStatus.UPDATING
+
+    service.release["乙"].set()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(0).confirmed_char == "乙",
+        timeout=2000,
+    )
+    service.release["丙"].set()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(1) is not None
+        and window.result_panel.item_at(1).confirmed_char == "丙",
+        timeout=2000,
+    )
+
+
+def test_clear_discards_in_flight_group_results(qtbot):
+    service = ControlledGroupService()
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: "甲" in service.started and "丙" in service.started,
+        timeout=2000,
+    )
+
+    window._on_clear()
+    service.release["甲"].set()
+    service.release["丙"].set()
+    qtbot.wait(100)
+
+    assert window.result_panel._items == []
+    assert window.result_panel._cards == []
+    assert window.result_panel._states == []
+    assert not window.candidate_panel.isVisible()
+
+
+def test_empty_group_manual_submit_uses_group_source(qtbot):
+    service = GatedEmptyGroupService()
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: "甲" in service.started, timeout=2000)
+    assert window.result_panel._states[1].status is GroupStatus.EMPTY
+    assert window.result_panel.item_at(1) is None
+
+    window.candidate_panel.group_widgets[1].manual_input.setText("丁")
+    window.candidate_panel.group_widgets[1].manual_button.click()
+
+    assert window.result_panel._states[1].status is GroupStatus.UPDATING
+    assert window.result_panel.item_at(1) is None
+    qtbot.waitUntil(lambda: "丁" in service.started, timeout=2000)
+    service.release["丁"].set()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(1) is not None
+        and window.result_panel.item_at(1).confirmed_char == "丁",
+        timeout=2000,
+    )
+    assert window.result_panel.item_at(1).source_png == b"seg-2"
+    service.release["甲"].set()
+
+
+def test_duplicate_chars_bind_results_by_group_index(qtbot):
+    service = DuplicateGroupService()
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(1) is not None,
+        timeout=2000,
+    )
+    assert window.result_panel.item_at(0).confirmed_char == "甲"
+    assert window.result_panel.item_at(1).confirmed_char == "甲"
+
+    window.candidate_panel.group_widgets[1].manual_input.setText("乙")
+    window.candidate_panel.group_widgets[1].manual_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(1) is not None
+        and window.result_panel.item_at(1).confirmed_char == "乙",
+        timeout=2000,
+    )
+    assert window.result_panel.item_at(0).confirmed_char == "甲"
 
 
 def test_rebuild_lookup_stays_local(qtbot):
@@ -618,25 +888,6 @@ def test_explicit_dictionary_overrides_service_dictionary(qtbot):
     assert window.dictionary is explicit
 
 
-class GatedRelookup(FakeLookup):
-    def __init__(self):
-        super().__init__()
-        self.started = threading.Event()
-        self.release = threading.Event()
-
-    def relookup_item(self, char, source_png=None):
-        self.started.set()
-        self.release.wait(2.0)
-        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
-        return LookupItem(
-            entry=entry,
-            error=None,
-            source_png=source_png,
-            source="local-dictionary",
-            confirmed_char=char,
-        )
-
-
 class GatedRetry(FakeLookup):
     def __init__(self):
         super().__init__()
@@ -652,11 +903,6 @@ class GatedRetry(FakeLookup):
             source_png=source_png,
             confirmed_char=char,
         )
-
-
-class FailingRelookup(FakeLookup):
-    def relookup_item(self, char, source_png=None):
-        raise UserFacingError("重查服务失败")
 
 
 class FailingRetry(FakeLookup):
@@ -712,23 +958,6 @@ def test_worker_emits_failed_for_user_facing_job_error(qtbot):
     assert failures == [error]
 
 
-def test_relookup_runs_in_worker_and_replaces_target(qtbot):
-    lookup = GatedRelookup()
-    window = make_window(qtbot, lookup)
-    window._items = [make_item()]
-    window.result_panel.set_items(window._items)
-    window._on_relookup(0, "甲")
-
-    assert lookup.started.wait(1.0)
-    assert window._worker is not None
-    assert not window.query_button.isEnabled()
-
-    lookup.release.set()
-    qtbot.waitUntil(lambda: window.result_panel._items[0].entry.char == "甲", timeout=2000)
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
-    assert window.query_button.isEnabled()
-
-
 def test_retry_without_confirmed_char_does_not_start_worker(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
@@ -739,7 +968,7 @@ def test_retry_without_confirmed_char_does_not_start_worker(qtbot):
 
     window.result_panel.request_retry(0)
 
-    assert window._worker is None
+    assert not window._group_workers
     assert lookup.confirmed_chars == []
     assert "无法重试" in window.statusBar().currentMessage()
 
@@ -760,8 +989,8 @@ def test_retry_with_confirmed_char_uses_lookup_confirmed(qtbot):
     window.result_panel.request_retry(0)
 
     qtbot.waitUntil(lambda: lookup.confirmed_chars == ["乙"], timeout=2000)
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
-    assert window._items[0].entry.char == "乙"
+    qtbot.waitUntil(lambda: not window._group_workers, timeout=2000)
+    assert window.result_panel.item_at(0).entry.char == "乙"
 
 
 def test_retry_runs_in_worker_and_replaces_target(qtbot):
@@ -780,16 +1009,17 @@ def test_retry_runs_in_worker_and_replaces_target(qtbot):
     window.result_panel.request_retry(0)
 
     assert lookup.started.wait(1.0)
-    assert window._worker is not None
-    assert not window.query_button.isEnabled()
+    assert window._group_workers
+    assert window.query_button.isEnabled()
 
     lookup.release.set()
     qtbot.waitUntil(
-        lambda: window.result_panel._items[0].entry is not None
-        and window.result_panel._items[0].entry.char == "甲",
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(0).entry is not None
+        and window.result_panel.item_at(0).entry.char == "甲",
         timeout=2000,
     )
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    qtbot.waitUntil(lambda: not window._group_workers, timeout=2000)
     assert window.query_button.isEnabled()
 
 
@@ -821,61 +1051,7 @@ def test_retry_uses_streamed_group_item_when_window_items_are_stale(qtbot):
     window.result_panel.request_retry(1)
 
     qtbot.waitUntil(lambda: lookup.confirmed_chars == ["新"], timeout=2000)
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
-
-
-def test_relookup_is_blocked_while_worker_is_active(qtbot):
-    lookup = GatedRelookup()
-    window = make_window(qtbot, lookup)
-    window._items = [make_item()]
-    window.result_panel.set_items(window._items)
-    window._worker = LookupWorker(job=lambda: [])
-
-    window._on_relookup(0, "甲")
-
-    assert not lookup.started.wait(0.2)
-    assert window.statusBar().currentMessage() == "请等待当前查询完成"
-    window._worker = None
-
-
-def test_relookup_failure_surfaces_warning(qtbot, monkeypatch):
-    warnings = capture_warnings(monkeypatch)
-    window = make_window(qtbot, FailingRelookup())
-    window._items = [make_item()]
-    window.result_panel.set_items(window._items)
-    window._on_relookup(0, "甲")
-
-    qtbot.waitUntil(lambda: bool(warnings), timeout=2000)
-    assert warnings[0][1] == "重查失败"
-    assert "重查服务失败" in warnings[0][2]
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
-    assert window.query_button.isEnabled()
-
-
-class ErrorRelookup(FakeLookup):
-    def relookup_item(self, char, source_png=None):
-        self.relookup_calls.append(char)
-        return LookupItem(
-            entry=None,
-            error=UserFacingError("重查接口失败"),
-            source_png=source_png,
-            source="local-dictionary",
-            confirmed_char=char,
-        )
-
-
-class WarningRelookup(FakeLookup):
-    def relookup_item(self, char, source_png=None):
-        self.relookup_calls.append(char)
-        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
-        return LookupItem(
-            entry=entry,
-            error=None,
-            source_png=source_png,
-            source="local-dictionary",
-            confirmed_char=char,
-            warning="权威字库字符为 甲，已保留 乙",
-        )
+    qtbot.waitUntil(lambda: not window._group_workers, timeout=2000)
 
 
 class ErrorRetry(FakeLookup):
@@ -887,32 +1063,6 @@ class ErrorRetry(FakeLookup):
             source="local-dictionary",
             confirmed_char=char,
         )
-
-
-def test_relookup_error_item_reports_failure_status(qtbot):
-    lookup = ErrorRelookup()
-    window = make_window(qtbot, lookup)
-    window._items = [make_item()]
-    window.result_panel.set_items(window._items)
-    window._on_relookup(0, "乙")
-
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
-    status = window.statusBar().currentMessage()
-    assert "重查失败" in status
-    assert "重查接口失败" in status
-    assert not window._items[0].ok()
-    assert lookup.relookup_calls == ["乙"]
-
-
-def test_relookup_warning_item_is_surfaced(qtbot):
-    lookup = WarningRelookup()
-    window = make_window(qtbot, lookup)
-    window._items = [make_item()]
-    window.result_panel.set_items(window._items)
-    window._on_relookup(0, "乙")
-
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
-    assert window.statusBar().currentMessage() == "权威字库字符为 甲，已保留 乙"
 
 
 def test_retry_error_item_reports_failure_status(qtbot):
@@ -930,15 +1080,14 @@ def test_retry_error_item_reports_failure_status(qtbot):
 
     window.result_panel.request_retry(0)
 
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    qtbot.waitUntil(lambda: not window._group_workers, timeout=2000)
     status = window.statusBar().currentMessage()
-    assert "重试失败" in status
+    assert "查询失败" in status
     assert "重试接口失败" in status
-    assert not window._items[0].ok()
+    assert not window.result_panel.item_at(0).ok()
 
 
-def test_retry_failure_surfaces_warning(qtbot, monkeypatch):
-    warnings = capture_warnings(monkeypatch)
+def test_retry_exception_shows_failed_result_item(qtbot):
     window = make_window(qtbot, FailingRetry())
     window._items = [
         LookupItem(
@@ -952,10 +1101,11 @@ def test_retry_failure_surfaces_warning(qtbot, monkeypatch):
 
     window.result_panel.request_retry(0)
 
-    qtbot.waitUntil(lambda: bool(warnings), timeout=2000)
-    assert warnings[0][1] == "重试失败"
-    assert "重试服务失败" in warnings[0][2]
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    qtbot.waitUntil(lambda: not window._group_workers, timeout=2000)
+    item = window.result_panel.item_at(0)
+    assert item is not None
+    assert not item.ok()
+    assert "重试服务失败" in item.error.message
     assert window.query_button.isEnabled()
 
 
@@ -969,7 +1119,7 @@ def test_multi_over_segmentation_reports_local_error_without_continuation(
 
     window.query_button.click()
 
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
     assert window.query_button.isEnabled()
     assert warnings and warnings[0][1] == "切分过碎"
     assert "切分得到 2 段" in warnings[0][2]
@@ -1002,90 +1152,9 @@ def test_notebook_refreshes_on_startup_and_tab_change(qtbot):
     assert notebook.list_calls == 2
 
 
-class FactsRelookup(FakeLookup):
-    def relookup_item(self, char, source_png=None):
-        self.relookup_calls.append(char)
-        return LookupItem(
-            entry=RareCharEntry(
-                char, [Reading("xù", meanings=["玉名"])], updated_at="t"
-            ),
-            error=None,
-            source_png=source_png,
-            source="local-dictionary",
-            confirmed_char=char,
-            authoritative=DictionaryEntry(char, ("xù",), ("jade",)),
-        )
-
-
-def test_facts_card_correction_relookup_saves_corrected_char(qtbot):
-    notebook = FakeNotebook()
-    lookup = FactsRelookup()
-    window = make_window(qtbot, lookup, notebook)
-    facts_item = LookupItem(
-        entry=RareCharEntry("㺷", [Reading("xù", meanings=["玉名"])], updated_at="t"),
-        error=None,
-        source_png=b"png",
-        source="local-dictionary",
-        confirmed_char="㺷",
-        authoritative=DictionaryEntry("㺷", ("xù",), ("jade",)),
-    )
-    window._items = [facts_item]
-    window.result_panel.set_items(window._items)
-    window._on_relookup(0, "甲")
-
-    qtbot.waitUntil(lambda: lookup.relookup_calls == ["甲"], timeout=2000)
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
-    assert window.result_panel._items[0].entry.char == "甲"
-    assert window.result_panel._cards[0].fact_labels["字"].text() == "甲"
-
-    window.result_panel._cards[0].favorite_button.click()
-    assert notebook.saved[0]["字"] == "甲"
-
-
-def test_relookup_preserves_other_card_edits(qtbot):
+def test_window_has_no_relookup_handler(qtbot):
     window = make_window(qtbot)
-    window._items = [make_item("甲"), make_item("乙")]
-    window.result_panel.set_items(window._items)
-    window.result_panel.set_edited_char(1, "保留")
-
-    window._on_relookup(0, "丙")
-
-    qtbot.waitUntil(lambda: window._items[0].entry.char == "丙", timeout=2000)
-    assert window.result_panel._cards[1].fields["字"].text() == "保留"
-
-
-def test_relookup_rejects_empty_char(qtbot, monkeypatch):
-    warnings = capture_warnings(monkeypatch)
-    window = make_window(qtbot)
-    window._items = [make_item()]
-    window.result_panel.set_items(window._items)
-
-    window._on_relookup(0, "")
-
-    assert warnings and "恰好是一个字" in warnings[0][2]
-    assert window._worker is None
-
-
-def test_relookup_rejects_multi_character_char(qtbot, monkeypatch):
-    warnings = capture_warnings(monkeypatch)
-    window = make_window(qtbot)
-    window._items = [make_item()]
-    window.result_panel.set_items(window._items)
-
-    window._on_relookup(0, "甲乙")
-
-    assert warnings and "恰好是一个字" in warnings[0][2]
-    assert window._worker is None
-
-
-def test_relookup_accepts_non_bmp_char(qtbot):
-    window = make_window(qtbot)
-    window._items = [make_item()]
-    window.result_panel.set_items(window._items)
-
-    window._on_relookup(0, "𠀀")
-
-    qtbot.waitUntil(lambda: window._items[0].entry.char == "𠀀", timeout=2000)
+    assert not hasattr(window, "_on_relookup")
 
 
 def test_favorite_handler_rejects_empty_char(qtbot, monkeypatch):
@@ -1392,24 +1461,6 @@ def test_recognition_worker_unique_local_stays_local(qtbot):
     assert [c.char for c in local[0].candidates] == ["甲"]
 
 
-def test_candidate_selected_before_recognition_finishes_cancels_worker(qtbot):
-    lookup = FakeLookup()
-    window = make_window(qtbot, lookup)
-    window._query_png = b"png"
-    window._candidates = [Candidate("龘", 1.0, source="local")]
-    worker = RecognitionWorker(lookup, b"png", strokes=[[(1.0, 1.0, 0.5)]])
-    window._worker = worker
-
-    window._on_candidate_selected("龘")
-
-    assert worker._cancelled is True
-    assert window._worker is not worker
-    qtbot.waitUntil(lambda: lookup.confirmed_chars == ["龘"], timeout=2000)
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
-    assert window.result_panel._items
-    assert window.result_panel._items[0].confirmed_char == "龘"
-
-
 def make_multi_facts_item(char, pinyin, source_png, warning=None):
     entry = RareCharEntry(char, [Reading(pinyin, meanings=["玉名"])], updated_at="t")
     return LookupItem(
@@ -1423,25 +1474,16 @@ def make_multi_facts_item(char, pinyin, source_png, warning=None):
     )
 
 
-class MultiFactsLookup(FakeLookup):
-    def __init__(self, *, warning=None):
-        super().__init__()
-        self.multi_warning = warning
-
-    def lookup_multi(self, png, strokes=None, canvas_size=None):
-        self.multi_calls += 1
-        return [
-            make_multi_facts_item("㺷", "xù", b"first", self.multi_warning),
-            make_multi_facts_item("玊", "sù", b"second", self.multi_warning),
-        ]
-
-
 def test_multi_local_results_render_facts_and_source_cards(qtbot):
-    window = make_window(qtbot, MultiFactsLookup())
+    window = make_window(qtbot, MultiFactsGroupService())
     draw_stroke(qtbot, window.canvas)
     window.mode_multi.setChecked(True)
     window.query_button.click()
-    qtbot.waitUntil(lambda: len(window.result_panel._cards) == 2, timeout=2000)
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(1) is not None,
+        timeout=2000,
+    )
     for card, char in zip(window.result_panel._cards, ["㺷", "玊"], strict=True):
         assert card.fact_labels["字"].text() == char
         assert "jade" in card.fact_labels["字库释义"].text()
@@ -1451,77 +1493,21 @@ def test_multi_local_results_render_facts_and_source_cards(qtbot):
 
 
 def test_multi_candidate_warning_visible_in_status_and_card(qtbot):
-    window = make_window(qtbot, MultiFactsLookup(warning=MULTI_CANDIDATE_WARNING))
+    window = make_window(qtbot, MultiFactsGroupService())
     draw_stroke(qtbot, window.canvas)
     window.mode_multi.setChecked(True)
     window.query_button.click()
-    qtbot.waitUntil(lambda: len(window.result_panel._cards) == 2, timeout=2000)
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(1) is not None,
+        timeout=2000,
+    )
     assert MULTI_CANDIDATE_WARNING in window.statusBar().currentMessage()
-    for card in window.result_panel._cards:
-        assert card.warning_label is not None
-        assert MULTI_CANDIDATE_WARNING in card.warning_label.text()
-
-
-def test_multi_relookup_uses_item_source_png_and_preserves_other_card(qtbot):
-    lookup = FakeLookup()
-    window = make_window(qtbot, lookup)
-    window._items = [
-        make_multi_facts_item("㺷", "xù", b"first"),
-        make_multi_facts_item("玊", "sù", b"second"),
-    ]
-    window.result_panel.set_items(window._items)
-    window._on_relookup(1, "玉")
-
-    qtbot.waitUntil(lambda: lookup.relookup_calls == ["玉"], timeout=2000)
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
-    assert lookup.relookup_pngs == [b"second"]
-    assert window._items[0].authoritative.char == "㺷"
-    assert window.result_panel._cards[0].fact_labels["字"].text() == "㺷"
-    assert window.result_panel._cards[1].fields["字"].text() == "玉"
-    assert window._items[1].confirmed_char == "玉"
-
-
-class FakeGroupService:
-    def __init__(self):
-        self.plan_args = None
-        self.lookup_args = None
-        self.lookup_calls = 0
-
-    def build_recognition_plan(self, mode, png, strokes, canvas_size):
-        self.plan_args = (mode, png, strokes, canvas_size)
-        groups = (
-            RecognitionGroup((((1.0, 1.0, 0.5),),), b"seg-1"),
-            RecognitionGroup((((2.0, 2.0, 0.5),),), b"seg-2"),
-        )
-        return RecognitionPlan(mode, groups, auto_select=True)
-
-    def recognize_plan(self, plan):
-        return [
-            GroupCandidates(
-                plan.groups[0],
-                (
-                    Candidate("甲", 1.0, source="local"),
-                    Candidate("由", 0.5, source="local"),
-                ),
-                "第一个分组有多个候选",
-            ),
-            GroupCandidates(
-                plan.groups[1],
-                (Candidate("乙", 1.0, source="local"),),
-            ),
-        ]
-
-    def lookup_confirmed(self, char, source_png=None):
-        self.lookup_calls += 1
-        self.lookup_args = (char, source_png)
-        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
-        return LookupItem(
-            entry=entry,
-            error=None,
-            source_png=source_png,
-            source="local-dictionary",
-            confirmed_char=char,
-        )
+    assert window.result_panel._cards[0].warning_label is not None
+    assert (
+        MULTI_CANDIDATE_WARNING
+        in window.result_panel._cards[0].warning_label.text()
+    )
 
 
 def test_group_recognition_worker_returns_all_groups(qtbot):
