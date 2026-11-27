@@ -21,6 +21,9 @@ class NotebookService:
     def list_rows(self) -> list[dict[str, str]]:
         return self.repo.read_all()
 
+    def remove_char(self, char: str) -> None:
+        self.repo.delete_chars([char])
+
     def find_complete_row(self, char: str) -> dict[str, str] | None:
         try:
             rows = self.repo.read_all()

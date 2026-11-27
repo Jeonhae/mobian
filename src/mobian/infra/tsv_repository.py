@@ -1,7 +1,7 @@
 import csv
 import os
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from mobian.core.models import TSV_HEADER
@@ -56,14 +56,24 @@ class TSVRepository:
             merged[str(row["字"])] = {
                 column: _sanitize(str(row.get(column, ""))) for column in TSV_HEADER
             }
+        self._write_all(merged.values())
 
+    def delete_chars(self, chars: Sequence[str]) -> None:
+        targets = set(chars)
+        existing = self.read_all()
+        remaining = [row for row in existing if row["字"] not in targets]
+        if len(remaining) == len(existing):
+            return
+        self._write_all(remaining)
+
+    def _write_all(self, rows: Iterable[Mapping[str, str]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd, temp_name = tempfile.mkstemp(dir=self.path.parent, suffix=".tsv.tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8-sig", newline="") as handle:
                 writer = csv.writer(handle, delimiter="\t", quoting=csv.QUOTE_MINIMAL)
                 writer.writerow(TSV_HEADER)
-                for row in merged.values():
+                for row in rows:
                     writer.writerow([row[column] for column in TSV_HEADER])
             os.replace(temp_name, self.path)
         except PermissionError as exc:

@@ -14,6 +14,10 @@ class FakeRepo:
     def read_all(self):
         return list(self.rows)
 
+    def delete_chars(self, chars):
+        targets = set(chars)
+        self.rows = [row for row in self.rows if row["字"] not in targets]
+
 
 def test_save_entries_converts_to_rows():
     repo = FakeRepo()
@@ -44,3 +48,10 @@ def test_find_complete_row_raises_when_cache_unreadable():
 
     with pytest.raises(LocalCacheUnavailable):
         NotebookService(BrokenRepo()).find_complete_row("甲")
+
+
+def test_remove_char_deletes_matching_row():
+    repo = FakeRepo()
+    repo.rows = [row("甲"), row("乙")]
+    NotebookService(repo).remove_char("甲")
+    assert [r["字"] for r in repo.rows] == ["乙"]

@@ -111,3 +111,60 @@ def test_extra_columns_rejected_and_file_unchanged(tmp_path: Path):
     with pytest.raises(NotebookFormatError):
         repo.upsert_rows([entry("乙").tsv_row()])
     assert path.read_bytes() == original
+
+
+def test_delete_removes_matching_row_preserving_order(tmp_path: Path):
+    repo = TSVRepository(tmp_path / "nb.tsv")
+    repo.upsert_rows(
+        [entry("甲").tsv_row(), entry("乙").tsv_row(), entry("丙").tsv_row()]
+    )
+    repo.delete_chars(["乙"])
+    assert [row["字"] for row in repo.read_all()] == ["甲", "丙"]
+
+
+def test_delete_multiple_chars(tmp_path: Path):
+    repo = TSVRepository(tmp_path / "nb.tsv")
+    repo.upsert_rows(
+        [entry("甲").tsv_row(), entry("乙").tsv_row(), entry("丙").tsv_row()]
+    )
+    repo.delete_chars(["甲", "丙"])
+    assert [row["字"] for row in repo.read_all()] == ["乙"]
+
+
+def test_delete_missing_char_is_noop(tmp_path: Path):
+    path = tmp_path / "nb.tsv"
+    repo = TSVRepository(path)
+    repo.upsert_rows([entry("甲").tsv_row()])
+    original = path.read_bytes()
+    repo.delete_chars(["乙"])
+    assert path.read_bytes() == original
+
+
+def test_delete_missing_file_is_noop(tmp_path: Path):
+    path = tmp_path / "nb.tsv"
+    TSVRepository(path).delete_chars(["甲"])
+    assert not path.exists()
+
+
+def test_delete_header_mismatch_propagates(tmp_path: Path):
+    path = tmp_path / "nb.tsv"
+    path.write_text("错误\t表头\n", encoding="utf-8-sig")
+    original = path.read_bytes()
+    with pytest.raises(NotebookFormatError):
+        TSVRepository(path).delete_chars(["甲"])
+    assert path.read_bytes() == original
+
+
+def test_delete_write_failure_preserves_original(tmp_path: Path, monkeypatch):
+    path = tmp_path / "nb.tsv"
+    repo = TSVRepository(path)
+    repo.upsert_rows([entry("甲").tsv_row(), entry("乙").tsv_row()])
+    original = path.read_bytes()
+
+    def fail_replace(src, dst):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr("os.replace", fail_replace)
+    with pytest.raises(NotebookLockedError):
+        repo.delete_chars(["甲"])
+    assert path.read_bytes() == original
