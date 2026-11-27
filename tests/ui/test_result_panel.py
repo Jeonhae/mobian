@@ -713,6 +713,3 @@ def test_card_without_warning_has_no_warning_label(qtbot):
     qtbot.addWidget(panel)
     panel.set_items([make_multi_facts_item("㺷", "xù")])
     assert panel._cards[0].warning_label is None
-
-
-
