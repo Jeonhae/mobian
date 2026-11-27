@@ -41,7 +41,7 @@ def _write_config(path: Path, data) -> None:
 
 
 def test_legacy_config_has_model_detects_each_model_key(tmp_path):
-    for key in ("base_url", "model"):
+    for key in ("base_url", "model", "api_key", "api-key"):
         path = tmp_path / f"{key}.json"
         _write_config(path, {key: "old", "notebook_path": "n"})
         assert legacy_config_has_model(path)
@@ -69,6 +69,7 @@ def test_clean_legacy_config_removes_only_model_keys(tmp_path):
             "base_url": "u",
             "model": "m",
             "api_key": "k",
+            "api-key": "k2",
             "notebook_path": "n",
             "unknown": {"a": 1},
         },
@@ -76,7 +77,6 @@ def test_clean_legacy_config_removes_only_model_keys(tmp_path):
 
     assert clean_legacy_config(path) is True
     assert json.loads(path.read_text(encoding="utf-8")) == {
-        "api_key": "k",
         "notebook_path": "n",
         "unknown": {"a": 1},
     }

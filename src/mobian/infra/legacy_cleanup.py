@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-LEGACY_CONFIG_KEYS = ("base_url", "model")
+LEGACY_CONFIG_KEYS = ("base_url", "model", "api_key", "api-key")
 LEGACY_CREDENTIAL_TARGETS = ("mobian", "api-key@mobian")
 LEGACY_CREDENTIAL_USERNAME = "api-key"
 

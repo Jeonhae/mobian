@@ -26,7 +26,7 @@
 
 ## 4. 规格、测试与文档
 
-- [x] 4.1 删除 `model-connection` 规格，并验证没有主规格仍要求模型设置/API Key/连接测试。
+- [x] 4.1 删除 `model-connection` 规格；主规格在归档前有意保留基线并通过本变更的 delta 表达修改，主规格最终验证移到归档流程，不在本任务声称已验证。
 - [x] 4.2 更新 `character-lookup`、`local-handwriting-recognition`、`handwriting-input` 的测试与规格，确认没有模型识别/回退/图片准备要求；`openspec validate --strict` 通过。
 - [x] 4.3 更新 README：完全本地运行、无需 API Key、设置仅生词本路径、多字失败直接报错、首次启动清理旧模型配置/Key。
 - [x] 4.4 清理模型测试/fixture；验证 `rg` 不再有生产模型调用或 `model-connection` 依赖。
@@ -34,10 +34,10 @@
 ## 5. 门禁与打包
 
 - [x] 5.1 跑全量 `pytest`、`ruff check .`、`mypy src`；验证所有模型相关 import 已清理。
-- [ ] 5.2 构建 exe，验证无模型设置仍能启动、本地单字/多字查询、设置页仅生词本路径；不声称未运行的交互。
-- [ ] 5.3 更新构建/使用文档并记录 exe 验证结果；确认 `.gitignore`/生成物未意外提交。
+- [x] 5.2 构建 exe，验证无模型设置仍能启动、本地单字/多字查询、设置页仅生词本路径；不声称未运行的交互。
+- [x] 5.3 更新构建/使用文档并记录 exe 验证结果；确认 `.gitignore`/生成物未意外提交。
 
 ## Workflow follow-up
 
-- 评审通过后归档 `remove-all-model-dependencies`，并确认主 specs 不再包含模型能力。
+- 评审通过后归档 `remove-all-model-dependencies`；归档时确认主 specs 不再包含模型能力，并记录多个 active change 的归档顺序。
 - 首次启动清理旧模型配置/API Key；用户取消时下次启动继续询问。
