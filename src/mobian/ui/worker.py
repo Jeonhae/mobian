@@ -147,7 +147,7 @@ class GroupRecognitionWorker(QObject):
             )
             groups: list[GroupCandidates]
             if plan is None:
-                if self.mode is RecognitionMode.MULTI:
+                if self.mode == RecognitionMode.MULTI:
                     raise LocalMultiRecognitionError()
                 groups = [
                     GroupCandidates(

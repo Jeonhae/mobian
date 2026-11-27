@@ -725,6 +725,20 @@ class GatedEmptyGroupService(ControlledGroupService):
         ]
 
 
+class GatedPendingGroupService(ControlledGroupService):
+    def recognize_plan(self, plan):
+        return [
+            GroupCandidates(
+                plan.groups[0],
+                (Candidate("甲", 1.0, source="local"),),
+            ),
+            GroupCandidates(
+                plan.groups[1],
+                (Candidate("丙", 1.0, source="local"),),
+            ),
+        ]
+
+
 class DuplicateGroupService(FakeGroupService):
     def recognize_plan(self, plan):
         return [
@@ -895,6 +909,87 @@ def test_duplicate_chars_bind_results_by_group_index(qtbot):
         timeout=2000,
     )
     assert window.result_panel.item_at(0).confirmed_char == "甲"
+
+
+def test_user_selection_clears_multi_candidate_warning(qtbot):
+    service = MultiFactsGroupService()
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    assert MULTI_CANDIDATE_WARNING in window.result_panel.item_at(0).warning
+
+    window.candidate_panel.group_widgets[0].candidate_buttons[1].click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(0).confirmed_char == "由",
+        timeout=2000,
+    )
+    item = window.result_panel.item_at(0)
+    assert MULTI_CANDIDATE_WARNING not in (item.warning or "")
+    assert window.result_panel._cards[0].warning_label is None
+
+
+def test_status_reports_partial_completion_while_group_pending(qtbot):
+    service = GatedPendingGroupService()
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: "甲" in service.started and "丙" in service.started,
+        timeout=2000,
+    )
+
+    service.release["甲"].set()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(1) is None,
+        timeout=2000,
+    )
+    status = window.statusBar().currentMessage()
+    assert "完成 1/2 个字" in status
+    assert "查询中" in status
+
+    service.release["丙"].set()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(1) is not None, timeout=2000
+    )
+    assert window.statusBar().currentMessage() == "完成 2 个字"
+
+
+def test_status_reports_partial_completion_with_empty_group(qtbot):
+    service = GatedEmptyGroupService()
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: "甲" in service.started, timeout=2000)
+
+    service.release["甲"].set()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    status = window.statusBar().currentMessage()
+    assert "完成 1/2 个字" in status
+    assert "等待手动输入" in status
+
+
+def test_status_reports_plain_completion_when_all_groups_ready(qtbot):
+    window = make_window(qtbot, DuplicateGroupService())
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(1) is not None,
+        timeout=2000,
+    )
+    assert window.statusBar().currentMessage() == "完成 2 个字"
 
 
 def test_rebuild_lookup_stays_local(qtbot):

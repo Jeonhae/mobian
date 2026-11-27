@@ -302,6 +302,8 @@ class MainWindow(QMainWindow):
         if index < len(self._group_empty):
             self._group_empty[index] = False
         if not auto:
+            if index < len(self._group_candidate_warnings):
+                self._group_candidate_warnings[index] = None
             self.result_panel.set_group_status(index, GroupStatus.UPDATING)
             self._refresh_status()
         token = self._query_token
@@ -401,7 +403,7 @@ class MainWindow(QMainWindow):
         self.result_panel.set_group_states([], self._query_mode)
         if (
             isinstance(error, LocalMultiRecognitionError)
-            and self._query_mode is RecognitionMode.MULTI
+            and self._query_mode == RecognitionMode.MULTI
         ):
             self.statusBar().showMessage(error.message)
             return
@@ -413,7 +415,7 @@ class MainWindow(QMainWindow):
         self._show_failure("识别失败", error)
 
     def _group_label(self, index: int) -> str:
-        if self._query_mode is RecognitionMode.MULTI:
+        if self._query_mode == RecognitionMode.MULTI:
             return f"第 {index + 1} 字"
         return ""
 
@@ -448,14 +450,35 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("；".join(dict.fromkeys(warnings)))
             return
         ready = [item for item in items if item is not None]
+        empty_count = sum(
+            1
+            for index, item in enumerate(items)
+            if item is None
+            and index < len(self._group_empty)
+            and self._group_empty[index]
+        )
+        pending_count = total - len(ready) - empty_count
         if ready:
-            self.statusBar().showMessage(f"完成 {len(ready)} 个字")
+            if pending_count and empty_count:
+                status = (
+                    f"完成 {len(ready)}/{total} 个字，"
+                    "其余查询中或等待手动输入"
+                )
+            elif pending_count:
+                status = f"完成 {len(ready)}/{total} 个字，其余查询中"
+            elif empty_count:
+                status = f"完成 {len(ready)}/{total} 个字，其余等待手动输入"
+            else:
+                status = f"完成 {len(ready)} 个字"
+            self.statusBar().showMessage(status)
             return
         if total:
-            pending = any(not empty for empty in self._group_empty)
-            self.statusBar().showMessage(
-                "查询中…" if pending else "等待手动输入"
-            )
+            if pending_count:
+                self.statusBar().showMessage("查询中…")
+            elif empty_count:
+                self.statusBar().showMessage("等待手动输入")
+            else:
+                self.statusBar().showMessage("查询完成")
             return
         self.statusBar().showMessage("本地无候选，请重新书写")
 
