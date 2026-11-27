@@ -76,7 +76,9 @@ class MainWindow(QMainWindow):
 
         self.candidate_panel = CandidatePanel()
         self.candidate_panel.candidateSelected.connect(self._on_candidate_selected)
-        self.candidate_panel.manualSubmitted.connect(self._on_candidate_selected)
+        self.candidate_panel.manualSubmitted.connect(
+            lambda _index, char: self._on_candidate_selected(char)
+        )
         self.candidate_panel.setVisible(False)
 
         self.result_panel = ResultPanel()

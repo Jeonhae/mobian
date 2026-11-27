@@ -28,7 +28,7 @@ def test_manual_input_emits_normalized_char(qtbot):
     panel.manual_input.setText(" 甲 ")
     with qtbot.waitSignal(panel.manualSubmitted, timeout=1000) as blocker:
         panel.manual_button.click()
-    assert blocker.args == ["甲"]
+    assert blocker.args == [0, "甲"]
 
 
 def test_empty_manual_input_does_not_emit(qtbot):
@@ -141,7 +141,7 @@ def test_group_manual_submission_carries_index(qtbot):
     )
     widget = panel.group_widgets[1]
     widget.manual_inputs[0].setText("乙")
-    with qtbot.waitSignal(panel.groupManualSubmitted, timeout=1000) as blocker:
+    with qtbot.waitSignal(panel.manualSubmitted, timeout=1000) as blocker:
         widget.manual_button.click()
     assert blocker.args == [1, "乙"]
 

@@ -130,8 +130,7 @@ class CandidateGroupWidget(QWidget):
 class CandidatePanel(QWidget):
     groupSelected = Signal(int, str)
     candidateSelected = Signal(str)
-    manualSubmitted = Signal(str)
-    groupManualSubmitted = Signal(int, str)
+    manualSubmitted = Signal(int, str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -244,5 +243,4 @@ class CandidatePanel(QWidget):
         self.candidateSelected.emit(char)
 
     def _on_group_manual(self, index: int, char: str) -> None:
-        self.groupManualSubmitted.emit(index, char)
-        self.manualSubmitted.emit(char)
+        self.manualSubmitted.emit(index, char)
