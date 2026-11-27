@@ -1079,18 +1079,23 @@ def test_retry_failure_surfaces_warning(qtbot, monkeypatch):
     assert window.query_button.isEnabled()
 
 
-def test_declined_excessive_prompt_shows_no_extra_warning(qtbot, monkeypatch):
+def test_multi_over_segmentation_reports_local_error_without_continuation(
+    qtbot, monkeypatch
+):
     warnings = capture_warnings(monkeypatch)
     window = make_window(qtbot, TooManyLookup())
     draw_stroke(qtbot, window.canvas)
     window.mode_multi.setChecked(True)
-    window._confirm_excessive = lambda count: False
 
     window.query_button.click()
 
-    qtbot.waitUntil(lambda: window.query_button.isEnabled(), timeout=2000)
-    assert window._worker is None
-    assert warnings == []
+    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
+    assert window.query_button.isEnabled()
+    assert warnings and warnings[0][1] == "切分过碎"
+    assert "切分得到 2 段" in warnings[0][2]
+    assert "切分得到 2 段" in window.statusBar().currentMessage()
+    assert window._multi_failed_png is None
+    assert not window.model_fallback_button.isEnabled()
 
 
 def test_rebuild_updates_notebook_path(qtbot, tmp_path):

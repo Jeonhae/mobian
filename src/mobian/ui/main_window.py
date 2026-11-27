@@ -373,12 +373,7 @@ class MainWindow(QMainWindow):
         if not self.settings_service.is_configured():
             self.statusBar().showMessage("请先在设置中配置模型端点")
             return
-        worker = RecognitionWorker(
-            self.lookup_service,
-            self._query_png,
-            existing_candidates=self._candidates,
-        )
-        self._launch_recognition(worker, self._query_png)
+        self.statusBar().showMessage("模型识别已不可用，请使用本地候选或手动输入")
 
     def _on_multi_model_requested(self) -> None:
         if self._worker is not None:
@@ -471,21 +466,12 @@ class MainWindow(QMainWindow):
             self._sync_model_availability()
             return
         if isinstance(error, TooManySegmentsError):
-            if not self._confirm_excessive(error.count):
-                self.statusBar().showMessage("已取消逐字查询")
-                return
-            worker = LookupWorker(self.lookup_service, segments=error.segments)
-            self._launch(worker, self._on_items, partial(self._show_failure, "逐字查询失败"))
+            self._items = []
+            self.result_panel.set_items([])
+            self.statusBar().showMessage(error.message)
+            self._show_failure("切分过碎", error)
             return
         self._show_failure("查询失败", error)
-
-    def _confirm_excessive(self, count: int) -> bool:
-        answer = QMessageBox.question(
-            self,
-            "切分过碎",
-            f"检测到 {count} 段，可能是切分过碎。继续逐字查询吗？",
-        )
-        return answer == QMessageBox.StandardButton.Yes
 
     def _on_finished(self, worker: LookupWorker | RecognitionWorker) -> None:
         if worker is not self._worker:
