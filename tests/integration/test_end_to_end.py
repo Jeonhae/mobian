@@ -23,6 +23,30 @@ from mobian.services.lookup_service import LookupService
 from mobian.services.notebook_service import NotebookService
 
 
+def _show_ready(panel, items):
+    from mobian.core.recognition import RecognitionMode
+    from mobian.ui.result_panel import GroupResultView, GroupStatus
+
+    panel.set_group_states(
+        [
+            GroupResultView(index, GroupStatus.READY, item)
+            for index, item in enumerate(items)
+        ],
+        RecognitionMode.SINGLE,
+    )
+
+
+def _show_ready_window(window, items):
+    window._favorite_chars, _ = window._load_favorite_chars()
+    window._group_generations = [0] * len(items)
+    window._group_candidate_warnings = [None] * len(items)
+    window._group_recognition_warnings = [None] * len(items)
+    window._group_empty = [False] * len(items)
+    _show_ready(window.result_panel, items)
+    window.result_panel.set_favorite_chars(window._favorite_chars)
+    window._refresh_status()
+
+
 class FakeLocal:
     def __init__(self, candidates=None, error=None):
         self.candidates = list(candidates or [])
@@ -312,7 +336,7 @@ def test_only_chinese_primary_keeps_chinese_definition_language_and_label(qtbot)
 
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([item])
+    _show_ready(panel, [item])
     definition_text = panel._cards[0].fact_labels["字库释义"].text()
     assert definition_text.startswith("字库释义（汉语拼音辞典）：")
     assert "英文" not in definition_text
@@ -334,7 +358,7 @@ def test_dictionary_cards_label_chinese_and_english_definition_sources(qtbot):
 
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([chinese_item, english_item])
+    _show_ready(panel, [chinese_item, english_item])
 
     assert "字库释义（汉语拼音辞典）" in panel._cards[0].fact_labels["字库释义"].text()
     assert "字库释义（Unihan，英文）" in panel._cards[1].fact_labels["字库释义"].text()
@@ -518,7 +542,7 @@ def test_favorite_star_persists_across_requery_with_real_notebook(qtbot, tmp_pat
         source_png=b"png",
     )
 
-    window._on_items([item])
+    _show_ready_window(window, [item])
     card = window.result_panel._cards[0]
     assert card.favorite_button.text() == "☆"
 
@@ -529,7 +553,7 @@ def test_favorite_star_persists_across_requery_with_real_notebook(qtbot, tmp_pat
     assert len(rows) == 1
     assert rows[0]["字"] == "龘"
 
-    window._on_items([item])
+    _show_ready_window(window, [item])
 
     assert window.result_panel._cards[0].favorite_button.text() == "★"
     assert [row["字"] for row in notebook.list_rows()] == ["龘"]

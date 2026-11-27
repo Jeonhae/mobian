@@ -378,20 +378,6 @@ class ResultPanel(QWidget):
         self._scroll.setWidget(self._container)
         self._layout.addWidget(self._scroll)
 
-    def set_items(
-        self,
-        items: list[LookupItem],
-        favorite_chars: set[str] | None = None,
-    ) -> None:
-        self._favorite_chars = set(favorite_chars) if favorite_chars else set()
-        self.set_group_states(
-            [
-                GroupResultView(index, GroupStatus.READY, item)
-                for index, item in enumerate(items)
-            ],
-            RecognitionMode.SINGLE,
-        )
-
     def set_group_states(
         self,
         states: list[GroupResultView],
@@ -399,13 +385,20 @@ class ResultPanel(QWidget):
     ) -> None:
         self._validate_states(states)
         self._states = list(states)
-        self._numbered = mode if isinstance(mode, bool) else mode is RecognitionMode.MULTI
+        self._numbered = mode if isinstance(mode, bool) else mode == RecognitionMode.MULTI
         self._sync_items()
         self._rebuild_cards()
 
     def set_group_result(self, index: int, item: LookupItem) -> None:
         self._ensure_length(index + 1)
         self._states[index] = GroupResultView(index, GroupStatus.READY, item)
+        self._sync_items()
+        self._replace_card(index)
+        self.refresh_favorites()
+
+    def set_group_failure(self, index: int, item: LookupItem) -> None:
+        self._ensure_length(index + 1)
+        self._states[index] = GroupResultView(index, GroupStatus.ERROR, item)
         self._sync_items()
         self._replace_card(index)
         self.refresh_favorites()
@@ -435,11 +428,6 @@ class ResultPanel(QWidget):
     def refresh_favorites(self) -> None:
         for card in self._cards:
             card.refresh_favorite()
-
-    def replace_item(self, index: int, item: LookupItem) -> None:
-        if not 0 <= index < len(self._states):
-            return
-        self.set_group_result(index, item)
 
     def set_edited_char(self, index: int, char: str) -> None:
         if not 0 <= index < len(self._cards):

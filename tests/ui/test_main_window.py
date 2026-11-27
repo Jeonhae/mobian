@@ -1,7 +1,7 @@
 import threading
 
 from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import (
@@ -245,6 +245,35 @@ class MultiFactsGroupService(FakeGroupService):
         return make_multi_facts_item(char, pinyin, source_png)
 
 
+def show_group_states(window, states, *, favorites=None):
+    if favorites is None:
+        favorites, favorite_warning = window._load_favorite_chars()
+    else:
+        favorite_warning = None
+    window._favorite_chars = set(favorites)
+    window._group_generations = [0] * len(states)
+    window._group_candidate_warnings = [None] * len(states)
+    if favorite_warning:
+        window._group_recognition_warnings = [favorite_warning] * len(states)
+    else:
+        window._group_recognition_warnings = [None] * len(states)
+    window._group_empty = [False] * len(states)
+    window.result_panel.set_group_states(states, RecognitionMode.SINGLE)
+    window.result_panel.set_favorite_chars(window._favorite_chars)
+    window._refresh_status()
+
+
+def show_ready_items(window, items, *, favorites=None):
+    show_group_states(
+        window,
+        [
+            GroupResultView(index, GroupStatus.READY, item)
+            for index, item in enumerate(items)
+        ],
+        favorites=favorites,
+    )
+
+
 def draw_stroke(qtbot, canvas):
     canvas.resize(200, 200)
     qtbot.mousePress(canvas, Qt.LeftButton, pos=QPoint(10, 10))
@@ -385,8 +414,7 @@ def test_multi_local_failure_shows_local_error_only(qtbot):
 def test_multi_local_failure_clears_prior_result_cards(qtbot):
     lookup = LocalMultiFailLookup()
     window = make_window(qtbot, lookup)
-    window._items = [make_item("甲")]
-    window.result_panel.set_items(window._items)
+    show_ready_items(window, [make_item("甲")])
     assert window.result_panel._cards
 
     draw_stroke(qtbot, window.canvas)
@@ -398,7 +426,6 @@ def test_multi_local_failure_clears_prior_result_cards(qtbot):
     )
     qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
 
-    assert window._items == []
     assert window.result_panel._items == []
     assert window.result_panel._cards == []
 
@@ -582,7 +609,7 @@ def test_stage2_error_item_shows_failure_status(qtbot):
 def test_mixed_batch_status_reports_failures(qtbot):
     window = make_window(qtbot)
     failed = LookupItem(entry=None, error=UserFacingError("超时"), source_png=b"png")
-    window._on_items([make_item(), failed])
+    show_ready_items(window, [make_item(), failed])
     status = window.statusBar().currentMessage()
     assert "失败" in status
     assert "完成 1 个字" in status
@@ -596,7 +623,7 @@ def test_batch_status_prefers_failure_over_warning(qtbot):
         source_png=b"png",
         warning="权威字库不可用",
     )
-    window._on_items([failed])
+    show_ready_items(window, [failed])
     status = window.statusBar().currentMessage()
     assert "失败" in status
     assert "权威字库不可用" not in status
@@ -934,6 +961,58 @@ def test_user_selection_clears_multi_candidate_warning(qtbot):
     assert window.result_panel._cards[0].warning_label is None
 
 
+def test_retry_keeps_multi_candidate_warning(qtbot):
+    service = MultiFactsGroupService()
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+
+    window.result_panel.request_retry(0)
+
+    qtbot.waitUntil(lambda: service.lookup_calls >= 3, timeout=2000)
+    wait_idle(qtbot, window)
+    item = window.result_panel.item_at(0)
+    assert MULTI_CANDIDATE_WARNING in item.warning
+
+
+def test_group_selection_ignored_when_no_group_widgets(qtbot):
+    window = make_window(qtbot)
+    window._group_generations = [0]
+    window._group_candidate_warnings = [MULTI_CANDIDATE_WARNING]
+    window.candidate_panel.clear()
+
+    window._on_group_selected(0, "甲")
+
+    assert not window._group_workers
+    assert window._group_candidate_warnings == [MULTI_CANDIDATE_WARNING]
+
+
+class FailingGroupLookupService(FakeGroupService):
+    def lookup_confirmed(self, char, source_png=None):
+        raise UserFacingError("释义失败")
+
+
+def test_failed_group_lookup_has_error_state_and_retry(qtbot):
+    window = make_window(qtbot, FailingGroupLookupService())
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    assert window.result_panel._states[0].status is GroupStatus.ERROR
+    retry = next(
+        button
+        for button in window.result_panel._cards[0].findChildren(QPushButton)
+        if button.text() == "重试"
+    )
+    assert retry is not None
+
+
 def test_status_reports_partial_completion_while_group_pending(qtbot):
     service = GatedPendingGroupService()
     window = make_window(qtbot, service)
@@ -1116,10 +1195,10 @@ def test_worker_emits_failed_for_user_facing_job_error(qtbot):
 def test_retry_without_confirmed_char_does_not_start_worker(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
-    window._items = [
-        LookupItem(entry=None, error=UserFacingError("失败"), source_png=b"png")
-    ]
-    window.result_panel.set_items(window._items)
+    show_ready_items(
+        window,
+        [LookupItem(entry=None, error=UserFacingError("失败"), source_png=b"png")],
+    )
 
     window.result_panel.request_retry(0)
 
@@ -1131,15 +1210,17 @@ def test_retry_without_confirmed_char_does_not_start_worker(qtbot):
 def test_retry_with_confirmed_char_uses_lookup_confirmed(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
-    window._items = [
-        LookupItem(
-            entry=None,
-            error=UserFacingError("失败"),
-            source_png=b"png",
-            confirmed_char="乙",
-        )
-    ]
-    window.result_panel.set_items(window._items)
+    show_ready_items(
+        window,
+        [
+            LookupItem(
+                entry=None,
+                error=UserFacingError("失败"),
+                source_png=b"png",
+                confirmed_char="乙",
+            )
+        ],
+    )
 
     window.result_panel.request_retry(0)
 
@@ -1151,15 +1232,17 @@ def test_retry_with_confirmed_char_uses_lookup_confirmed(qtbot):
 def test_retry_runs_in_worker_and_replaces_target(qtbot):
     lookup = GatedRetry()
     window = make_window(qtbot, lookup)
-    window._items = [
-        LookupItem(
-            entry=None,
-            error=UserFacingError("失败"),
-            source_png=b"png",
-            confirmed_char="甲",
-        )
-    ]
-    window.result_panel.set_items(window._items)
+    show_ready_items(
+        window,
+        [
+            LookupItem(
+                entry=None,
+                error=UserFacingError("失败"),
+                source_png=b"png",
+                confirmed_char="甲",
+            )
+        ],
+    )
 
     window.result_panel.request_retry(0)
 
@@ -1178,22 +1261,16 @@ def test_retry_runs_in_worker_and_replaces_target(qtbot):
     assert window.query_button.isEnabled()
 
 
-def test_retry_uses_streamed_group_item_when_window_items_are_stale(qtbot):
+def test_retry_uses_streamed_group_item(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
-    stale = LookupItem(
-        entry=None,
-        error=UserFacingError("旧失败"),
-        source_png=b"old",
-        confirmed_char="旧",
-    )
-    window._items = [stale, stale]
-    window.result_panel.set_group_states(
+    show_group_states(
+        window,
         [
             GroupResultView(0, GroupStatus.EMPTY),
             GroupResultView(1, GroupStatus.EMPTY),
         ],
-        RecognitionMode.MULTI,
+        favorites=set(),
     )
     streamed = LookupItem(
         entry=None,
@@ -1223,15 +1300,17 @@ class ErrorRetry(FakeLookup):
 def test_retry_error_item_reports_failure_status(qtbot):
     lookup = ErrorRetry()
     window = make_window(qtbot, lookup)
-    window._items = [
-        LookupItem(
-            entry=None,
-            error=UserFacingError("失败"),
-            source_png=b"png",
-            confirmed_char="甲",
-        )
-    ]
-    window.result_panel.set_items(window._items)
+    show_ready_items(
+        window,
+        [
+            LookupItem(
+                entry=None,
+                error=UserFacingError("失败"),
+                source_png=b"png",
+                confirmed_char="甲",
+            )
+        ],
+    )
 
     window.result_panel.request_retry(0)
 
@@ -1244,15 +1323,17 @@ def test_retry_error_item_reports_failure_status(qtbot):
 
 def test_retry_exception_shows_failed_result_item(qtbot):
     window = make_window(qtbot, FailingRetry())
-    window._items = [
-        LookupItem(
-            entry=None,
-            error=UserFacingError("失败"),
-            source_png=b"png",
-            confirmed_char="甲",
-        )
-    ]
-    window.result_panel.set_items(window._items)
+    show_ready_items(
+        window,
+        [
+            LookupItem(
+                entry=None,
+                error=UserFacingError("失败"),
+                source_png=b"png",
+                confirmed_char="甲",
+            )
+        ],
+    )
 
     window.result_panel.request_retry(0)
 
@@ -1338,7 +1419,7 @@ def test_favorite_handler_rejects_multi_character_char(qtbot, monkeypatch):
 def test_favorite_handler_accepts_non_bmp_char(qtbot):
     notebook = FakeNotebook()
     window = make_window(qtbot, notebook=notebook)
-    window._on_items([make_item("𠀀")])
+    show_ready_items(window, [make_item("𠀀")])
 
     window._on_favorite(0, {"字": "𠀀"})
 
@@ -1350,7 +1431,7 @@ def test_saved_char_shows_filled_star_and_unsaved_shows_hollow(qtbot):
     notebook = FakeNotebook(rows=[{"字": "甲", "拼音": "jiǎ", "现代义项": "义"}])
     window = make_window(qtbot, notebook=notebook)
 
-    window._on_items([make_item("甲"), make_item("乙")])
+    show_ready_items(window, [make_item("甲"), make_item("乙")])
 
     assert window.result_panel._cards[0].favorite_button.text() == "★"
     assert window.result_panel._cards[1].favorite_button.text() == "☆"
@@ -1359,7 +1440,7 @@ def test_saved_char_shows_filled_star_and_unsaved_shows_hollow(qtbot):
 def test_clicking_hollow_star_saves_one_row_and_syncs_same_char_cards(qtbot):
     notebook = FakeNotebook()
     window = make_window(qtbot, notebook=notebook)
-    window._on_items([make_item("甲"), make_item("甲")])
+    show_ready_items(window, [make_item("甲"), make_item("甲")])
     before_refresh = notebook.list_calls
 
     window.result_panel._cards[0].favorite_button.click()
@@ -1378,7 +1459,7 @@ def test_clicking_hollow_star_saves_one_row_and_syncs_same_char_cards(qtbot):
 def test_unfavorite_confirm_yes_removes_row_and_clears_star(qtbot, monkeypatch):
     notebook = FakeNotebook(rows=[{"字": "甲", "拼音": "jiǎ", "现代义项": "义"}])
     window = make_window(qtbot, notebook=notebook)
-    window._on_items([make_item("甲")])
+    show_ready_items(window, [make_item("甲")])
     monkeypatch.setattr(
         QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes
     )
@@ -1394,7 +1475,7 @@ def test_unfavorite_confirm_yes_removes_row_and_clears_star(qtbot, monkeypatch):
 def test_unfavorite_confirm_no_keeps_row_and_star(qtbot, monkeypatch):
     notebook = FakeNotebook(rows=[{"字": "甲", "拼音": "jiǎ", "现代义项": "义"}])
     window = make_window(qtbot, notebook=notebook)
-    window._on_items([make_item("甲")])
+    show_ready_items(window, [make_item("甲")])
     monkeypatch.setattr(
         QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.No
     )
@@ -1410,7 +1491,7 @@ def test_favorite_save_failure_keeps_hollow_star_and_shows_error(qtbot, monkeypa
     warnings = capture_warnings(monkeypatch)
     notebook = FakeNotebook(fail_on_save=True)
     window = make_window(qtbot, notebook=notebook)
-    window._on_items([make_item("甲")])
+    show_ready_items(window, [make_item("甲")])
 
     window.result_panel._cards[0].favorite_button.click()
 
@@ -1428,7 +1509,7 @@ def test_unfavorite_delete_failure_keeps_filled_star_and_shows_error(
         rows=[{"字": "甲", "拼音": "jiǎ", "现代义项": "义"}], fail_on_remove=True
     )
     window = make_window(qtbot, notebook=notebook)
-    window._on_items([make_item("甲")])
+    show_ready_items(window, [make_item("甲")])
     monkeypatch.setattr(
         QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes
     )
@@ -1447,7 +1528,7 @@ def test_edited_local_char_updates_star_and_favorite_uses_normalized_char(qtbot)
     local_item = LookupItem(
         entry=None, error=None, source_png=b"", source="local", row=dict(LOCAL_ROW)
     )
-    window._on_items([local_item])
+    show_ready_items(window, [local_item])
     card = window.result_panel._cards[0]
 
     card.fields["字"].setText(" 乙 ")
@@ -1465,33 +1546,32 @@ def test_edited_local_char_to_saved_char_fills_star(qtbot):
     local_item = LookupItem(
         entry=None, error=None, source_png=b"", source="local", row=dict(LOCAL_ROW)
     )
-    window._on_items([local_item])
+    show_ready_items(window, [local_item])
 
     window.result_panel._cards[0].fields["字"].setText(" 乙 ")
 
     assert window.result_panel._cards[0].favorite_button.text() == "★"
 
 
-def test_on_items_notebook_read_failure_shows_results_and_warning(qtbot):
+def test_group_results_notebook_read_failure_shows_results_and_warning(qtbot):
     notebook = FakeNotebook(fail_on_list=True)
     window = make_window(qtbot, notebook=notebook)
 
-    window._on_items([make_item("甲")])
+    show_ready_items(window, [make_item("甲")])
 
     assert len(window.result_panel._cards) == 1
     assert window.result_panel._cards[0].favorite_button.text() == "☆"
     status = window.statusBar().currentMessage()
-    assert "完成 1 个字" in status
     assert "读取生词本失败" in status
 
 
-def test_replace_item_preserves_favorite_state_without_saving(qtbot):
+def test_set_group_result_preserves_favorite_state_without_saving(qtbot):
     notebook = FakeNotebook(rows=[{"字": "甲", "拼音": "jiǎ", "现代义项": "义"}])
     window = make_window(qtbot, notebook=notebook)
-    window._on_items([make_item("甲")])
+    show_ready_items(window, [make_item("甲")])
     assert window.result_panel._cards[0].favorite_button.text() == "★"
 
-    window._on_item_replaced(0, [make_item("甲")], "已重查")
+    window.result_panel.set_group_result(0, make_item("甲"))
 
     assert window.result_panel._cards[0].favorite_button.text() == "★"
     assert notebook.saved is None

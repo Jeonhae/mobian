@@ -31,6 +31,17 @@ def make_item(char="龘", source=None):
     return LookupItem(entry=entry, error=None, source_png=b"img", source=source)
 
 
+def set_ready(panel, items, favorite_chars=None):
+    panel.set_group_states(
+        [
+            GroupResultView(index, GroupStatus.READY, item)
+            for index, item in enumerate(items)
+        ],
+        RecognitionMode.SINGLE,
+    )
+    panel.set_favorite_chars(favorite_chars or set())
+
+
 def test_pending_and_empty_cards(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
@@ -248,7 +259,7 @@ def test_retry_after_streamed_result_targets_group_item(qtbot):
     assert panel.item_at(1) is item
 
 
-def test_replace_item_does_not_indexerror_when_items_are_desynchronized(qtbot):
+def test_set_group_result_resyncs_items_when_desynchronized(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     panel.set_group_states(
@@ -260,12 +271,9 @@ def test_replace_item_does_not_indexerror_when_items_are_desynchronized(qtbot):
     )
     panel._items.clear()
     item = make_item("甲")
-    panel.replace_item(1, item)
+    panel.set_group_result(1, item)
     assert panel.item_at(1) is item
     assert panel._items == [None, item]
-    panel.replace_item(5, make_item("乙"))
-    assert panel.item_at(5) is None
-    assert len(panel._items) == 2
 
 
 def test_set_group_status_replaces_result_with_placeholder(qtbot):
@@ -277,6 +285,27 @@ def test_set_group_status_replaces_result_with_placeholder(qtbot):
     assert card.placeholder_text() == "更新中"
     assert card.favorite_button is None
     assert card.fields == {}
+
+
+def test_set_group_failure_stores_error_state_and_item(qtbot):
+    item = LookupItem(
+        entry=None,
+        error=UserFacingError("查询坏了"),
+        source_png=b"img",
+        confirmed_char="甲",
+    )
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states([GroupResultView(0, GroupStatus.PENDING)])
+    panel.set_group_failure(0, item)
+    assert panel._states[0].status is GroupStatus.ERROR
+    assert panel.item_at(0) is item
+    retry = next(
+        button
+        for button in panel._cards[0].findChildren(QPushButton)
+        if button.text() == "重试"
+    )
+    assert retry is not None
 
 
 def test_error_state_renders_failure_with_retry(qtbot):
@@ -351,7 +380,7 @@ def make_local_dictionary_item(
 def test_local_dictionary_card_marks_chinese_definition_source(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_local_dictionary_item()])
+    set_ready(panel, [make_local_dictionary_item()])
     card = panel._cards[0]
     assert card.source_label is not None
     assert "本地字库" in card.source_label.text()
@@ -363,7 +392,7 @@ def test_local_dictionary_card_marks_chinese_definition_source(qtbot):
 def test_local_dictionary_card_marks_english_fallback(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items(
+    set_ready(panel, 
         [
             make_local_dictionary_item(
                 definitions=("carriage; vehicle",),
@@ -386,7 +415,7 @@ def test_local_dictionary_card_marks_english_fallback(qtbot):
 def test_local_dictionary_card_shows_missing_definition(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_local_dictionary_item(definitions=())])
+    set_ready(panel, [make_local_dictionary_item(definitions=())])
     card = panel._cards[0]
     assert card.fact_labels["字库释义"].text() == "字库未提供释义"
 
@@ -394,14 +423,14 @@ def test_local_dictionary_card_shows_missing_definition(qtbot):
 def test_local_dictionary_row_keeps_definitions_when_saved(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_local_dictionary_item()])
+    set_ready(panel, [make_local_dictionary_item()])
     assert panel._cards[0].edited_row()["现代义项"] == "chē：车子。"
 
 
 def test_local_dictionary_miss_shows_local_message(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items(
+    set_ready(panel, 
         [
             LookupItem(
                 entry=None,
@@ -421,7 +450,7 @@ def test_local_dictionary_miss_shows_local_message(qtbot):
 def test_dictionary_miss_has_no_char_correction_and_keeps_retry(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items(
+    set_ready(panel, 
         [
             LookupItem(
                 entry=None,
@@ -443,7 +472,7 @@ def test_dictionary_miss_has_no_char_correction_and_keeps_retry(qtbot):
 def test_multi_dictionary_miss_cards_have_no_char_correction(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items(
+    set_ready(panel, 
         [
             LookupItem(
                 entry=None,
@@ -483,7 +512,7 @@ def test_local_row_is_displayed_with_source_label(qtbot):
 
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([item])
+    set_ready(panel, [item])
     assert panel._cards[0].edited_row()["字"] == "甲"
 
 
@@ -507,7 +536,7 @@ def test_multi_item_without_source_has_no_label(qtbot):
 def test_edit_char_and_favorite_emits_current_row(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item("甲")])
+    set_ready(panel, [make_item("甲")])
     panel.set_edited_char(0, "乙")
     card = panel._cards[0]
     assert card.favorite_button.text() == "☆"
@@ -520,7 +549,7 @@ def test_edit_char_and_favorite_emits_current_row(qtbot):
 def test_panel_has_no_request_relookup(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item()])
+    set_ready(panel, [make_item()])
     assert not hasattr(panel, "request_relookup")
     assert not hasattr(panel, "relookupRequested")
 
@@ -528,7 +557,7 @@ def test_panel_has_no_request_relookup(qtbot):
 def test_result_panel_has_no_global_save_or_cancel_controls(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item("甲")])
+    set_ready(panel, [make_item("甲")])
     assert not hasattr(panel, "save_button")
     assert not hasattr(panel, "cancel_button")
     assert not hasattr(panel, "saveRequested")
@@ -539,7 +568,7 @@ def test_result_panel_has_no_global_save_or_cancel_controls(qtbot):
 def test_star_is_hollow_for_unfavorited_and_filled_for_favorited(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item("甲")], favorite_chars={"甲"})
+    set_ready(panel, [make_item("甲")], favorite_chars={"甲"})
     card = panel._cards[0]
     assert isinstance(card.favorite_button, QToolButton)
     assert card.favorite_button.text() == "★"
@@ -554,7 +583,7 @@ def test_star_is_hollow_for_unfavorited_and_filled_for_favorited(qtbot):
 def test_star_follows_edited_char_live(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item("甲")], favorite_chars={"甲"})
+    set_ready(panel, [make_item("甲")], favorite_chars={"甲"})
     card = panel._cards[0]
     card.fields["字"].setText("乙")
     assert card.favorite_button.text() == "☆"
@@ -563,7 +592,7 @@ def test_star_follows_edited_char_live(qtbot):
 def test_whitespace_padded_favorite_char_shows_filled_star_and_unfavorites(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item("甲")], favorite_chars={"甲"})
+    set_ready(panel, [make_item("甲")], favorite_chars={"甲"})
     card = panel._cards[0]
     card.fields["字"].setText(" 甲 ")
     assert card.current_char() == "甲"
@@ -576,7 +605,7 @@ def test_whitespace_padded_favorite_char_shows_filled_star_and_unfavorites(qtbot
 def test_whitespace_padded_unfavorited_char_shows_hollow_star_and_favorites(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item("乙")], favorite_chars={"甲"})
+    set_ready(panel, [make_item("乙")], favorite_chars={"甲"})
     card = panel._cards[0]
     card.fields["字"].setText(" 乙 ")
     assert card.favorite_button.text() == "☆"
@@ -589,7 +618,7 @@ def test_whitespace_padded_unfavorited_char_shows_hollow_star_and_favorites(qtbo
 def test_clicking_hollow_star_emits_favorite_request(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item("甲")])
+    set_ready(panel, [make_item("甲")])
     card = panel._cards[0]
     card.fields["字"].setText("乙")
     with qtbot.waitSignal(panel.favoriteRequested, timeout=1000) as blocker:
@@ -601,7 +630,7 @@ def test_clicking_hollow_star_emits_favorite_request(qtbot):
 def test_clicking_filled_star_emits_unfavorite_request(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item("甲")], favorite_chars={"甲"})
+    set_ready(panel, [make_item("甲")], favorite_chars={"甲"})
     card = panel._cards[0]
     with qtbot.waitSignal(panel.unfavoriteRequested, timeout=1000) as blocker:
         card.favorite_button.click()
@@ -611,7 +640,7 @@ def test_clicking_filled_star_emits_unfavorite_request(qtbot):
 def test_authoritative_card_has_no_char_correction_and_star_uses_facts(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_facts_item("㺷")], favorite_chars={"㺷"})
+    set_ready(panel, [make_facts_item("㺷")], favorite_chars={"㺷"})
     card = panel._cards[0]
     assert card.char_input is None
     assert card.fields == {}
@@ -625,7 +654,7 @@ def test_authoritative_card_has_no_char_correction_and_star_uses_facts(qtbot):
 def test_duplicate_chars_sync_star_state(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items(
+    set_ready(panel, 
         [make_item("甲"), make_item("甲")],
         favorite_chars={"甲"},
     )
@@ -636,12 +665,12 @@ def test_duplicate_chars_sync_star_state(qtbot):
     assert [card.favorite_button.text() for card in panel._cards] == ["☆", "☆"]
 
 
-def test_replace_item_refreshes_all_stars(qtbot):
+def test_set_group_result_refreshes_all_stars(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item("甲"), make_item("乙")], favorite_chars={"新"})
+    set_ready(panel, [make_item("甲"), make_item("乙")], favorite_chars={"新"})
 
-    panel.replace_item(0, make_item("新"))
+    panel.set_group_result(0, make_item("新"))
 
     assert [card.favorite_button.text() for card in panel._cards] == ["★", "☆"]
 
@@ -651,7 +680,7 @@ def test_failed_card_has_no_favorite_button(qtbot):
 
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items(
+    set_ready(panel, 
         [LookupItem(entry=None, error=UserFacingError("失败"), source_png=b"img")]
     )
     assert panel._cards[0].favorite_button is None
@@ -660,7 +689,7 @@ def test_failed_card_has_no_favorite_button(qtbot):
 def test_invalid_char_does_not_emit_favorite(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item("甲")])
+    set_ready(panel, [make_item("甲")])
     card = panel._cards[0]
     emitted: list[tuple[int, object]] = []
     panel.favoriteRequested.connect(lambda index, row: emitted.append((index, row)))
@@ -686,20 +715,20 @@ def test_failed_item_retry_emits_index(qtbot):
 
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([LookupItem(entry=None, error=UserFacingError("失败"), source_png=b"img")])
+    set_ready(panel, [LookupItem(entry=None, error=UserFacingError("失败"), source_png=b"img")])
     with qtbot.waitSignal(panel.retryRequested, timeout=1000) as blocker:
         panel.request_retry(0)
     assert blocker.args == [0]
 
 
-def test_replace_item_preserves_other_card_edits(qtbot):
+def test_set_group_result_preserves_other_card_edits(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item("甲"), make_item("乙")])
+    set_ready(panel, [make_item("甲"), make_item("乙")])
     panel.set_edited_char(0, "改")
     panel.set_edited_char(1, "留")
 
-    panel.replace_item(0, make_item("新"))
+    panel.set_group_result(0, make_item("新"))
 
     assert panel._cards[0].fields["字"].text() == "新"
     assert panel._cards[1].fields["字"].text() == "留"
@@ -765,7 +794,7 @@ def test_card_edited_row_keeps_full_multiline_text(qtbot):
     item = LookupItem(entry=entry, error=None, source_png=b"img")
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([item])
+    set_ready(panel, [item])
     panel._cards[0].fields["现代义项"].setText("改后\n完整")
     assert panel._cards[0].edited_row()["现代义项"] == "改后\n完整"
 
@@ -781,7 +810,7 @@ def test_result_scroll_area_has_no_horizontal_scroll(qtbot):
 def test_multiple_cards_each_keep_long_fields(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item("甲"), make_item("乙")])
+    set_ready(panel, [make_item("甲"), make_item("乙")])
     for card in panel._cards:
         assert isinstance(card.fields["现代义项"], FieldEditor)
         assert card.fields["现代义项"].toPlainText() == "dá：龙飞之貌"
@@ -793,7 +822,7 @@ def test_local_row_uses_same_multiline_fields(qtbot):
     item = LookupItem(entry=None, error=None, source_png=b"", source="local", row=row)
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([item])
+    set_ready(panel, [item])
     assert isinstance(panel._cards[0].fields["现代义项"], FieldEditor)
     assert panel._cards[0].fields["现代义项"].toPlainText() == LONG
 
@@ -801,7 +830,7 @@ def test_local_row_uses_same_multiline_fields(qtbot):
 def test_facts_block_is_read_only_and_has_no_explanation_fields(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_facts_item()])
+    set_ready(panel, [make_facts_item()])
     card = panel._cards[0]
     assert "xù" in card.fact_labels["拼音"].text()
     assert card.explanation_fields == {}
@@ -812,7 +841,7 @@ def test_facts_block_is_read_only_and_has_no_explanation_fields(qtbot):
 def test_facts_block_shows_char_structure_and_source(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_facts_item()])
+    set_ready(panel, [make_facts_item()])
     card = panel._cards[0]
     assert card.fact_labels["字"].text() == "㺷"
     assert "笔画" in card.fact_labels["结构/笔画"].text()
@@ -829,14 +858,14 @@ def test_reading_only_fact_shows_missing_definition(qtbot):
     )
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([item])
+    set_ready(panel, [item])
     assert "字库未提供释义" in panel._cards[0].fact_labels["字库释义"].text()
 
 
 def test_dictionary_only_has_no_model_explanation(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_facts_item()])
+    set_ready(panel, [make_facts_item()])
     card = panel._cards[0]
     assert card.explanation_fields == {}
     texts = [label.text() for label in card.findChildren(QLabel)]
@@ -848,7 +877,7 @@ def test_dictionary_only_has_no_model_explanation(qtbot):
 def test_facts_edited_row_uses_facts_char_and_pinyin(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_facts_item()])
+    set_ready(panel, [make_facts_item()])
     card = panel._cards[0]
     row = card.edited_row()
     assert row["字"] == "㺷"
@@ -860,7 +889,7 @@ def test_facts_edited_row_uses_facts_char_and_pinyin(qtbot):
 def test_facts_card_has_no_char_input(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_facts_item()])
+    set_ready(panel, [make_facts_item()])
     card = panel._cards[0]
     assert card.char_input is None
     assert "字" not in card.fields
@@ -871,7 +900,7 @@ def test_facts_card_has_no_char_input(qtbot):
 def test_entry_only_edited_row_uses_existing_fields(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_item()])
+    set_ready(panel, [make_item()])
     panel._cards[0].fields["现代义项"].setText("改后")
     panel.set_edited_char(0, "甲")
     row = panel._cards[0].edited_row()
@@ -890,7 +919,7 @@ def test_facts_edited_row_uses_confirmed_char_when_dictionary_differs(qtbot):
     )
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([item])
+    set_ready(panel, [item])
     row = panel._cards[0].edited_row()
     assert row["字"] == "甲"
     assert row["拼音"] == "xù"
@@ -906,7 +935,7 @@ def test_facts_structure_and_source_show_missing_sentinel(qtbot):
     )
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([item])
+    set_ready(panel, [item])
     card = panel._cards[0]
     assert card.fact_labels["结构/笔画"].text() == "字库未提供"
     assert card.fact_labels["来源/版本"].text() == "字库未提供"
@@ -915,7 +944,7 @@ def test_facts_structure_and_source_show_missing_sentinel(qtbot):
 def test_facts_card_shows_source_label(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_facts_item()])
+    set_ready(panel, [make_facts_item()])
     card = panel._cards[0]
     assert card.source_label is not None
     assert "本地字库" in card.source_label.text()
@@ -937,7 +966,7 @@ def make_multi_facts_item(char, pinyin, source_png=b"img", warning=None):
 def test_multi_local_items_render_facts_and_source_cards(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items(
+    set_ready(panel, 
         [
             make_multi_facts_item("㺷", "xù", b"first"),
             make_multi_facts_item("玊", "sù", b"second"),
@@ -955,7 +984,7 @@ def test_multi_local_items_render_facts_and_source_cards(qtbot):
 def test_multi_candidate_warning_is_shown_on_card(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items(
+    set_ready(panel, 
         [make_multi_facts_item("㺷", "xù", warning=MULTI_CANDIDATE_WARNING)]
     )
     card = panel._cards[0]
@@ -966,5 +995,5 @@ def test_multi_candidate_warning_is_shown_on_card(qtbot):
 def test_card_without_warning_has_no_warning_label(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
-    panel.set_items([make_multi_facts_item("㺷", "xù")])
+    set_ready(panel, [make_multi_facts_item("㺷", "xù")])
     assert panel._cards[0].warning_label is None

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from mobian.core.errors import LocalMultiRecognitionError
-from mobian.core.models import Candidate, Stroke
+from mobian.core.models import Stroke
 from mobian.core.recognition import GroupCandidates, RecognitionMode
 from mobian.core.validation import ModelOutputError, normalize_char
 from mobian.infra.timing import log_timing
@@ -58,8 +58,6 @@ class MainWindow(QMainWindow):
             if dictionary is not None
             else getattr(lookup_service, "dictionary", None)
         )
-        self._items: list[LookupItem] = []
-        self._candidates: list[Candidate] = []
         self._recognition_worker: GroupRecognitionWorker | None = None
         self._group_workers: dict[int, GroupLookupWorker] = {}
         self._group_generations: list[int] = []
@@ -151,8 +149,6 @@ class MainWindow(QMainWindow):
         self._query_mode = RecognitionMode.SINGLE
         self._query_png = None
         self._query_strokes = None
-        self._items = []
-        self._candidates = []
         self.query_button.setEnabled(True)
 
     def _open_settings(self) -> None:
@@ -196,8 +192,6 @@ class MainWindow(QMainWindow):
         self._query_mode = mode
         self._query_png = png
         self._query_strokes = list(self.canvas.strokes)
-        self._items = []
-        self._candidates = []
         self.candidate_panel.clear()
         self.candidate_panel.set_busy(False)
         self.candidate_panel.setVisible(False)
@@ -248,9 +242,6 @@ class MainWindow(QMainWindow):
         self.candidate_panel.set_groups(groups, self._query_mode)
         self.candidate_panel.set_busy(False)
         self.candidate_panel.setVisible(True)
-        self._candidates = (
-            list(groups[0].candidates) if len(groups) == 1 else []
-        )
         self.result_panel.set_group_states(
             [
                 GroupResultView(
@@ -281,6 +272,10 @@ class MainWindow(QMainWindow):
     def _on_group_selected(self, index: int, char: str) -> None:
         if not 0 <= index < len(self._group_generations):
             return
+        if not 0 <= index < len(self.candidate_panel.group_widgets):
+            return
+        if index < len(self._group_candidate_warnings):
+            self._group_candidate_warnings[index] = None
         source_png = self.candidate_panel.group_widgets[index].source_png
         self._start_group_lookup(index, char, source_png, auto=False)
 
@@ -302,8 +297,6 @@ class MainWindow(QMainWindow):
         if index < len(self._group_empty):
             self._group_empty[index] = False
         if not auto:
-            if index < len(self._group_candidate_warnings):
-                self._group_candidate_warnings[index] = None
             self.result_panel.set_group_status(index, GroupStatus.UPDATING)
             self._refresh_status()
         token = self._query_token
@@ -369,7 +362,7 @@ class MainWindow(QMainWindow):
             source_png=worker.source_png,
             confirmed_char=worker.char,
         )
-        self.result_panel.set_group_result(index, item)
+        self.result_panel.set_group_failure(index, item)
         self._refresh_status()
 
     def _on_group_finished(self, index: int, worker: GroupLookupWorker) -> None:
@@ -394,8 +387,6 @@ class MainWindow(QMainWindow):
         self.query_button.setEnabled(True)
         self.candidate_panel.set_busy(False)
         self.candidate_panel.setVisible(False)
-        self._items = []
-        self._candidates = []
         self._group_generations = []
         self._group_candidate_warnings = []
         self._group_recognition_warnings = []
@@ -437,7 +428,14 @@ class MainWindow(QMainWindow):
                 if warning:
                     warnings.append(warning)
         if failures:
-            if len(failures) == 1:
+            succeeded = [
+                item for item in items if item is not None and item.ok()
+            ]
+            if succeeded:
+                self.statusBar().showMessage(
+                    f"完成 {len(succeeded)} 个字，{len(failures)} 个失败"
+                )
+            elif len(failures) == 1:
                 index, item = failures[0]
                 message = getattr(item.error, "message", None) or "查询失败"
                 label = self._group_label(index)
@@ -494,43 +492,6 @@ class MainWindow(QMainWindow):
             except ModelOutputError:
                 continue
         return favorite_chars, None
-
-    def _on_items(self, items: list[LookupItem]) -> None:
-        self._items = items
-        self._favorite_chars, favorite_warning = self._load_favorite_chars()
-        self.result_panel.set_items(items, favorite_chars=self._favorite_chars)
-        failed = [item for item in items if not item.ok()]
-        if failed:
-            succeeded = len(items) - len(failed)
-            if succeeded:
-                status = f"完成 {succeeded} 个字，{len(failed)} 个失败"
-            else:
-                message = getattr(failed[0].error, "message", None) or "查询失败"
-                status = f"查询失败：{message}"
-        else:
-            warnings = [item.warning for item in items if item.warning]
-            if warnings:
-                status = warnings[0]
-            else:
-                status = f"完成 {len(items)} 个字"
-        if favorite_warning:
-            status = f"{status}；{favorite_warning}；结果仍可查看"
-        self.statusBar().showMessage(status)
-
-    def _on_item_replaced(self, index: int, items: list[LookupItem], message: str) -> None:
-        if not items or not 0 <= index < len(self._items):
-            return
-        item = items[0]
-        self._items[index] = item
-        self.result_panel.replace_item(index, item)
-        if not item.ok():
-            error_message = getattr(item.error, "message", None) or "查询失败"
-            self.statusBar().showMessage(f"{message}失败：{error_message}")
-            return
-        if item.warning:
-            self.statusBar().showMessage(item.warning)
-            return
-        self.statusBar().showMessage(message)
 
     def _show_failure(self, title: str, error: Any) -> None:
         QMessageBox.warning(self, title, getattr(error, "message", str(error)))
