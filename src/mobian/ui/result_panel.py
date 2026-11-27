@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
 from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import LocalDictionaryMiss
 from mobian.core.models import TSV_HEADER
+from mobian.core.validation import ModelOutputError, normalize_char
 from mobian.services.lookup_service import LookupItem
 
 LONG_FIELDS = {"同音字", "现代义项", "文言语境例句", "异体通假"}
@@ -123,7 +125,11 @@ class ResultCard(QGroupBox):
         self.char_input: QLineEdit | None = None
         self.source_label: QLabel | None = None
         self.warning_label: QLabel | None = None
+        self.favorite_button: QToolButton | None = None
+        self.favorite_error_label: QLabel | None = None
         layout = QVBoxLayout(self)
+        if item.ok():
+            self._add_favorite_header(layout)
         if item.authoritative is not None:
             self._build_facts(layout, item)
             self._add_source_label(layout, item)
@@ -151,6 +157,20 @@ class ResultCard(QGroupBox):
             self.warning_label = QLabel(item.warning)
             self.warning_label.setWordWrap(True)
             layout.addWidget(self.warning_label)
+        self._update_favorite_state()
+
+    def _add_favorite_header(self, layout: QVBoxLayout) -> None:
+        header = QHBoxLayout()
+        header.addStretch()
+        self.favorite_button = QToolButton(self)
+        self.favorite_button.setAutoRaise(True)
+        self.favorite_button.clicked.connect(self._on_favorite_clicked)
+        header.addWidget(self.favorite_button)
+        layout.addLayout(header)
+        self.favorite_error_label = QLabel(self)
+        self.favorite_error_label.setWordWrap(True)
+        self.favorite_error_label.hide()
+        layout.addWidget(self.favorite_error_label)
 
     def _build_fields(self, layout: QVBoxLayout, row: dict[str, str]) -> None:
         for column in TSV_HEADER:
@@ -163,6 +183,8 @@ class ResultCard(QGroupBox):
             self.fields[column] = field
             layout.addWidget(QLabel(column))
             layout.addWidget(field)
+            if column == "字":
+                field.textChanged.connect(self._on_char_field_changed)
 
     def _build_facts(self, layout: QVBoxLayout, item: LookupItem) -> None:
         authoritative = item.authoritative
@@ -219,6 +241,55 @@ class ResultCard(QGroupBox):
             return row
         return {column: _field_text(field) for column, field in self.fields.items()}
 
+    def current_char(self) -> str:
+        if self.item.authoritative is not None:
+            if self.item.entry is not None:
+                return self.item.entry.char
+            return self.item.authoritative.char
+        return self.edited_row().get("字", "")
+
+    def refresh_favorite(self) -> None:
+        self._update_favorite_state()
+
+    def _update_favorite_state(self) -> None:
+        if self.favorite_button is None:
+            return
+        favorite = self.panel is not None and self.panel.is_favorite(
+            self.current_char()
+        )
+        self.favorite_button.setText("★" if favorite else "☆")
+        self.favorite_button.setToolTip("取消收藏" if favorite else "收藏")
+
+    def _on_char_field_changed(self) -> None:
+        self._clear_favorite_error()
+        self._update_favorite_state()
+
+    def _on_favorite_clicked(self) -> None:
+        if self.panel is None:
+            return
+        try:
+            char = normalize_char(self.current_char())
+        except ModelOutputError as exc:
+            self._show_favorite_error(exc.message)
+            return
+        self._clear_favorite_error()
+        if self.panel.is_favorite(char):
+            self.panel.unfavoriteRequested.emit(self.index, char)
+        else:
+            self.panel.favoriteRequested.emit(self.index, self.edited_row())
+
+    def _show_favorite_error(self, message: str) -> None:
+        if self.favorite_error_label is None:
+            return
+        self.favorite_error_label.setText(message)
+        self.favorite_error_label.show()
+
+    def _clear_favorite_error(self) -> None:
+        if self.favorite_error_label is None:
+            return
+        self.favorite_error_label.clear()
+        self.favorite_error_label.hide()
+
     def _source_text(self, source: str) -> str:
         return self._SOURCE_TEXT.get(source, f"来源：{source}")
 
@@ -228,8 +299,8 @@ def _field_text(field: QLineEdit | QPlainTextEdit) -> str:
 
 
 class ResultPanel(QWidget):
-    saveRequested = Signal(list)
-    cancelRequested = Signal()
+    favoriteRequested = Signal(int, object)
+    unfavoriteRequested = Signal(int, str)
     relookupRequested = Signal(int, str)
     retryRequested = Signal(int)
 
@@ -237,6 +308,7 @@ class ResultPanel(QWidget):
         super().__init__(parent)
         self._items: list[LookupItem] = []
         self._cards: list[ResultCard] = []
+        self._favorite_chars: set[str] = set()
         self._layout = QVBoxLayout(self)
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
@@ -245,17 +317,14 @@ class ResultPanel(QWidget):
         self._cards_layout = QVBoxLayout(self._container)
         self._scroll.setWidget(self._container)
         self._layout.addWidget(self._scroll)
-        buttons = QHBoxLayout()
-        self.save_button = QPushButton("保存全部成功项")
-        self.cancel_button = QPushButton("取消")
-        self.save_button.clicked.connect(lambda: self.saveRequested.emit(self.edited_rows()))
-        self.cancel_button.clicked.connect(self.cancelRequested.emit)
-        buttons.addWidget(self.save_button)
-        buttons.addWidget(self.cancel_button)
-        self._layout.addLayout(buttons)
 
-    def set_items(self, items: list[LookupItem]) -> None:
+    def set_items(
+        self,
+        items: list[LookupItem],
+        favorite_chars: set[str] | None = None,
+    ) -> None:
         self._items = items
+        self._favorite_chars = set(favorite_chars) if favorite_chars else set()
         while self._cards_layout.count():
             layout_item = self._cards_layout.takeAt(0)
             widget = layout_item.widget() if layout_item is not None else None
@@ -266,6 +335,18 @@ class ResultPanel(QWidget):
             card = ResultCard(item, index, self)
             self._cards.append(card)
             self._cards_layout.addWidget(card)
+        self.refresh_favorites()
+
+    def set_favorite_chars(self, chars: set[str]) -> None:
+        self._favorite_chars = set(chars)
+        self.refresh_favorites()
+
+    def is_favorite(self, char: str) -> bool:
+        return char in self._favorite_chars
+
+    def refresh_favorites(self) -> None:
+        for card in self._cards:
+            card.refresh_favorite()
 
     def replace_item(self, index: int, item: LookupItem) -> None:
         if not 0 <= index < len(self._items):
@@ -277,6 +358,7 @@ class ResultPanel(QWidget):
         card = ResultCard(item, index, self)
         self._cards[index] = card
         self._cards_layout.insertWidget(index, card)
+        self.refresh_favorites()
 
     def set_edited_char(self, index: int, char: str) -> None:
         card = self._cards[index]
@@ -298,10 +380,3 @@ class ResultPanel(QWidget):
 
     def request_retry(self, index: int) -> None:
         self.retryRequested.emit(index)
-
-    def edited_rows(self) -> list[dict[str, str]]:
-        rows = []
-        for item, card in zip(self._items, self._cards, strict=True):
-            if item.ok():
-                rows.append(card.edited_row())
-        return rows
