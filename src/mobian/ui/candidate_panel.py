@@ -14,7 +14,7 @@ from mobian.core.recognition import GroupCandidates, RecognitionGroup, Recogniti
 from mobian.core.validation import ModelOutputError, normalize_char
 
 MAX_CANDIDATES = 3
-EMPTY_CANDIDATES_NOTICE = "本地未识别到候选，请手动输入"
+EMPTY_CANDIDATES_NOTICE = "无本地候选，请手动输入"
 
 
 class CandidateGroupWidget(QWidget):
@@ -25,10 +25,12 @@ class CandidateGroupWidget(QWidget):
         self,
         index: int,
         mode: RecognitionMode,
+        recognition_group: RecognitionGroup | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.index = index
+        self.group = recognition_group
         self._busy = False
         self.candidate_buttons: list[QPushButton] = []
         self.manual_inputs: list[QLineEdit] = []
@@ -69,6 +71,12 @@ class CandidateGroupWidget(QWidget):
         if mode == RecognitionMode.MULTI:
             return f"第 {index + 1} 字"
         return ""
+
+    @property
+    def source_png(self) -> bytes:
+        if self.group is None:
+            return b""
+        return self.group.source_png
 
     def set_candidates(
         self,
@@ -170,15 +178,21 @@ class CandidatePanel(QWidget):
         ]
 
     @property
-    def manual_input(self) -> QLineEdit:
+    def manual_input(self) -> QLineEdit | None:
+        if not self.group_widgets:
+            return None
         return self.group_widgets[0].manual_input
 
     @property
-    def manual_button(self) -> QPushButton:
+    def manual_button(self) -> QPushButton | None:
+        if not self.group_widgets:
+            return None
         return self.group_widgets[0].manual_button
 
     @property
-    def error_label(self) -> QLabel:
+    def error_label(self) -> QLabel | None:
+        if not self.group_widgets:
+            return None
         return self.group_widgets[0].error_label
 
     def set_groups(
@@ -187,11 +201,14 @@ class CandidatePanel(QWidget):
         mode: RecognitionMode,
     ) -> None:
         self._clear_groups()
-        if not groups:
-            self._show_default_group(mode)
-            return
         for index, group in enumerate(groups):
-            self._append_group(group.candidates, group.warning, mode, index)
+            self._append_group(
+                group.group,
+                group.candidates,
+                group.warning,
+                mode,
+                index,
+            )
         self._groups_layout.addStretch(1)
 
     def set_candidates(self, candidates: list[Candidate]) -> None:
@@ -205,20 +222,20 @@ class CandidatePanel(QWidget):
 
     def clear(self) -> None:
         self._clear_groups()
-        self._show_default_group()
 
     def _show_default_group(self, mode: RecognitionMode = RecognitionMode.SINGLE) -> None:
-        self._append_group((), None, mode, 0)
+        self._append_group(None, (), None, mode, 0)
         self._groups_layout.addStretch(1)
 
     def _append_group(
         self,
+        recognition_group: RecognitionGroup | None,
         candidates: tuple[Candidate, ...],
         warning: str | None,
         mode: RecognitionMode,
         index: int,
     ) -> None:
-        group_widget = CandidateGroupWidget(index, mode)
+        group_widget = CandidateGroupWidget(index, mode, recognition_group)
         group_widget.set_candidates(candidates, warning)
         group_widget.set_busy(self._busy)
         group_widget.candidateSelected.connect(

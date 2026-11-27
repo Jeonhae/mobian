@@ -7,8 +7,8 @@ from mobian.core.recognition import (
 from mobian.ui.candidate_panel import CandidatePanel
 
 
-def group(_source, chars):
-    recognition_group = RecognitionGroup((), b"")
+def group(_source, chars, png=b""):
+    recognition_group = RecognitionGroup((), png)
     candidates = tuple(Candidate(char, 1.0) for char in chars)
     return GroupCandidates(recognition_group, candidates)
 
@@ -87,16 +87,18 @@ def test_successful_manual_input_clears_error(qtbot):
     assert panel.error_label.text() == ""
 
 
-def test_clear_resets_candidates_and_manual_input(qtbot):
+def test_clear_removes_all_groups(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
     panel.set_candidates([Candidate("龘", 0.82)])
     panel.manual_input.setText("甲")
     panel.manual_button.click()
     panel.clear()
+    assert panel.group_count == 0
+    assert panel.group_widgets == []
     assert panel.candidate_buttons == []
-    assert panel.manual_input.text() == ""
-    assert panel.error_label.text() == ""
+    assert panel.manual_input is None
+    assert panel.error_label is None
 
 
 def test_single_group_panel_has_no_number(qtbot):
@@ -152,7 +154,7 @@ def test_empty_group_shows_notice(qtbot):
     panel.set_groups([group("甲", [])], RecognitionMode.SINGLE)
     widget = panel.group_widgets[0]
     assert widget.candidate_buttons == []
-    assert widget.empty_label.text() != ""
+    assert "无本地候选" in widget.empty_label.text()
 
 
 def test_group_shows_at_most_three_candidates(qtbot):
@@ -160,3 +162,66 @@ def test_group_shows_at_most_three_candidates(qtbot):
     qtbot.addWidget(panel)
     panel.set_groups([group("甲", ["甲", "乙", "丙", "丁"])], RecognitionMode.SINGLE)
     assert len(panel.group_widgets[0].candidate_buttons) == 3
+
+
+def test_empty_group_list_has_no_phantom_group(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_groups([], RecognitionMode.SINGLE)
+    assert panel.group_count == 0
+    assert panel.group_widgets == []
+    assert panel.manual_input is None
+
+
+def test_group_preserves_source_png(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_groups(
+        [
+            group("甲", ["甲"], png=b"png-0"),
+            group("乙", ["乙"], png=b"png-1"),
+        ],
+        RecognitionMode.MULTI,
+    )
+    assert panel.group_widgets[0].source_png == b"png-0"
+    assert panel.group_widgets[1].source_png == b"png-1"
+    assert panel.group_widgets[1].group is not None
+    assert panel.group_widgets[1].group.source_png == b"png-1"
+
+
+def test_second_group_candidate_signal_carries_index(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_groups(
+        [group("甲", ["甲"]), group("乙", ["乙", "由"])],
+        RecognitionMode.MULTI,
+    )
+    with qtbot.waitSignal(panel.groupSelected, timeout=1000) as blocker:
+        panel.group_widgets[1].candidate_buttons[0].click()
+    assert blocker.args == [1, "乙"]
+
+
+def test_group_editing_does_not_affect_other_group(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_groups(
+        [group("甲", ["甲", "由"]), group("乙", ["乙"])],
+        RecognitionMode.MULTI,
+    )
+    first, second = panel.group_widgets
+    second.manual_inputs[0].setText("")
+    second.manual_button.click()
+    assert second.error_label.text() != ""
+    assert first.manual_inputs[0].text() == ""
+    assert first.error_label.text() == ""
+    assert [button.text() for button in first.candidate_buttons] == [
+        "甲 · 本地识别",
+        "由 · 本地识别",
+    ]
+    first.manual_inputs[0].setText("甲")
+    with qtbot.waitSignal(panel.manualSubmitted, timeout=1000) as blocker:
+        first.manual_button.click()
+    assert blocker.args == [0, "甲"]
+    assert second.manual_inputs[0].text() == ""
+    assert second.error_label.text() != ""
+    assert [button.text() for button in second.candidate_buttons] == ["乙 · 本地识别"]
