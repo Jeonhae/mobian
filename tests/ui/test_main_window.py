@@ -15,6 +15,7 @@ from mobian.core.models import (
 from mobian.core.recognition import (
     GroupCandidates,
     RecognitionGroup,
+    RecognitionMode,
     RecognitionPlan,
 )
 from mobian.infra.tsv_repository import NotebookFormatError, TSVRepository
@@ -26,7 +27,12 @@ from mobian.services.lookup_service import (
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import Settings
 from mobian.ui.main_window import MainWindow
-from mobian.ui.worker import LookupWorker, RecognitionWorker
+from mobian.ui.worker import (
+    GroupLookupWorker,
+    GroupRecognitionWorker,
+    LookupWorker,
+    RecognitionWorker,
+)
 
 
 class FakeSettings:
@@ -1457,3 +1463,130 @@ def test_multi_relookup_uses_item_source_png_and_preserves_other_card(qtbot):
     assert window.result_panel._cards[0].fact_labels["字"].text() == "㺷"
     assert window.result_panel._cards[1].fields["字"].text() == "玉"
     assert window._items[1].confirmed_char == "玉"
+
+
+class FakeGroupService:
+    def __init__(self):
+        self.plan_args = None
+        self.lookup_args = None
+        self.lookup_calls = 0
+
+    def build_recognition_plan(self, mode, png, strokes, canvas_size):
+        self.plan_args = (mode, png, strokes, canvas_size)
+        groups = (
+            RecognitionGroup((((1.0, 1.0, 0.5),),), b"seg-1"),
+            RecognitionGroup((((2.0, 2.0, 0.5),),), b"seg-2"),
+        )
+        return RecognitionPlan(mode, groups, auto_select=True)
+
+    def recognize_plan(self, plan):
+        return [
+            GroupCandidates(
+                plan.groups[0],
+                (
+                    Candidate("甲", 1.0, source="local"),
+                    Candidate("由", 0.5, source="local"),
+                ),
+                "第一个分组有多个候选",
+            ),
+            GroupCandidates(
+                plan.groups[1],
+                (Candidate("乙", 1.0, source="local"),),
+            ),
+        ]
+
+    def lookup_confirmed(self, char, source_png=None):
+        self.lookup_calls += 1
+        self.lookup_args = (char, source_png)
+        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+        return LookupItem(
+            entry=entry,
+            error=None,
+            source_png=source_png,
+            source="local-dictionary",
+            confirmed_char=char,
+        )
+
+
+def test_group_recognition_worker_returns_all_groups(qtbot):
+    service = FakeGroupService()
+    strokes = [[(1.0, 1.0, 0.5)]]
+    worker = GroupRecognitionWorker(
+        service, RecognitionMode.MULTI, b"png", strokes, (200, 100)
+    )
+
+    with qtbot.waitSignal(worker.groupsReady, timeout=2000) as blocker:
+        worker.start()
+
+    groups = blocker.args[0]
+    assert [len(group.candidates) for group in groups] == [2, 1]
+    assert [group.group.source_png for group in groups] == [b"seg-1", b"seg-2"]
+    assert service.plan_args == (
+        RecognitionMode.MULTI,
+        b"png",
+        strokes,
+        (200, 100),
+    )
+    assert service.lookup_calls == 0
+
+
+def test_group_recognition_worker_emits_empty_groups_when_no_plan(qtbot):
+    class NoPlan:
+        def build_recognition_plan(self, mode, png, strokes, canvas_size):
+            return None
+
+    worker = GroupRecognitionWorker(
+        NoPlan(), RecognitionMode.SINGLE, b"png", None, None
+    )
+
+    with qtbot.waitSignal(worker.groupsReady, timeout=2000) as blocker:
+        worker.start()
+
+    assert blocker.args[0] == []
+
+
+def test_group_recognition_worker_reports_local_failure(qtbot):
+    class Broken(FakeGroupService):
+        def build_recognition_plan(self, mode, png, strokes, canvas_size):
+            raise UserFacingError("切分失败")
+
+    failures = []
+    worker = GroupRecognitionWorker(
+        Broken(), RecognitionMode.MULTI, b"png", strokes=[[(1.0, 1.0, 0.5)]]
+    )
+    worker.failed.connect(failures.append)
+
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+
+    assert failures[0].message == "切分失败"
+
+
+def test_group_lookup_worker_carries_index(qtbot):
+    service = FakeGroupService()
+    worker = GroupLookupWorker(service, 2, "乙", b"seg")
+
+    with qtbot.waitSignal(worker.resultReady, timeout=2000) as blocker:
+        worker.start()
+
+    index, item = blocker.args
+    assert index == 2
+    assert item.confirmed_char == "乙"
+    assert item.source_png == b"seg"
+    assert service.lookup_args == ("乙", b"seg")
+
+
+def test_group_lookup_worker_reports_indexed_failure(qtbot):
+    class Broken(FakeGroupService):
+        def lookup_confirmed(self, char, source_png=None):
+            raise UserFacingError("释义失败")
+
+    failures = []
+    worker = GroupLookupWorker(Broken(), 3, "乙", b"seg")
+    worker.failed.connect(lambda index, error: failures.append((index, error)))
+
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+
+    assert failures[0][0] == 3
+    assert failures[0][1].message == "释义失败"
