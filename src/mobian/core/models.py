@@ -27,7 +27,7 @@ class Candidate:
     char: str
     confidence: float
     evidence: str = ""
-    source: str = "model"
+    source: str = "local"
 
 
 @dataclass

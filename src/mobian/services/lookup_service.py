@@ -8,7 +8,7 @@ from typing import Protocol
 from mobian.core.dictionary import (
     AuthoritativeDictionary,
     DictionaryEntry,
-    merge_dictionary_explanation,
+    dictionary_entry_to_rare_char_entry,
 )
 from mobian.core.errors import (
     LocalDictionaryMiss,
@@ -233,13 +233,9 @@ class LookupService:
 
     def _dictionary_only_entry(self, entry: DictionaryEntry) -> RareCharEntry:
         timestamp = self.now() if self.now else datetime.now().astimezone()
-        empty = RareCharEntry(
-            char=entry.char,
-            readings=[],
-            updated_at=timestamp.isoformat(timespec="seconds"),
+        return dictionary_entry_to_rare_char_entry(
+            entry, updated_at=timestamp.isoformat(timespec="seconds")
         )
-        merged, _, _ = merge_dictionary_explanation(entry, empty)
-        return merged
 
     @staticmethod
     def _reading_only_warning(entry: DictionaryEntry) -> str | None:

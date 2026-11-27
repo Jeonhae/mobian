@@ -453,7 +453,7 @@ def test_stage2_error_retry_uses_confirmed_char(qtbot):
                 self.fail_next = False
                 self.confirmed_chars.append(char)
                 return LookupItem(entry=None, error=UserFacingError("释义失败"),
-                                  source_png=source_png, source="model",
+                                  source_png=source_png, source="local-dictionary",
                                   confirmed_char=char)
             return super().lookup_confirmed(char, source_png)
 
@@ -474,7 +474,7 @@ def test_stage2_error_item_shows_failure_status(qtbot):
         def lookup_confirmed(self, char, source_png=None):
             self.confirmed_chars.append(char)
             return LookupItem(entry=None, error=UserFacingError("连接超时"),
-                              source_png=source_png, source="model",
+                              source_png=source_png, source="local-dictionary",
                               confirmed_char=char)
 
     window = make_window(qtbot, FailingConfirm())

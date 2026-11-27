@@ -1,5 +1,4 @@
 import dataclasses
-import unicodedata
 
 import pytest
 
@@ -7,9 +6,8 @@ from mobian.core.dictionary import (
     AuthoritativeDictionary,
     DictionaryEntry,
     DictionaryRegistry,
-    merge_dictionary_explanation,
+    dictionary_entry_to_rare_char_entry,
 )
-from mobian.core.models import RareCharEntry, Reading
 from mobian.infra.unihan import UnihanDataError
 
 
@@ -144,233 +142,38 @@ def test_authoritative_dictionary_protocol_covers_lookup():
     assert dictionary.lookup("甲") is None
 
 
-def test_merge_keeps_dictionary_reading_on_conflict():
-    entry = DictionaryEntry(
-        char="㺷",
-        readings=("xù",),
-        definitions=("(same as 珬) a kind of jade",),
-        source_version="test",
-    )
-    explanation = RareCharEntry(
-        char="㺷",
-        readings=[Reading("yù", meanings=["犬名"])],
-        updated_at="t",
-    )
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert [r.pinyin for r in merged.readings] == ["xù"]
-    assert warning
-    assert "模型读音与字库不一致" in warning
-    assert used_model is False
-    assert "jade" in merged.readings[0].meanings[0]
+def test_dictionary_entry_to_rare_char_entry_copies_readings_and_definitions():
+    entry = DictionaryEntry("㺷", ("xù",), ("jade",))
+
+    result = dictionary_entry_to_rare_char_entry(entry, updated_at="t")
+
+    assert result.char == "㺷"
+    assert [(reading.pinyin, reading.meanings) for reading in result.readings] == [
+        ("xù", ["jade"])
+    ]
+    assert result.readings[0].homophones == []
+    assert result.examples == []
+    assert result.variants == []
+    assert result.proper_name_reading == ""
+    assert result.updated_at == "t"
 
 
-def test_merge_keeps_model_meanings_when_reading_matches():
-    entry = DictionaryEntry(
-        char="㺷", readings=("xù",),
-        definitions=("jade",), source_version="test",
-    )
-    explanation = RareCharEntry(
-        char="㺷", readings=[Reading("xù", meanings=["同珬，玉名"])],
-        updated_at="t",
-    )
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert merged.readings[0].meanings == ["同珬，玉名"]
-    assert warning is None
-    assert used_model is True
-
-
-def test_merge_keeps_every_dictionary_reading_and_fills_missing_with_definitions():
-    entry = DictionaryEntry(
-        char="行",
-        readings=("xíng", "háng"),
-        definitions=("to walk", "row"),
-        source_version="test",
-    )
-    explanation = RareCharEntry(
-        char="行",
-        readings=[Reading("háng", meanings=["行列"])],
-        updated_at="t",
-    )
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert [r.pinyin for r in merged.readings] == ["xíng", "háng"]
-    assert merged.readings[0].meanings == ["to walk", "row"]
-    assert merged.readings[1].meanings == ["行列"]
-    assert warning is None
-    assert used_model is True
-
-
-def test_merge_uses_exact_stripped_reading_match_only():
-    entry = DictionaryEntry(
-        char="㺷", readings=("xù",), definitions=("jade",), source_version="test",
-    )
-    explanation = RareCharEntry(
-        char="㺷",
-        readings=[
-            Reading("xù ", meanings=["匹配"]),
-            Reading("xū", meanings=["混淆"]),
-        ],
-        updated_at="t",
-    )
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert [r.pinyin for r in merged.readings] == ["xù"]
-    assert merged.readings[0].meanings == ["匹配"]
-    assert warning
-    assert used_model is True
-
-
-def test_merge_fixes_char_to_dictionary_char_and_keeps_model_extras():
-    entry = DictionaryEntry(
-        char="㺷", readings=("xù",), definitions=("jade",), source_version="test",
-    )
-    explanation = RareCharEntry(
-        char="犬",
-        readings=[Reading("xù", meanings=["同珬，玉名"])],
-        examples=["《說文》从玉。"],
-        variants=["珬"],
-        proper_name_reading="xù",
-        updated_at="t",
-    )
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert merged.char == "㺷"
-    assert merged.examples == ["《說文》从玉。"]
-    assert merged.variants == ["珬"]
-    assert merged.proper_name_reading == "xù"
-    assert warning is None
-    assert used_model is True
-
-
-def test_merge_falls_back_to_dictionary_definitions_when_model_meanings_empty():
-    entry = DictionaryEntry(
-        char="㺷", readings=("xù",), definitions=("jade",), source_version="test",
-    )
-    explanation = RareCharEntry(
-        char="㺷", readings=[Reading("xù", homophones=["珬"])],
-        updated_at="t",
-    )
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert merged.readings[0].meanings == ["jade"]
-    assert merged.readings[0].homophones == ["珬"]
-    assert warning is None
-    assert used_model is True
-
-
-def test_merge_blanks_conflicting_proper_name_reading_and_warns():
-    entry = DictionaryEntry(
-        char="㺷", readings=("xù",), definitions=("jade",), source_version="test",
-    )
-    explanation = RareCharEntry(
-        char="㺷",
-        readings=[Reading("yù", meanings=["犬名"])],
-        proper_name_reading="yù",
-        updated_at="t",
-    )
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert merged.proper_name_reading == ""
-    assert warning
-    assert "yù" not in merged.tsv_row()["专名读音"]
-    assert used_model is False
-
-
-def test_merge_keeps_allowed_proper_name_reading():
-    entry = DictionaryEntry(
-        char="㺷", readings=("xù",), definitions=("jade",), source_version="test",
-    )
-    explanation = RareCharEntry(
-        char="㺷", readings=[], proper_name_reading=" xù ", updated_at="t",
-    )
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert merged.proper_name_reading == "xù"
-    assert warning is None
-    assert used_model is True
-
-
-def test_merge_counts_model_examples_and_variants_as_model_content():
-    entry = DictionaryEntry(
-        char="㺷", readings=("xù",), definitions=("jade",), source_version="test",
-    )
-    explanation = RareCharEntry(
-        char="㺷",
-        readings=[],
-        examples=["《說文》从玉。"],
-        variants=["珬"],
-        updated_at="t",
-    )
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert merged.examples == ["《說文》从玉。"]
-    assert merged.variants == ["珬"]
-    assert merged.readings[0].meanings == ["jade"]
-    assert warning is None
-    assert used_model is True
-
-
-def test_merge_conflict_only_without_extras_is_not_used_model():
-    entry = DictionaryEntry(
-        char="㺷", readings=("xù",), definitions=("jade",), source_version="test",
-    )
-    explanation = RareCharEntry(
-        char="㺷", readings=[Reading("yù", meanings=["犬名"])], updated_at="t",
-    )
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert merged.examples == []
-    assert merged.variants == []
-    assert merged.proper_name_reading == ""
-    assert warning
-    assert used_model is False
-
-
-def test_merge_prefers_non_empty_duplicate_model_reading():
-    entry = DictionaryEntry(
-        char="㺷", readings=("xù",), definitions=("jade",), source_version="test",
-    )
-    explanation = RareCharEntry(
-        char="㺷",
-        readings=[
-            Reading("xù", homophones=[], meanings=[]),
-            Reading("xù", homophones=["珬"], meanings=["同珬，玉名"]),
-        ],
-        updated_at="t",
-    )
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert merged.readings[0].homophones == ["珬"]
-    assert merged.readings[0].meanings == ["同珬，玉名"]
-    assert warning is None
-    assert used_model is True
-
-
-def test_merge_reading_only_uses_model_meanings():
+def test_dictionary_entry_to_rare_char_entry_reading_only_has_empty_meanings():
     entry = DictionaryEntry("㐃", ("qí",), ())
-    explanation = RareCharEntry(
-        "㐃", [Reading("qí", meanings=["模型释义"])], updated_at="t"
-    )
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert merged.readings[0].meanings == ["模型释义"]
-    assert merged.readings[0].pinyin == "qí"
-    assert warning is None
-    assert used_model is True
+
+    result = dictionary_entry_to_rare_char_entry(entry, updated_at="t")
+
+    assert result.readings[0].pinyin == "qí"
+    assert result.readings[0].meanings == []
 
 
-def test_merge_reading_only_without_model_keeps_meanings_empty():
-    entry = DictionaryEntry("㐃", ("qí",), ())
-    explanation = RareCharEntry("㐃", [Reading("qí")], updated_at="t")
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert merged.readings[0].meanings == []
-    assert merged.readings[0].pinyin == "qí"
-    assert used_model is False
+def test_dictionary_entry_to_rare_char_entry_normalizes_and_dedupes_readings():
+    entry = DictionaryEntry("行", ("xíng", " xíng ", "háng"), ("to walk",))
 
+    result = dictionary_entry_to_rare_char_entry(entry, updated_at="t")
 
-def test_merge_normalizes_unicode_before_matching_readings():
-    decomposed = unicodedata.normalize("NFD", "xù")
-    entry = DictionaryEntry(
-        char="㺷", readings=(decomposed,), definitions=("jade",), source_version="test",
-    )
-    explanation = RareCharEntry(
-        char="㺷", readings=[Reading("xù", meanings=["同珬，玉名"])], updated_at="t",
-    )
-    merged, warning, used_model = merge_dictionary_explanation(entry, explanation)
-    assert [r.pinyin for r in merged.readings] == ["xù"]
-    assert merged.readings[0].meanings == ["同珬，玉名"]
-    assert warning is None
-    assert used_model is True
+    assert [reading.pinyin for reading in result.readings] == ["xíng", "háng"]
+    assert all(reading.meanings == ["to walk"] for reading in result.readings)
 
 
 class FakeDictionary:
