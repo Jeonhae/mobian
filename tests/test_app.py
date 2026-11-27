@@ -6,7 +6,7 @@ from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.settings_service import Settings
 
 
-def _install_fakes(monkeypatch, captured, *, configured=True):
+def _install_fakes(monkeypatch, captured):
     class FakeQApplication:
         def __init__(self, argv):
             pass
@@ -24,11 +24,8 @@ def _install_fakes(monkeypatch, captured, *, configured=True):
         def __init__(self, *args, **kwargs):
             pass
 
-        def is_configured(self):
-            return configured
-
         def load(self):
-            return Settings("https://x/v1", "m", "sk", "C:/nb.tsv")
+            return Settings("C:/nb.tsv")
 
     class FakeNotebookService:
         def __init__(self, repo):
@@ -97,7 +94,6 @@ def _install_fakes(monkeypatch, captured, *, configured=True):
     monkeypatch.setattr(app, "QApplication", FakeQApplication)
     monkeypatch.setattr(app, "SettingsService", FakeSettingsService)
     monkeypatch.setattr(app, "ConfigStore", lambda *a, **k: object())
-    monkeypatch.setattr(app, "SecretStore", lambda *a, **k: object())
     monkeypatch.setattr(app, "LookupService", FakeLookupService)
     monkeypatch.setattr(app, "DictionaryRegistry", FakeRegistry)
     monkeypatch.setattr(app, "UnihanDictionary", FakeDictionary)
@@ -265,7 +261,7 @@ def test_main_combines_startup_warnings(monkeypatch):
 
 def test_app_starts_without_model_configuration(monkeypatch):
     captured = {}
-    _install_fakes(monkeypatch, captured, configured=False)
+    _install_fakes(monkeypatch, captured)
 
     assert app.main([]) == 0
     message = captured.get("message", "")
@@ -274,9 +270,18 @@ def test_app_starts_without_model_configuration(monkeypatch):
     assert captured["window"].local_recognizer is not None
 
 
+def test_app_does_not_build_model_infrastructure(monkeypatch):
+    captured = {}
+    _install_fakes(monkeypatch, captured)
+
+    assert app.main([]) == 0
+    assert not hasattr(app, "SecretStore")
+    assert not hasattr(app, "LLMClient")
+
+
 def test_app_warns_when_windows_ink_unavailable_without_model(monkeypatch):
     captured = {}
-    _install_fakes(monkeypatch, captured, configured=False)
+    _install_fakes(monkeypatch, captured)
 
     class UnavailableRecognizer:
         def __init__(self):

@@ -8,7 +8,6 @@ from PySide6.QtWidgets import QApplication
 
 from mobian.core.dictionary import DictionaryRegistry
 from mobian.infra.config_store import ConfigStore
-from mobian.infra.secret_store import SecretStore
 from mobian.infra.timing import configure_timing_log, log_timing
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.infra.unihan import UnihanDictionary
@@ -63,7 +62,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     settings_service = SettingsService(
         ConfigStore(config_dir() / "config.json"),
-        SecretStore(),
         default_notebook_path=str(default_notebook_path()),
     )
     settings = settings_service.load()
@@ -106,14 +104,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     warnings: list[str] = []
     if local_recognizer is None:
-        if settings_service.is_configured():
-            warnings.append(
-                "Windows 手写识别不可用，单字和多字本地识别均不可用；可手动输入或主动使用模型识别"
-            )
-        else:
-            warnings.append(
-                "Windows 手写识别不可用，单字和多字本地识别均不可用；可手动输入"
-            )
+        warnings.append(
+            "Windows 手写识别不可用，单字和多字本地识别均不可用；可手动输入"
+        )
     warnings.extend(dictionary_warnings)
     if dictionary is None:
         warnings.append(DICTIONARY_UNAVAILABLE_WARNING)

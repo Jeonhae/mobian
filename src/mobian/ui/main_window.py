@@ -58,10 +58,8 @@ class MainWindow(QMainWindow):
         self._query_png: bytes | None = None
         self._query_strokes: list[Stroke] | None = None
         self._query_mode = "single"
-        self._multi_failed_png: bytes | None = None
         self._candidates: list[Candidate] = []
         self._favorite_chars: set[str] = set()
-        self._model_pending = False
         self.setWindowTitle("mobian 生僻字查询")
         self.resize(900, 700)
 
@@ -70,22 +68,16 @@ class MainWindow(QMainWindow):
         self.mode_multi = QRadioButton("多字")
         self.mode_single.setChecked(True)
         self.query_button = QPushButton("查询")
-        self.model_fallback_button = QPushButton("模型识别")
-        self.model_fallback_button.setEnabled(False)
-        self.model_fallback_button.setToolTip("多字本地识别失败后可手动使用模型识别")
         self.clear_button = QPushButton("清空")
         self.settings_button = QPushButton("设置")
         self.query_button.clicked.connect(self._on_query)
-        self.model_fallback_button.clicked.connect(self._on_multi_model_requested)
         self.clear_button.clicked.connect(self._on_clear)
         self.settings_button.clicked.connect(self._open_settings)
 
         self.candidate_panel = CandidatePanel()
         self.candidate_panel.candidateSelected.connect(self._on_candidate_selected)
         self.candidate_panel.manualSubmitted.connect(self._on_candidate_selected)
-        self.candidate_panel.modelRequested.connect(self._on_model_requested)
         self.candidate_panel.setVisible(False)
-        self._sync_model_availability()
 
         self.result_panel = ResultPanel()
         self.result_panel.favoriteRequested.connect(self._on_favorite)
@@ -98,7 +90,6 @@ class MainWindow(QMainWindow):
         mode_row.addWidget(self.mode_single)
         mode_row.addWidget(self.mode_multi)
         mode_row.addWidget(self.query_button)
-        mode_row.addWidget(self.model_fallback_button)
         mode_row.addWidget(self.clear_button)
         mode_row.addWidget(self.settings_button)
 
@@ -123,33 +114,14 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("准备就绪")
         self.notebook_view.refresh()
 
-    def _sync_model_availability(self) -> None:
-        configured = self.settings_service.is_configured()
-        self.candidate_panel.set_model_available(configured)
-        self.model_fallback_button.setEnabled(
-            configured and self._multi_failed_png is not None
-        )
-        if configured:
-            self.model_fallback_button.setToolTip(
-                "多字本地识别失败后可手动使用模型识别"
-            )
-        else:
-            self.model_fallback_button.setToolTip("请先在设置中配置模型")
-
     def _on_tab_changed(self, index: int) -> None:
         if index == self._notebook_tab:
             self.notebook_view.refresh()
-
-    def _reset_multi_failed(self) -> None:
-        self._multi_failed_png = None
-        self.model_fallback_button.setEnabled(False)
 
     def _on_clear(self) -> None:
         if isinstance(self._worker, RecognitionWorker):
             self._worker.cancel()
             self._worker = None
-            self._model_pending = False
-            self.candidate_panel.set_model_pending(False)
             self.candidate_panel.set_busy(False)
             self.query_button.setEnabled(True)
         self.canvas.clear()
@@ -158,7 +130,6 @@ class MainWindow(QMainWindow):
         self._query_mode = "single"
         self._query_png = None
         self._query_strokes = None
-        self._reset_multi_failed()
 
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self.settings_service, self)
@@ -177,7 +148,6 @@ class MainWindow(QMainWindow):
         )
         self.notebook_view.notebook_service = notebook_service
         self.notebook_view.refresh()
-        self._sync_model_availability()
         self.statusBar().showMessage("设置已保存")
 
     def _launch(
@@ -222,8 +192,6 @@ class MainWindow(QMainWindow):
                 self._worker = None
                 self.query_button.setEnabled(True)
                 self.candidate_panel.set_busy(False)
-                self._model_pending = False
-                self.candidate_panel.set_model_pending(False)
 
     def _launch_recognition(self, worker: RecognitionWorker, png: bytes) -> None:
         self._query_png = png
@@ -250,61 +218,20 @@ class MainWindow(QMainWindow):
         self.candidate_panel.set_candidates(result.candidates)
         self.candidate_panel.setVisible(True)
         self.candidate_panel.set_busy(False)
-        self._sync_model_availability()
         if result.warning:
             self.statusBar().showMessage(result.warning)
         elif result.candidates:
-            self.statusBar().showMessage("本地候选已显示，请选择或点击模型再找找")
+            self.statusBar().showMessage("本地候选已显示，请选择或手动输入")
         else:
-            self.statusBar().showMessage("本地无候选，可手动输入或点击模型再找找")
-
-    def _on_model_started(self, worker: RecognitionWorker) -> None:
-        if worker is not self._worker:
-            return
-        self._model_pending = True
-        self.candidate_panel.set_model_pending(True)
-        self.candidate_panel.set_busy(False)
-        timeout = getattr(self.lookup_service, "manual_model_timeout", 60.0)
-        if self._candidates:
-            self.statusBar().showMessage(
-                f"本地候选已显示，模型补充中（最长 {timeout:g} 秒）"
-            )
-        else:
-            self.statusBar().showMessage(f"模型识别中（最长 {timeout:g} 秒）")
-
-    def _on_candidates(self, worker: RecognitionWorker, result: Any) -> None:
-        if worker is not self._worker:
-            return
-        self._model_pending = False
-        self.candidate_panel.set_model_pending(False)
-        self._items = []
-        self._candidates = list(result.candidates)
-        self.result_panel.set_items([])
-        self.candidate_panel.set_candidates(result.candidates)
-        self.candidate_panel.setVisible(True)
-        self._sync_model_availability()
-        if result.warning:
-            self.statusBar().showMessage(result.warning)
-        else:
-            self.statusBar().showMessage(
-                f"识别到 {len(result.candidates)} 个候选，请选择或手动输入"
-            )
-
-    def _cancel_model_supplement(self) -> None:
-        worker = self._worker
-        if isinstance(worker, RecognitionWorker):
-            worker.cancel()
-        self._worker = None
-        self._model_pending = False
-        self.candidate_panel.set_model_pending(False)
-        self.candidate_panel.set_busy(False)
-        self.query_button.setEnabled(True)
-        self.statusBar().showMessage("已取消模型补充")
+            self.statusBar().showMessage("本地无候选，可手动输入")
 
     def _on_candidate_selected(self, char: str) -> None:
         worker = self._worker
         if isinstance(worker, RecognitionWorker):
-            self._cancel_model_supplement()
+            worker.cancel()
+            self._worker = None
+            self.candidate_panel.set_busy(False)
+            self.query_button.setEnabled(True)
         elif worker is not None:
             self.statusBar().showMessage("请等待当前查询完成")
             return
@@ -333,7 +260,6 @@ class MainWindow(QMainWindow):
         if self._worker is not None:
             return
         self._query_mode = mode
-        self._reset_multi_failed()
         if mode == "multi":
             self._query_png = png
             self._items = []
@@ -359,50 +285,6 @@ class MainWindow(QMainWindow):
             self.lookup_service, png, strokes=self._query_strokes
         )
         self._launch_recognition(recognition_worker, png)
-
-    def _on_model_requested(self) -> None:
-        if self._model_pending and isinstance(self._worker, RecognitionWorker):
-            self._cancel_model_supplement()
-            return
-        if self._worker is not None:
-            self.statusBar().showMessage("请等待当前查询完成")
-            return
-        if self._query_png is None:
-            self.statusBar().showMessage("请先书写并识别后再使用模型")
-            return
-        if not self.settings_service.is_configured():
-            self.statusBar().showMessage("请先在设置中配置模型端点")
-            return
-        self.statusBar().showMessage("模型识别已不可用，请使用本地候选或手动输入")
-
-    def _on_multi_model_requested(self) -> None:
-        if self._worker is not None:
-            self.statusBar().showMessage("请等待当前查询完成")
-            return
-        if not self.settings_service.is_configured():
-            self.statusBar().showMessage("请先在设置中配置模型端点")
-            return
-        png = self._multi_failed_png
-        if png is None:
-            return
-        service = self.lookup_service
-        self.model_fallback_button.setEnabled(False)
-        worker = LookupWorker(
-            service, job=lambda: service.lookup_multi_with_model(png)
-        )
-        self._launch(
-            worker, self._on_multi_model_items, self._on_multi_model_failed
-        )
-
-    def _on_multi_model_items(self, items: list[LookupItem]) -> None:
-        self._on_items(items)
-        self._reset_multi_failed()
-
-    def _on_multi_model_failed(self, error: Any) -> None:
-        message = getattr(error, "message", None) or str(error)
-        self.statusBar().showMessage(f"模型识别失败：{message}")
-        if self._multi_failed_png is not None and self.settings_service.is_configured():
-            self.model_fallback_button.setEnabled(True)
 
     def _load_favorite_chars(self) -> tuple[set[str], str | None]:
         try:
@@ -462,8 +344,6 @@ class MainWindow(QMainWindow):
             self._items = []
             self.result_panel.set_items([])
             self.statusBar().showMessage(error.message)
-            self._multi_failed_png = self._query_png
-            self._sync_model_availability()
             return
         if isinstance(error, TooManySegmentsError):
             self._items = []
@@ -479,9 +359,6 @@ class MainWindow(QMainWindow):
         self._worker = None
         self.query_button.setEnabled(True)
         self.candidate_panel.set_busy(False)
-        self._model_pending = False
-        self.candidate_panel.set_model_pending(False)
-        self._sync_model_availability()
 
     def _on_favorite(self, index: int, row: dict[str, str]) -> None:
         try:

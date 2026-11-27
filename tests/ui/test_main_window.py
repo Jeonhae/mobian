@@ -26,17 +26,13 @@ from mobian.services.lookup_service import (
 )
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import Settings
-from mobian.ui.candidate_panel import CandidatePanel
 from mobian.ui.main_window import MainWindow
 from mobian.ui.worker import LookupWorker, RecognitionWorker
 
 
 class FakeSettings:
-    def is_configured(self):
-        return True
-
     def load(self):
-        return Settings("https://x/v1", "m", "sk", "C:/nb.tsv")
+        return Settings("C:/nb.tsv")
 
 
 class PathSettings(FakeSettings):
@@ -44,19 +40,7 @@ class PathSettings(FakeSettings):
         self.notebook_path = notebook_path
 
     def load(self):
-        return Settings("https://x/v1", "m", "sk", self.notebook_path)
-
-
-class MutableSettings:
-    def __init__(self, notebook_path="C:/nb.tsv"):
-        self.configured = False
-        self.notebook_path = notebook_path
-
-    def is_configured(self):
-        return self.configured
-
-    def load(self):
-        return Settings("https://x/v1", "m", "sk", self.notebook_path)
+        return Settings(self.notebook_path)
 
 
 LOCAL_ROW = {column: "" for column in TSV_HEADER}
@@ -208,25 +192,6 @@ def test_single_query_passes_strokes(qtbot):
     assert lookup.recognize_strokes
 
 
-def test_query_without_model_config_still_runs_local(qtbot):
-    class UnconfiguredSettings(FakeSettings):
-        def is_configured(self):
-            return False
-
-    lookup = FakeLookup()
-    window = MainWindow(UnconfiguredSettings(), lookup, FakeNotebook())
-    qtbot.addWidget(window)
-    window.show()
-    window._open_settings = lambda: None
-    draw_stroke(qtbot, window.canvas)
-    window.mode_single.setChecked(True)
-    window.query_button.click()
-    qtbot.waitUntil(
-        lambda: len(window.candidate_panel.candidate_buttons) == 2, timeout=2000
-    )
-    assert lookup.recognize_calls >= 1
-
-
 def test_single_local_candidates_do_not_auto_start_model(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
@@ -291,8 +256,8 @@ class LocalMultiFailLookup(FakeLookup):
         raise LocalMultiRecognitionError()
 
 
-def _run_multi_failure(qtbot, lookup, settings=None):
-    window = MainWindow(settings or FakeSettings(), lookup, FakeNotebook())
+def _run_multi_failure(qtbot, lookup):
+    window = MainWindow(FakeSettings(), lookup, FakeNotebook())
     qtbot.addWidget(window)
     window.show()
     draw_stroke(qtbot, window.canvas)
@@ -306,25 +271,13 @@ def _run_multi_failure(qtbot, lookup, settings=None):
     return window
 
 
-def test_multi_local_failure_enables_model_button_when_configured(qtbot):
+def test_multi_local_failure_shows_local_error_only(qtbot):
     lookup = LocalMultiFailLookup()
     window = _run_multi_failure(qtbot, lookup)
-    assert window.model_fallback_button.isEnabled()
-    assert window._multi_failed_png == window._query_png
+    assert not hasattr(window, "model_fallback_button")
+    assert not hasattr(window, "_multi_failed_png")
     assert window._query_png is not None
-    assert "配置" not in window.model_fallback_button.toolTip()
-
-
-def test_multi_local_failure_keeps_model_button_disabled_when_unconfigured(qtbot):
-    class UnconfiguredSettings(FakeSettings):
-        def is_configured(self):
-            return False
-
-    lookup = LocalMultiFailLookup()
-    window = _run_multi_failure(qtbot, lookup, UnconfiguredSettings())
-    assert not window.model_fallback_button.isEnabled()
-    assert window._multi_failed_png == window._query_png
-    assert "配置" in window.model_fallback_button.toolTip()
+    assert "多字本地识别失败" in window.statusBar().currentMessage()
 
 
 def test_multi_local_failure_clears_prior_result_cards(qtbot):
@@ -348,18 +301,6 @@ def test_multi_local_failure_clears_prior_result_cards(qtbot):
     assert window.result_panel._cards == []
 
 
-def test_multi_model_button_is_disabled_until_failure(qtbot):
-    lookup = FakeLookup()
-    window = make_window(qtbot, lookup)
-    assert not window.model_fallback_button.isEnabled()
-    draw_stroke(qtbot, window.canvas)
-    window.mode_multi.setChecked(True)
-    window.query_button.click()
-    qtbot.waitUntil(lambda: lookup.multi_calls == 1, timeout=2000)
-    qtbot.waitUntil(lambda: window._worker is None, timeout=2000)
-    assert not window.model_fallback_button.isEnabled()
-
-
 def test_lookup_worker_multi_passes_strokes_and_canvas_size(qtbot):
     class FakeService:
         def __init__(self):
@@ -379,32 +320,6 @@ def test_lookup_worker_multi_passes_strokes_and_canvas_size(qtbot):
     assert service.args == (b"png", strokes, (200, 100))
 
 
-def test_model_retry_respects_config_gate(qtbot):
-    class UnconfiguredSettings(FakeSettings):
-        def is_configured(self):
-            return False
-
-    lookup = FakeLookup()
-    window = MainWindow(UnconfiguredSettings(), lookup, FakeNotebook())
-    qtbot.addWidget(window)
-    window.candidate_panel.set_model_available(True)
-    window._query_png = b"png"
-    window._candidates = [Candidate("龘", 1.0, source="local")]
-    window.candidate_panel.model_button.click()
-    assert window._worker is None
-    assert "配置" in window.statusBar().currentMessage()
-
-
-def test_model_request_without_query_png_shows_status(qtbot):
-    window = make_window(qtbot)
-    window._query_png = None
-
-    window._on_model_requested()
-
-    assert "书写" in window.statusBar().currentMessage()
-    assert window._worker is None
-
-
 def test_clear_cancels_active_recognition_worker(qtbot):
     window = make_window(qtbot)
     worker = RecognitionWorker(FakeLookup(), b"png")
@@ -419,39 +334,6 @@ def test_clear_cancels_active_recognition_worker(qtbot):
     assert window._query_png is None
     assert window._query_mode == "single"
     assert not window.candidate_panel.isVisible()
-
-
-def test_candidate_model_button_visible_but_disabled_when_unavailable(qtbot):
-    panel = CandidatePanel()
-    qtbot.addWidget(panel)
-    panel.show()
-    panel.set_candidates([Candidate("甲", 1.0, source="local")])
-    panel.set_model_available(False)
-    assert panel.model_button.isVisible()
-    assert not panel.model_button.isEnabled()
-    assert "配置" in panel.model_button.toolTip()
-
-
-def test_candidate_model_button_respects_busy_and_available(qtbot):
-    panel = CandidatePanel()
-    qtbot.addWidget(panel)
-    panel.show()
-    panel.set_candidates([Candidate("甲", 1.0, source="local")])
-
-    panel.set_model_available(True)
-    panel.set_busy(False)
-    assert panel.model_button.isEnabled()
-
-    panel.set_busy(True)
-    assert not panel.model_button.isEnabled()
-
-    panel.set_busy(False)
-    panel.set_model_available(False)
-    assert not panel.model_button.isEnabled()
-
-    panel.set_model_available(True)
-    assert panel.model_button.isEnabled()
-    assert "配置" not in panel.model_button.toolTip()
 
 
 def test_failed_query_with_modal_warning_reenables_button(qtbot):
@@ -687,44 +569,16 @@ def test_rebuild_lookup_stays_local(qtbot):
     assert not hasattr(window.lookup_service, "client")
 
 
-def test_window_starts_without_model_configuration(qtbot):
-    window = MainWindow(MutableSettings(), FakeLookup(), FakeNotebook())
+def test_window_has_no_model_controls(qtbot):
+    window = MainWindow(FakeSettings(), FakeLookup(), FakeNotebook())
     qtbot.addWidget(window)
     window.show()
 
     assert window.query_button.isEnabled()
-    assert not window.candidate_panel.model_button.isEnabled()
-    assert not window.model_fallback_button.isEnabled()
+    assert not hasattr(window, "model_fallback_button")
+    assert not hasattr(window.candidate_panel, "model_button")
+    assert not hasattr(window, "_model_pending")
     assert "配置模型" not in window.statusBar().currentMessage()
-
-
-def test_model_configuration_change_enables_single_model_button(qtbot):
-    settings = MutableSettings()
-    window = MainWindow(settings, FakeLookup(), FakeNotebook())
-    qtbot.addWidget(window)
-    assert not window.candidate_panel.model_button.isEnabled()
-
-    settings.configured = True
-    window._rebuild_lookup()
-
-    assert window.candidate_panel.model_button.isEnabled()
-
-
-def test_model_configuration_change_enables_multi_button_after_failure(qtbot):
-    settings = MutableSettings()
-    window = _run_multi_failure(qtbot, LocalMultiFailLookup(), settings)
-    assert window._multi_failed_png is not None
-    assert not window.model_fallback_button.isEnabled()
-
-    settings.configured = True
-    window._rebuild_lookup()
-
-    assert window.model_fallback_button.isEnabled()
-
-    no_failure = MainWindow(settings, FakeLookup(), FakeNotebook())
-    qtbot.addWidget(no_failure)
-    no_failure._rebuild_lookup()
-    assert not no_failure.model_fallback_button.isEnabled()
 
 
 def test_rebuild_lookup_retains_dictionary(qtbot):
@@ -1094,8 +948,8 @@ def test_multi_over_segmentation_reports_local_error_without_continuation(
     assert warnings and warnings[0][1] == "切分过碎"
     assert "切分得到 2 段" in warnings[0][2]
     assert "切分得到 2 段" in window.statusBar().currentMessage()
-    assert window._multi_failed_png is None
-    assert not window.model_fallback_button.isEnabled()
+    assert not hasattr(window, "_multi_failed_png")
+    assert not hasattr(window, "model_fallback_button")
 
 
 def test_rebuild_updates_notebook_path(qtbot, tmp_path):
@@ -1522,7 +1376,6 @@ def test_candidate_selected_before_recognition_finishes_cancels_worker(qtbot):
     window._candidates = [Candidate("龘", 1.0, source="local")]
     worker = RecognitionWorker(lookup, b"png", strokes=[[(1.0, 1.0, 0.5)]])
     window._worker = worker
-    assert window._model_pending is False
 
     window._on_candidate_selected("龘")
 
