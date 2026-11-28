@@ -9,6 +9,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from mobian.core.word_keys import normalize_word_key
+
 LOGGER = logging.getLogger("mobian.build_word_dictionary")
 
 SOURCE_NAME = "汉语拼音辞典"
@@ -28,12 +30,14 @@ def _collect_entries(records: list[object], path: Path) -> EntryMap:
     short_word = 0
     missing_pinyin = 0
     missing_explanation = 0
-    duplicates = 0
+    empty_key = 0
+    collisions = 0
     for record in records:
         if not isinstance(record, dict):
             non_object += 1
             continue
-        word = record.get("word")
+        raw_word = record.get("word")
+        word = raw_word.strip() if isinstance(raw_word, str) else raw_word
         if not isinstance(word, str) or len(word) < 2:
             short_word += 1
             continue
@@ -45,22 +49,27 @@ def _collect_entries(records: list[object], path: Path) -> EntryMap:
         if not isinstance(explanation, str) or not explanation.strip():
             missing_explanation += 1
             continue
-        if word in entries:
-            # 源数据里同一个词可能有多个读音/释义；保留第一次出现的记录，
-            # 使重复词条的处理结果确定。
-            duplicates += 1
+        key = normalize_word_key(word)
+        if not key:
+            empty_key += 1
             continue
-        entries[word] = {
+        if key in entries:
+            # 规范化后同一个键可能对应多个源词（如全角标点差异）。保留源文件
+            # 顺序中的第一条记录，保证冲突处理结果确定。
+            collisions += 1
+            continue
+        entries[key] = {
             "word": word,
             "pinyin": pinyin.strip(),
             "definitions": [explanation.strip()],
         }
-    skipped = non_object + short_word + missing_pinyin + missing_explanation
-    if skipped or duplicates:
+    skipped = non_object + short_word + missing_pinyin + missing_explanation + empty_key
+    if skipped or collisions:
         LOGGER.warning(
             "%s: kept %d entries, skipped %d records "
             "(non-object=%d, word-too-short=%d, missing-pinyin=%d, "
-            "missing-explanation=%d), ignored %d duplicate words",
+            "missing-explanation=%d, empty-normalized-key=%d), "
+            "ignored %d duplicate/normalized-collision words",
             path.name,
             len(entries),
             skipped,
@@ -68,7 +77,8 @@ def _collect_entries(records: list[object], path: Path) -> EntryMap:
             short_word,
             missing_pinyin,
             missing_explanation,
-            duplicates,
+            empty_key,
+            collisions,
         )
     return entries
 
@@ -146,14 +156,33 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--source-version", required=True, help="data version, e.g. 2021")
     parser.add_argument("--source-url", default=None, help="source repository URL")
+    parser.add_argument(
+        "--generated-at",
+        default=None,
+        help=(
+            "fixed RFC 3339 UTC timestamp for meta.generated_at; omit to use "
+            "the current time"
+        ),
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
-        build(args.input, args.output, args.source_version, args.source_url)
-    except (OSError, json.JSONDecodeError, WordDictionaryBuildError) as exc:
+        build(
+            args.input,
+            args.output,
+            args.source_version,
+            args.source_url,
+            args.generated_at,
+        )
+    except (
+        OSError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        WordDictionaryBuildError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0

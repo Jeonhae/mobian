@@ -200,17 +200,28 @@ V3 约束；使用、复制或分发该数据时请遵守许可证条款。完�
 | 许可证文本 | `src/mobian/data/LICENSE-chinese-dictionary.txt` |
 | 生成文件 | `src/mobian/data/word_dictionary.json.gz` |
 
-源文件约 63.8 MB，共 320,349 条记录。构建时跳过单字词语 3 条、缺少拼音或释义的
-记录 16,120 条；同一词语多次出现时保留第一次出现的记录（2021 版数据没有重复
-词条）。最终收录 304,226 条，压缩后 13,242,121 字节（约 12.6 MiB）。数据文件受
-MIT 许可证约束；使用、复制或分发时请遵守 `LICENSE-chinese-dictionary.txt` 中的
-条款。
+源文件约 63.8 MB，共 320,349 条记录，未经严格校勘，释义仅供参考，准确性以原始
+项目为准。构建时跳过单字词语 3 条、缺少拼音或释义的记录 16,120 条；剩余 304,226
+条有效记录按规范化键去重后得到 304,142 条（84 条因规范化后与已有键冲突，保留源
+文件顺序中的第一条）。压缩后 13,242,208 字节（约 12.6 MiB）。数据文件受 MIT
+许可证约束；使用、复制或分发时请遵守 `LICENSE-chinese-dictionary.txt` 中的条款。
+
+### 词语键规范化
+
+词语卡按当前选中的字直接拼接组词，不会包含标点。构建时使用
+`mobian.core.word_keys.normalize_word_key` 去掉 Unicode 标点（`P*` 类）和空白，
+保留汉字、拉丁字母、数字及其他符号。例如 `一不做，二不休` 的条目键为
+`一不做二不休`，`word` 字段仍保留原词用于展示。
+
+运行时查询必须复用同一个 `normalize_word_key`，先规范化再查表。原始 `word` 先去掉
+首尾空白，再校验长度和去重。规范化后若与已有键冲突，保留源文件顺序中的第一条并
+记录冲突数量。
 
 ### 字段映射
 
 | 源字段 | JSON 字段 | 说明 |
 |---|---|---|
-| `word` | `word` / 条目键 | 至少 2 个字符；单字词语跳过 |
+| `word` | `word` / 条目键 | 去首尾空白后至少 2 个字符；条目键为 `normalize_word_key(word)`，`word` 保留原词 |
 | `pinyin` | `pinyin` | 去首尾空白；缺失或为空的记录跳过 |
 | `explanation` | `definitions` | 去首尾空白后作为唯一释义（单元素数组）；缺失或为空的记录跳过 |
 
@@ -231,9 +242,9 @@ MIT 许可证约束；使用、复制或分发时请遵守 `LICENSE-chinese-dict
     "generated_at": "YYYY-MM-DDTHH:MM:SSZ"
   },
   "entries": {
-    "动脉": {
-      "word": "动脉",
-      "pinyin": "dòng mài",
+    "一不做二不休": {
+      "word": "一不做，二不休",
+      "pinyin": "yī bù zuò，èr bù xiū",
       "definitions": ["..."]
     }
   }
@@ -251,13 +262,18 @@ MIT 许可证约束；使用、复制或分发时请遵守 `LICENSE-chinese-dict
      --input "C:\path\to\chinese-dictionary\word\word.json" `
      --output src/mobian/data/word_dictionary.json.gz `
      --source-version "2021" `
-     --source-url "https://github.com/mapull/chinese-dictionary"
+     --source-url "https://github.com/mapull/chinese-dictionary" `
+     --generated-at "2021-01-01T00:00:00Z"
    ```
+
+   `--generated-at` 固定 `meta.generated_at`；gzip 使用 `mtime=0` 和排序键，因此
+   相同输入和参数会生成完全相同的字节。省略该参数时使用当前 UTC 时间。
 
 3. 运行转换测试：
 
    ```powershell
-   uv run --no-sync pytest tests/scripts/test_build_word_dictionary_data.py -q
+   uv run --no-sync pytest tests/scripts/test_build_word_dictionary_data.py `
+     tests/core/test_word_keys.py -q
    ```
 
 升级数据版本时，必须同时更新本 README 中的版本、来源 URL、生成命令和
