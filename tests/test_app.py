@@ -14,6 +14,7 @@ def _install_fakes(
     *,
     config_path=None,
     smoke=True,
+    use_real_settings=False,
 ):
     class FakeQApplication:
         def __init__(self, argv):
@@ -100,8 +101,9 @@ def _install_fakes(
             captured["message"] = message
 
     monkeypatch.setattr(app, "QApplication", FakeQApplication)
-    monkeypatch.setattr(app, "SettingsService", FakeSettingsService)
-    monkeypatch.setattr(app, "ConfigStore", lambda *a, **k: object())
+    if not use_real_settings:
+        monkeypatch.setattr(app, "SettingsService", FakeSettingsService)
+        monkeypatch.setattr(app, "ConfigStore", lambda *a, **k: object())
     monkeypatch.setattr(app, "LookupService", FakeLookupService)
     monkeypatch.setattr(app, "DictionaryRegistry", FakeRegistry)
     monkeypatch.setattr(app, "UnihanDictionary", FakeDictionary)
@@ -297,9 +299,11 @@ def test_app_with_legacy_config_does_not_prompt_or_clean(monkeypatch, tmp_path):
     prompts = []
     config_path = tmp_path / "config.json"
     config_path.write_text(
-        '{"base_url":"u","model":"m","notebook_path":"n"}',
+        '{"base_url":"u","model":"m","api_key":"secret",'
+        '"api-key":"secret","notebook_path":"n"}',
         encoding="utf-8",
     )
+    before = config_path.read_bytes()
 
     def record_question(*args, **kwargs):
         prompts.append((args, kwargs))
@@ -311,6 +315,7 @@ def test_app_with_legacy_config_does_not_prompt_or_clean(monkeypatch, tmp_path):
         captured,
         config_path=config_path,
         smoke=False,
+        use_real_settings=True,
     )
 
     assert app.main([]) == 0
@@ -318,6 +323,7 @@ def test_app_with_legacy_config_does_not_prompt_or_clean(monkeypatch, tmp_path):
     assert not hasattr(app, "_startup_legacy_warnings")
     assert not hasattr(app, "QMessageBox")
     assert prompts == []
+    assert config_path.read_bytes() == before
 
 
 def test_app_warns_when_windows_ink_unavailable_without_model(monkeypatch):
@@ -346,4 +352,3 @@ def test_config_dir_uses_appdata(monkeypatch, tmp_path):
 def test_default_notebook_path_is_under_documents(monkeypatch, tmp_path):
     monkeypatch.setattr(app, "_documents_dir", lambda: tmp_path)
     assert app.default_notebook_path() == tmp_path / "mobian" / "生词本.tsv"
-
