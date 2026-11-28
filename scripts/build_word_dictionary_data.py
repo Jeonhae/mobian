@@ -77,6 +77,7 @@ def _build_payload(
     entries: EntryMap,
     source_version: str,
     source_url: str | None,
+    generated_at: str | None = None,
 ) -> dict[str, object]:
     meta: dict[str, object] = {
         "source": SOURCE_NAME,
@@ -84,7 +85,8 @@ def _build_payload(
         "source_url": source_url or "",
         "license": LICENSE,
         "license_url": LICENSE_URL,
-        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_at": generated_at
+        or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     return {"meta": meta, "entries": entries}
 
@@ -107,6 +109,7 @@ def build(
     output_path: Path,
     source_version: str,
     source_url: str | None = None,
+    generated_at: str | None = None,
 ) -> int:
     if not input_path.is_file():
         raise WordDictionaryBuildError(f"input file not found: {input_path}")
@@ -117,7 +120,10 @@ def build(
             f"expected a JSON array in {input_path}, got {type(records).__name__}"
         )
     entries = _collect_entries(records, input_path)
-    _write_gzip(output_path, _build_payload(entries, source_version, source_url))
+    _write_gzip(
+        output_path,
+        _build_payload(entries, source_version, source_url, generated_at),
+    )
     print(f"wrote {len(entries)} entries to {output_path}")
     return len(entries)
 

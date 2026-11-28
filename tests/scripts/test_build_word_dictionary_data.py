@@ -77,11 +77,16 @@ def test_build_is_deterministic_for_duplicates(tmp_path):
     source = make_source(tmp_path / "word.json", records)
     first = tmp_path / "first.json.gz"
     second = tmp_path / "second.json.gz"
+    generated_at = "2026-01-01T00:00:00Z"
 
-    build(source, first, "2021")
-    build(source, second, "2021")
+    build(source, first, "2021", generated_at=generated_at)
+    build(source, second, "2021", generated_at=generated_at)
 
-    assert read_payload(first)["entries"]["动脉"]["definitions"] == ["第一次出现。"]
+    first_payload = read_payload(first)
+    second_payload = read_payload(second)
+    assert first_payload["entries"] == second_payload["entries"]
+    assert first_payload["meta"]["generated_at"] == generated_at
+    assert first_payload["entries"]["动脉"]["definitions"] == ["第一次出现。"]
     assert first.read_bytes() == second.read_bytes()
 
 
