@@ -40,6 +40,7 @@ from mobian.ui.worker import (
     GroupRecognitionWorker,
     LookupWorker,
     RecognitionWorker,
+    WordLookupWorker,
 )
 
 
@@ -288,6 +289,24 @@ class FakeWordDictionary:
     def lookup(self, word):
         self.calls.append(word)
         return self.entries.get(word)
+
+
+class GatedWordDictionary(FakeWordDictionary):
+    def __init__(self, entries=None):
+        super().__init__(entries)
+        self.started = {}
+        self.release = {}
+
+    def lookup(self, word):
+        self.calls.append(word)
+        self.started.setdefault(word, threading.Event()).set()
+        self.release.setdefault(word, threading.Event()).wait(2.0)
+        return self.entries.get(word)
+
+
+class FailingWordDictionary:
+    def lookup(self, word):
+        raise UserFacingError("词语库损坏")
 
 
 def make_word_entry(word, pinyin="p", meaning="释义"):
@@ -2145,3 +2164,250 @@ def test_word_card_has_no_favorite_action(qtbot):
         timeout=2000,
     )
     assert window.result_panel.word_card.favorite_button is None
+
+
+def test_missing_word_dictionary_shows_error_and_keeps_groups(qtbot):
+    window = MainWindow(FakeSettings(), FakeGroupService(), FakeNotebook())
+    qtbot.addWidget(window)
+    window.show()
+    show_multi_groups(
+        window,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"), (Candidate("动", 1.0),)
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"two"), (Candidate("脉", 1.0),)
+            ),
+        ],
+    )
+
+    assert window.result_panel.word_card.text() == "词语查询失败"
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(1) is not None,
+        timeout=2000,
+    )
+    assert len(window.result_panel._cards) == 2
+
+
+def test_word_lookup_failure_shows_error_and_keeps_groups(qtbot):
+    window = MainWindow(
+        FakeSettings(),
+        FakeGroupService(),
+        FakeNotebook(),
+        word_dictionary=FailingWordDictionary(),
+    )
+    qtbot.addWidget(window)
+    window.show()
+    show_multi_groups(
+        window,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"), (Candidate("动", 1.0),)
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"two"), (Candidate("脉", 1.0),)
+            ),
+        ],
+    )
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.text() == "词语查询失败",
+        timeout=2000,
+    )
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(1) is not None,
+        timeout=2000,
+    )
+    assert len(window.result_panel._cards) == 2
+
+
+def test_stale_word_result_ignored_when_first_lookup_is_gated(qtbot):
+    dictionary = GatedWordDictionary(
+        {
+            "甲乙": make_word_entry("甲乙", "jiǎ yǐ"),
+            "丙乙": make_word_entry("丙乙", "bǐng yǐ"),
+        }
+    )
+    window = MainWindow(
+        FakeSettings(),
+        FakeGroupService(),
+        FakeNotebook(),
+        word_dictionary=dictionary,
+    )
+    qtbot.addWidget(window)
+    window.show()
+    show_multi_groups(
+        window,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"),
+                (Candidate("甲", 1.0), Candidate("丙", 0.9)),
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"two"), (Candidate("乙", 1.0),)
+            ),
+        ],
+    )
+
+    qtbot.waitUntil(lambda: "甲乙" in dictionary.started, timeout=2000)
+    assert window.result_panel.word_card.text() == "更新中"
+
+    window.candidate_panel.group_widgets[0].candidate_buttons[1].click()
+    qtbot.waitUntil(lambda: "丙乙" in dictionary.started, timeout=2000)
+
+    dictionary.release["甲乙"].set()
+    qtbot.wait(100)
+    assert window.result_panel.word_card.text() == "更新中"
+
+    dictionary.release["丙乙"].set()
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "丙乙",
+        timeout=2000,
+    )
+    assert dictionary.calls == ["甲乙", "丙乙"]
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(0).confirmed_char == "丙",
+        timeout=2000,
+    )
+    assert window.result_panel.item_at(1).confirmed_char == "乙"
+
+
+def test_manual_input_updates_word(qtbot):
+    dictionary = FakeWordDictionary(
+        {
+            "甲乙": make_word_entry("甲乙"),
+            "甲丁": make_word_entry("甲丁"),
+        }
+    )
+    window = MainWindow(
+        FakeSettings(),
+        FakeGroupService(),
+        FakeNotebook(),
+        word_dictionary=dictionary,
+    )
+    qtbot.addWidget(window)
+    window.show()
+    show_multi_groups(
+        window,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"), (Candidate("甲", 1.0),)
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"two"), (Candidate("乙", 1.0),)
+            ),
+        ],
+    )
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "甲乙",
+        timeout=2000,
+    )
+
+    group = window.candidate_panel.group_widgets[1]
+    group.manual_input.setText("丁")
+    group.manual_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "甲丁",
+        timeout=2000,
+    )
+    assert dictionary.calls == ["甲乙", "甲丁"]
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(1) is not None
+        and window.result_panel.item_at(1).confirmed_char == "丁",
+        timeout=2000,
+    )
+
+
+def test_three_groups_compose_word(qtbot):
+    dictionary = FakeWordDictionary({"甲乙丙": make_word_entry("甲乙丙")})
+    window = MainWindow(
+        FakeSettings(),
+        FakeGroupService(),
+        FakeNotebook(),
+        word_dictionary=dictionary,
+    )
+    qtbot.addWidget(window)
+    window.show()
+    show_multi_groups(
+        window,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"), (Candidate("甲", 1.0),)
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"two"), (Candidate("乙", 1.0),)
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"three"), (Candidate("丙", 1.0),)
+            ),
+        ],
+    )
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "甲乙丙",
+        timeout=2000,
+    )
+    assert dictionary.calls == ["甲乙丙"]
+
+
+def test_clear_hides_word_card_and_resets_state(qtbot):
+    dictionary = FakeWordDictionary({"动脉": make_word_entry("动脉")})
+    window = MainWindow(
+        FakeSettings(),
+        FakeGroupService(),
+        FakeNotebook(),
+        word_dictionary=dictionary,
+    )
+    qtbot.addWidget(window)
+    window.show()
+    show_multi_groups(
+        window,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"), (Candidate("动", 1.0),)
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"two"), (Candidate("脉", 1.0),)
+            ),
+        ],
+    )
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "动脉",
+        timeout=2000,
+    )
+
+    window._on_clear()
+
+    assert window.result_panel.word_card.isHidden()
+    assert window._current_chars == []
+    assert window._word_worker is None
+    assert window.result_panel._cards == []
+
+
+def test_word_lookup_worker_emits_generation_and_entry(qtbot):
+    entry = make_word_entry("动脉")
+    dictionary = FakeWordDictionary({"动脉": entry})
+    worker = WordLookupWorker(dictionary, 7, "动脉")
+
+    with qtbot.waitSignal(worker.resultReady, timeout=2000) as blocker:
+        worker.start()
+
+    assert blocker.args == [7, entry]
+    assert dictionary.calls == ["动脉"]
+
+
+def test_word_lookup_worker_emits_generation_on_failure(qtbot):
+    worker = WordLookupWorker(FailingWordDictionary(), 4, "动脉")
+    failures = []
+    worker.failed.connect(lambda generation, error: failures.append((generation, error)))
+
+    with qtbot.waitSignal(worker.finished, timeout=2000):
+        worker.start()
+
+    assert failures[0][0] == 4
+    assert "词语库损坏" in failures[0][1].message

@@ -284,7 +284,7 @@ class WordLookupWorker(QObject):
             0,
             query=self.query_id,
             mode="word-lookup",
-            word=self.word,
+            word_len=len(self.word),
         )
         try:
             if self.dictionary is None:
