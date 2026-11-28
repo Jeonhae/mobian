@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 
 import pytest
@@ -10,11 +9,6 @@ from mobian.core.models import TSV_HEADER, Candidate
 from mobian.infra.image_renderer import (
     StrokeSegment,
     StrokeSegmentationResult,
-)
-from mobian.infra.legacy_cleanup import (
-    LegacyCredentialCleaner,
-    clean_legacy_model_data,
-    detect_legacy_model_data,
 )
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.infra.unihan import UnihanDictionary
@@ -68,19 +62,6 @@ class StaticDictionary:
         if self.entry is not None and self.entry.char == char:
             return self.entry
         return None
-
-
-class FakeCredentialBackend:
-    def __init__(self, entries: dict[str, str]) -> None:
-        self.entries = dict(entries)
-        self.deleted: list[str] = []
-
-    def username(self, target: str) -> str | None:
-        return self.entries.get(target)
-
-    def delete(self, target: str) -> None:
-        self.deleted.append(target)
-        self.entries.pop(target, None)
 
 
 def _unihan_entry(char: str, definitions: tuple[str, ...] = ("jade",)) -> DictionaryEntry:
@@ -463,52 +444,6 @@ def test_reading_only_entry_is_local():
     assert set(row) == set(TSV_HEADER)
     assert row["拼音"] == "qiě"
     assert row["现代义项"] == ""
-
-
-def test_legacy_cleanup_removes_config_and_key(tmp_path: Path):
-    config = tmp_path / "config.json"
-    config.write_text(
-        json.dumps(
-            {
-                "base_url": "https://old.example/v1",
-                "model": "old-model",
-                "notebook_path": "nb.tsv",
-                "unknown": 1,
-            }
-        ),
-        encoding="utf-8",
-    )
-    backend = FakeCredentialBackend({"mobian": "api-key", "other": "user"})
-    cleaner = LegacyCredentialCleaner(backend)
-
-    data = detect_legacy_model_data(config, cleaner)
-    assert data.found
-
-    result = clean_legacy_model_data(config, cleaner, data)
-
-    assert result.config_removed is True
-    assert result.credentials_removed == ("mobian",)
-    assert json.loads(config.read_text(encoding="utf-8")) == {
-        "notebook_path": "nb.tsv",
-        "unknown": 1,
-    }
-    assert backend.entries == {"other": "user"}
-
-
-def test_legacy_cleanup_is_noop_when_nothing_exists(tmp_path: Path):
-    config = tmp_path / "config.json"
-    config.write_text(json.dumps({"notebook_path": "nb.tsv"}), encoding="utf-8")
-    backend = FakeCredentialBackend({})
-    cleaner = LegacyCredentialCleaner(backend)
-
-    data = detect_legacy_model_data(config, cleaner)
-    result = clean_legacy_model_data(config, cleaner, data)
-
-    assert not data.found
-    assert result.config_removed is False
-    assert result.credentials_removed == ()
-    assert json.loads(config.read_text(encoding="utf-8")) == {"notebook_path": "nb.tsv"}
-    assert backend.deleted == []
 
 
 class _FavoriteWindowSettings:
