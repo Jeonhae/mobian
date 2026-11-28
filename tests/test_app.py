@@ -77,6 +77,13 @@ def _install_fakes(
             self.dictionary = dictionary
             captured["lookup"] = self
 
+    class FakeWordDictionary:
+        def __init__(self):
+            captured["word_dictionary"] = self
+
+        def ensure_loaded(self):
+            captured["word_dictionary_loaded"] = True
+
     class FakeWindow:
         def __init__(
             self,
@@ -86,9 +93,11 @@ def _install_fakes(
             *,
             local_recognizer=None,
             dictionary=None,
+            word_dictionary=None,
         ):
             self.local_recognizer = local_recognizer
             self.dictionary = dictionary
+            self.word_dictionary = word_dictionary
             captured["window"] = self
 
         def show(self):
@@ -107,6 +116,7 @@ def _install_fakes(
     monkeypatch.setattr(app, "LookupService", FakeLookupService)
     monkeypatch.setattr(app, "DictionaryRegistry", FakeRegistry)
     monkeypatch.setattr(app, "UnihanDictionary", FakeDictionary)
+    monkeypatch.setattr(app, "WordDictionary", FakeWordDictionary)
     monkeypatch.setattr(app, "WindowsInkRecognizer", FakeRecognizer)
     monkeypatch.setattr(app, "NotebookService", FakeNotebookService)
     monkeypatch.setattr(app, "TSVRepository", lambda *a, **k: object())
@@ -160,6 +170,33 @@ def test_main_injects_local_lookup(monkeypatch):
     assert captured["lookup"].local_recognizer is None
     assert captured["window"].local_recognizer is None
     assert "不可用" in captured["message"]
+
+
+def test_main_injects_shared_word_dictionary(monkeypatch):
+    captured = {}
+    _install_fakes(monkeypatch, captured)
+
+    assert app.main([]) == 0
+    assert captured["window"].word_dictionary is captured["word_dictionary"]
+    assert "word_dictionary_loaded" not in captured
+
+
+def test_main_starts_when_word_data_is_missing(monkeypatch):
+    captured = {}
+    _install_fakes(monkeypatch, captured)
+
+    class MissingWordDictionary:
+        def __init__(self):
+            captured["word_dictionary"] = self
+
+        def ensure_loaded(self):
+            raise AssertionError("词语数据必须在首次查询时才加载")
+
+    monkeypatch.setattr(app, "WordDictionary", MissingWordDictionary)
+
+    assert app.main([]) == 0
+    assert captured["window"].word_dictionary is captured["word_dictionary"]
+    assert "message" not in captured
 
 
 def test_main_tolerates_unihan_data_error(monkeypatch):

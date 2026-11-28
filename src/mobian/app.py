@@ -12,6 +12,7 @@ from mobian.infra.timing import configure_timing_log, log_timing
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.infra.unihan import UnihanDictionary
 from mobian.infra.windows_ink import LocalRecognizerUnavailable, WindowsInkRecognizer
+from mobian.infra.word_dictionary import WordDictionary
 from mobian.services.lookup_service import DICTIONARY_UNAVAILABLE_WARNING, LookupService
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import SettingsService
@@ -97,12 +98,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         local_recognizer=local_recognizer,
         dictionary=dictionary,
     )
+    word_dictionary = WordDictionary()
     window = MainWindow(
         settings_service,
         lookup_service,
         notebook_service,
         local_recognizer=local_recognizer,
         dictionary=dictionary,
+        word_dictionary=word_dictionary,
     )
     warnings: list[str] = []
     if local_recognizer is None:

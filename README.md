@@ -2,6 +2,8 @@
 
 Windows 单机生僻字查询工具：数位板手写 → Windows Ink 本地识别 → 本地字库释义 → TSV 生词本。程序完全本地运行，不需要 API Key、模型名或网络连接。
 
+多字模式下，当前各组已选的字会按“第 N 字”顺序实时拼成一个只读词语卡，并用内置词语库按完整词精确查询；不会自动分词、拆词或做拼音/模糊匹配。命中时显示词形、拼音、释义与来源，未收录时显示“词语未收录”。词语卡不提供收藏星标，也不写入 TSV 生词本。
+
 ## 安装与运行
 
 ```powershell
@@ -41,7 +43,8 @@ uv run python -m mobian
 2. 系统先按墨迹内容外接框裁剪出内容区域（四周留 `CONTENT_PADDING=16` 边距），再在内容区域内按内容宽度阈值（最小间隙 2%、最小字宽 2%）按笔迹的横向位置把笔画分到各字，然后逐字用 Windows Ink 本地识别。
 3. 候选面板按“第 N 字”分组显示每组最多 3 个候选，并自动查询每组第一个候选；结果按横向位置从左到右逐组流式显示，每个字保留自己在内容区域内的切分图像作为 source PNG，后续释义使用本地字库，保存流程与单字一致。
 4. 每组都可点选其他候选或手动输入；切换后该组显示“更新中”，旧结果被忽略。空组显示“等待手动输入”占位。
-5. 本地切分或识别失败时，状态栏提示本地失败，不调用模型；切分过碎时提示“切分过碎”，可重写或逐字查询。
+5. 候选面板上方的词语卡会按当前各组已选字实时拼接词语并精确查询：切换候选、手动输入或任意一组变化都会得到新词，旧词的迟到结果会被忽略。词语未收录时显示“词语未收录”，各组字卡继续保留；词语卡只读，没有收藏星标，也不会保存到 TSV。
+6. 本地切分或识别失败时，状态栏提示本地失败，不调用模型；切分过碎时提示“切分过碎”，可重写或逐字查询。
 
 ## 本地字库与释义来源
 
@@ -62,7 +65,8 @@ uv run python -m mobian
 内置快照：
 
 - Unihan 共 44,355 条：只要字有 `kMandarin` 读音就会收录，`kDefinition` 释义可选。只有读音、没有释义的字符也会命中；此时事实区显示“字库未提供释义”。只有 `kDefinition`、没有读音的 1,141 条记录暂不收录。
-- 汉语拼音辞典共 16,221 条：只导入单字，每条至少有一条读音和一条中文释义。只有 `simplified`/`modern` 等字段而没有可展示释义的 4,820 条记录不收录；未导入 `word.json`/`idiom.json`。
+- 汉语拼音辞典单字共 16,221 条：只导入 `character/char_base.json` 与 `character/char_detail.json`，每条至少有一条读音和一条中文释义。只有 `simplified`/`modern` 等字段而没有可展示释义的 4,820 条记录不收录。
+- 汉语拼音辞典词语共 304,130 条：来自 `word/word.json`，包含词语和成语，按去掉标点与空白后的完整词精确查询；不做自动分词或模糊匹配。
 
 ### 结果卡片：只读字库事实
 
@@ -83,10 +87,11 @@ uv run python -m mobian
 
 ### 数据来源与更新
 
-内置字库随程序分发两套快照：
+内置字库随程序分发三套离线快照：
 
 - **Unicode Unihan Database**（版本 Unicode 18.0.0，许可证 Unicode License V3）：读音、总笔画、结构主事实和英文释义。文件 `src/mobian/data/unihan.json.gz`，许可证文本 `src/mobian/data/LICENSE-Unicode.txt`。
-- **汉语拼音辞典**（`mapull/chinese-dictionary`，版本 2021，许可证 MIT）：中文释义。文件 `src/mobian/data/chinese_dictionary.json.gz`，许可证文本 `src/mobian/data/LICENSE-chinese-dictionary.txt`。
+- **汉语拼音辞典单字**（`mapull/chinese-dictionary`，版本 2021，许可证 MIT）：中文单字释义。文件 `src/mobian/data/chinese_dictionary.json.gz`，许可证文本 `src/mobian/data/LICENSE-chinese-dictionary.txt`。
+- **汉语拼音辞典词语**（`mapull/chinese-dictionary` 的 `word/word.json`，版本 2021，许可证 MIT）：多字词语和成语的拼音与释义，供多字词语卡精确查询。文件 `src/mobian/data/word_dictionary.json.gz`，许可证文本 `src/mobian/data/LICENSE-chinese-dictionary.txt`。
 
 运行时通过 `importlib.resources` 读取打包的压缩数据文件，无需联网，也不会访问 GitHub。详细字段、覆盖率与许可证见 `src/mobian/data/README.md`。
 
@@ -101,7 +106,7 @@ uv run --no-sync python scripts/build_unihan_data.py `
   --source-url "https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip"
 ```
 
-重新生成中文词典数据（需要本地 `mapull/chinese-dictionary` 副本；只导入 `char_base.json` 与 `char_detail.json`，不导入 `word.json`/`idiom.json`）：
+重新生成中文单字释义数据（需要本地 `mapull/chinese-dictionary` 副本；只导入 `char_base.json` 与 `char_detail.json`，词语数据由下一步单独生成）：
 
 ```powershell
 uv run --no-sync python scripts/build_chinese_dictionary_data.py `
@@ -109,6 +114,17 @@ uv run --no-sync python scripts/build_chinese_dictionary_data.py `
   --output src/mobian/data/chinese_dictionary.json.gz `
   --source-version "2021" `
   --source-url "https://github.com/mapull/chinese-dictionary"
+```
+
+重新生成词语数据（需要本地 `mapull/chinese-dictionary` 副本中的 `word/word.json`；原始 `word.json` 不提交到仓库）：
+
+```powershell
+uv run --no-sync python scripts/build_word_dictionary_data.py `
+  --input "C:\path\to\chinese-dictionary\word\word.json" `
+  --output src/mobian/data/word_dictionary.json.gz `
+  --source-version "2021" `
+  --source-url "https://github.com/mapull/chinese-dictionary" `
+  --generated-at "2021-01-01T00:00:00Z"
 ```
 
 升级任一数据版本时，请同步更新 `src/mobian/data/README.md` 中的版本、URL 和生成命令。
@@ -125,4 +141,4 @@ uv run --no-sync python scripts/build_chinese_dictionary_data.py `
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 ```
 
-脚本通过 `--collect-data mobian` 收集 `src/mobian/data` 下的两套字库数据与许可证，并收集 WinRT 投影模块。依赖中不再包含 `httpx` 或 `keyring`。构建后请运行 `dist/mobian/mobian.exe`，确认无需任何模型配置即可启动并完成本地查询；设置页只有生词本路径；查询 `车`（中文字典释义）、`㺷`（仅 Unihan 英文兜底）和 `U+20003`（只有读音、无释义），确认来源/版本、英文兜底标注、本地未收录提示和数据读取正常。
+脚本通过 `--collect-data mobian` 收集 `src/mobian/data` 下的三套离线数据（Unihan、单字释义、词语库）与许可证，并收集 WinRT 投影模块。依赖中不再包含 `httpx` 或 `keyring`。构建后请运行 `dist/mobian/mobian.exe`，确认无需任何模型配置即可启动并完成本地查询；设置页只有生词本路径；查询 `车`（中文字典释义）、`㺷`（仅 Unihan 英文兜底）和 `U+20003`（只有读音、无释义），确认来源/版本、英文兜底标注、本地未收录提示和数据读取正常；再手写两字（如“动脉”）确认词语卡命中，或写一个未收录组合确认“词语未收录”。

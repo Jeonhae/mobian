@@ -1,3 +1,5 @@
+import gzip
+import json
 from pathlib import Path
 
 import pytest
@@ -13,11 +15,12 @@ from mobian.infra.image_renderer import (
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.infra.unihan import UnihanDictionary
 from mobian.infra.windows_ink import LocalRecognizerUnavailable
+from mobian.infra.word_dictionary import WordDictionary
 from mobian.services.lookup_service import LookupService
 from mobian.services.notebook_service import NotebookService
 
 
-def _show_ready(panel, items):
+def _show_ready(panel, items, mode=None):
     from mobian.core.recognition import RecognitionMode
     from mobian.ui.result_panel import GroupResultView, GroupStatus
 
@@ -26,19 +29,65 @@ def _show_ready(panel, items):
             GroupResultView(index, GroupStatus.READY, item)
             for index, item in enumerate(items)
         ],
-        RecognitionMode.SINGLE,
+        RecognitionMode.SINGLE if mode is None else mode,
     )
 
 
-def _show_ready_window(window, items):
+def _show_ready_window(window, items, *, mode=None, chars=None):
+    from mobian.core.recognition import RecognitionMode
+
     window._favorite_chars, _ = window._load_favorite_chars()
     window._group_generations = [0] * len(items)
     window._group_candidate_warnings = [None] * len(items)
     window._group_recognition_warnings = [None] * len(items)
     window._group_empty = [False] * len(items)
-    _show_ready(window.result_panel, items)
+    if mode is not None:
+        window._query_mode = mode
+        window.mode_multi.setChecked(mode == RecognitionMode.MULTI)
+    window._current_chars = list(chars or [])
+    _show_ready(window.result_panel, items, mode)
     window.result_panel.set_favorite_chars(window._favorite_chars)
     window._refresh_status()
+
+
+def _show_multi_ready_window(window, chars):
+    from mobian.core.models import RareCharEntry, Reading
+    from mobian.core.recognition import RecognitionMode
+    from mobian.services.lookup_service import LookupItem
+
+    items = [
+        LookupItem(
+            entry=RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t"),
+            error=None,
+            source_png=b"png",
+            source="local-dictionary",
+            confirmed_char=char,
+        )
+        for char in chars
+    ]
+    _show_ready_window(window, items, mode=RecognitionMode.MULTI, chars=chars)
+    window._refresh_word()
+
+
+def _write_word_data(path: Path, entries: dict[str, dict[str, object]]) -> None:
+    payload = {
+        "meta": {
+            "source": "汉语拼音辞典",
+            "source_version": "2021",
+            "license": "MIT",
+        },
+        "entries": entries,
+    }
+    with gzip.open(path, "wt", encoding="utf-8") as stream:
+        json.dump(payload, stream, ensure_ascii=False)
+
+
+def _word_entry(word: str, pinyin: str, definition: str) -> dict[str, object]:
+    return {
+        "word": word,
+        "pinyin": pinyin,
+        "definitions": [definition],
+    }
 
 
 class FakeLocal:
@@ -556,3 +605,118 @@ def test_grouped_multi_query_streams_results_by_group(qtbot, tmp_path: Path):
     assert [
         widget.label.text() for widget in window.candidate_panel.group_widgets
     ] == ["第 1 字", "第 2 字"]
+
+
+def test_word_card_ready_from_two_groups_with_real_word_data(qtbot, tmp_path: Path):
+    from mobian.ui.main_window import MainWindow
+
+    word_data = tmp_path / "word.json.gz"
+    _write_word_data(
+        word_data,
+        {
+            "动脉": _word_entry("动脉", "dòng mài", "血管。"),
+            "静脉": _word_entry("静脉", "jìng mài", "把血液送回心脏的血管。"),
+        },
+    )
+    notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
+    window = MainWindow(
+        _FavoriteWindowSettings(),
+        _FavoriteWindowLookup(),
+        notebook,
+        word_dictionary=WordDictionary(data_path=word_data),
+    )
+    qtbot.addWidget(window)
+    window.show()
+
+    _show_multi_ready_window(window, ["动", "脉"])
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "动脉",
+        timeout=3000,
+    )
+    card = window.result_panel.word_card
+    assert card.pinyin_label.text() == "dòng mài"
+    assert "血管" in card.definition_label.text()
+    assert "汉语拼音辞典" in card.source_label.text()
+    assert not card.isHidden()
+    assert [window.result_panel.item_at(index).confirmed_char for index in (0, 1)] == [
+        "动",
+        "脉",
+    ]
+
+
+def test_word_card_not_found_keeps_both_group_cards(qtbot, tmp_path: Path):
+    from mobian.ui.main_window import MainWindow
+
+    word_data = tmp_path / "word.json.gz"
+    _write_word_data(
+        word_data,
+        {"动脉": _word_entry("动脉", "dòng mài", "血管。")},
+    )
+    notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
+    window = MainWindow(
+        _FavoriteWindowSettings(),
+        _FavoriteWindowLookup(),
+        notebook,
+        word_dictionary=WordDictionary(data_path=word_data),
+    )
+    qtbot.addWidget(window)
+    window.show()
+
+    _show_multi_ready_window(window, ["动", "物"])
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.text() == "词语未收录",
+        timeout=3000,
+    )
+    assert len(window.result_panel._cards) == 2
+    assert [window.result_panel.item_at(index).confirmed_char for index in (0, 1)] == [
+        "动",
+        "物",
+    ]
+    assert not window.result_panel.word_card.isHidden()
+
+
+def test_changing_group_recomposes_word_and_ignores_stale_result(qtbot, tmp_path: Path):
+    from mobian.ui.main_window import MainWindow
+
+    word_data = tmp_path / "word.json.gz"
+    _write_word_data(
+        word_data,
+        {
+            "动脉": _word_entry("动脉", "dòng mài", "血管。"),
+            "静脉": _word_entry("静脉", "jìng mài", "把血液送回心脏的血管。"),
+        },
+    )
+    dictionary = WordDictionary(data_path=word_data)
+    notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
+    window = MainWindow(
+        _FavoriteWindowSettings(),
+        _FavoriteWindowLookup(),
+        notebook,
+        word_dictionary=dictionary,
+    )
+    qtbot.addWidget(window)
+    window.show()
+
+    _show_multi_ready_window(window, ["动", "脉"])
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "动脉",
+        timeout=3000,
+    )
+    stale_generation = window._word_generation
+    stale_entry = dictionary.lookup("动脉")
+    assert stale_entry is not None
+
+    window._current_chars[0] = "静"
+    window._refresh_word()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "静脉",
+        timeout=3000,
+    )
+    window._on_word_result(stale_generation, stale_entry)
+
+    assert window.result_panel.word_card.word_label.text() == "静脉"
+    assert window.result_panel.word_card.pinyin_label.text() == "jìng mài"
+
