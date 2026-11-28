@@ -1,6 +1,8 @@
 import gzip
 import json
 import logging
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -104,18 +106,151 @@ def test_cache_loads_once(tmp_path, monkeypatch):
     write_data(path)
     dictionary = WordDictionary(data_path=path)
     calls = 0
-    original_read_bytes = dictionary._read_bytes
+    original_load = dictionary._load
 
-    def counting_read_bytes() -> bytes:
+    def counting_load() -> dict[str, WordEntry]:
         nonlocal calls
         calls += 1
-        return original_read_bytes()
+        return original_load()
 
-    monkeypatch.setattr(dictionary, "_read_bytes", counting_read_bytes)
+    monkeypatch.setattr(dictionary, "_load", counting_load)
 
     assert dictionary.lookup("动脉") is not None
     assert dictionary.lookup("动脉") is not None
     assert calls == 1
+
+
+def test_concurrent_first_lookup_loads_once(tmp_path, monkeypatch):
+    path = tmp_path / "word.json.gz"
+    write_data(path)
+    dictionary = WordDictionary(data_path=path)
+    calls = 0
+    load_started = threading.Event()
+    release_load = threading.Event()
+    start = threading.Barrier(2)
+    original_load = dictionary._load
+
+    def gated_load() -> dict[str, WordEntry]:
+        nonlocal calls
+        calls += 1
+        load_started.set()
+        assert release_load.wait(timeout=5)
+        return original_load()
+
+    monkeypatch.setattr(dictionary, "_load", gated_load)
+    results: list[WordEntry | None] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            start.wait(timeout=5)
+            results.append(dictionary.lookup("动脉"))
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    assert load_started.wait(timeout=5)
+    # 第二个线程已通过 barrier，给它在锁上等待的时间后再放行加载。
+    time.sleep(0.1)
+    release_load.set()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    assert errors == []
+    assert all(not thread.is_alive() for thread in threads)
+    assert calls == 1
+    assert len(results) == 2
+    assert all(entry is not None for entry in results)
+
+
+def test_ensure_loaded_loads_entries(tmp_path):
+    path = tmp_path / "word.json.gz"
+    write_data(path)
+    dictionary = WordDictionary(data_path=path)
+
+    dictionary.ensure_loaded()
+
+    assert dictionary._entries is not None
+    assert dictionary.lookup("动脉") is not None
+
+
+def test_ensure_loaded_raises_for_missing_data(tmp_path):
+    dictionary = WordDictionary(data_path=tmp_path / "missing.json.gz")
+
+    with pytest.raises(WordDataError):
+        dictionary.ensure_loaded()
+
+
+def test_non_string_lookup_returns_none_without_loading(tmp_path):
+    dictionary = WordDictionary(data_path=tmp_path / "missing.json.gz")
+
+    assert dictionary.lookup(None) is None
+    assert dictionary.lookup(123) is None
+
+
+def test_custom_resource_name_is_used(monkeypatch, tmp_path):
+    path = tmp_path / "custom.json.gz"
+    write_data(path)
+    requested: list[str] = []
+
+    class FakeResource:
+        def open(self, mode: str, encoding: str | None = None) -> object:
+            assert mode == "rb"
+            assert encoding is None
+            return path.open(mode)
+
+    class FakePackage:
+        def joinpath(self, name: str) -> FakeResource:
+            requested.append(name)
+            return FakeResource()
+
+    monkeypatch.setattr(word_dictionary.resources, "files", lambda _package: FakePackage())
+
+    entry = WordDictionary(resource_name="data/custom.json.gz").lookup("动脉")
+
+    assert entry is not None
+    assert entry.word == "动脉"
+    assert requested == ["data/custom.json.gz"]
+
+
+def test_single_character_record_is_skipped_from_entries(tmp_path):
+    path = tmp_path / "word.json.gz"
+    write_data(
+        path,
+        {
+            "动脉": {
+                "word": "动脉",
+                "pinyin": "dòng mài",
+                "definitions": ["血管。"],
+            },
+            "甲": {
+                "word": "甲",
+                "pinyin": "jiǎ",
+                "definitions": ["single-character record"],
+            },
+        },
+    )
+    dictionary = WordDictionary(data_path=path)
+
+    dictionary.ensure_loaded()
+
+    assert dictionary._entries is not None
+    assert "甲" not in dictionary._entries
+    assert "动脉" in dictionary._entries
+
+
+def test_word_equal_to_key_reuses_key_string(tmp_path):
+    path = tmp_path / "word.json.gz"
+    write_data(path)
+    dictionary = WordDictionary(data_path=path)
+
+    dictionary.ensure_loaded()
+
+    assert dictionary._entries is not None
+    key = next(iter(dictionary._entries))
+    assert dictionary._entries[key].word is key
 
 
 def test_single_character_lookup_does_not_load_data(tmp_path):

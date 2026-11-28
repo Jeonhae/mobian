@@ -1,10 +1,15 @@
 import gzip
+import io
 import json
 import logging
+import threading
 import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
+from typing import TextIO
 
 from mobian.core.word_keys import normalize_word_key
 
@@ -16,7 +21,7 @@ class WordDataError(RuntimeError):
     pass
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class WordEntry:
     word: str
     pinyin: str
@@ -43,6 +48,7 @@ class WordDictionary:
         self._data_path = data_path
         self._resource_name = _DEFAULT_DATA_RESOURCE if resource_name is None else resource_name
         self._entries: dict[str, WordEntry] | None = None
+        self._load_lock = threading.Lock()
 
     def ensure_loaded(self) -> None:
         self._ensure_loaded()
@@ -56,26 +62,38 @@ class WordDictionary:
         return self._ensure_loaded().get(key)
 
     def _ensure_loaded(self) -> dict[str, WordEntry]:
-        if self._entries is None:
-            self._entries = self._load()
-        return self._entries
+        entries = self._entries
+        if entries is not None:
+            return entries
+        with self._load_lock:
+            if self._entries is None:
+                self._entries = self._load()
+            return self._entries
 
-    def _read_bytes(self) -> bytes:
+    @contextmanager
+    def _open_text(self) -> Iterator[TextIO]:
         if self._data_path is None:
             try:
                 resource = resources.files("mobian").joinpath(self._resource_name)
-                return resource.read_bytes()
+                raw_stream = resource.open("rb")
             except (OSError, ModuleNotFoundError) as exc:
                 raise WordDataError("无法读取内置词语数据文件") from exc
+            with raw_stream:
+                with gzip.GzipFile(fileobj=raw_stream, mode="rb") as compressed:
+                    with io.TextIOWrapper(compressed, encoding="utf-8") as text_stream:
+                        yield text_stream
+            return
         try:
-            return self._data_path.read_bytes()
+            file_stream = gzip.open(self._data_path, "rt", encoding="utf-8")
         except OSError as exc:
             raise WordDataError(f"无法读取词语数据文件：{self._data_path}") from exc
+        with file_stream:
+            yield file_stream
 
     def _load(self) -> dict[str, WordEntry]:
-        raw = self._read_bytes()
         try:
-            payload = json.loads(gzip.decompress(raw).decode("utf-8"))
+            with self._open_text() as stream:
+                payload = json.load(stream)
         except (
             OSError,
             EOFError,
@@ -135,6 +153,9 @@ class WordDictionary:
         if normalize_word_key(word) != key:
             _LOGGER.warning("跳过词形与键不一致的词语记录：%r", key)
             return None
+        if word == key:
+            # 无标点的词与键相同，复用条目键字符串，避免多存一份相同词形。
+            word = key
         pinyin = record.get("pinyin")
         if not isinstance(pinyin, str) or not pinyin.strip():
             _LOGGER.warning("跳过拼音无效的词语记录：%r", key)

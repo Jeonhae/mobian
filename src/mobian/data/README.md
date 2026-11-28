@@ -259,6 +259,13 @@ V3 约束；使用、复制或分发该数据时请遵守许可证条款。完�
 }
 ```
 
+### 运行时加载
+
+`WordDictionary` 在首次查询时惰性加载并缓存全部词条。开发机（Windows 11、
+Python 3.12）实测首次加载约 2.7 秒，`tracemalloc` 峰值约 276 MiB，加载完成后常驻
+约 114 MiB。`WordEntry` 使用 `slots`，无标点词条复用规范化键字符串，因此比逐条
+保存重复词形的实现少约 30 MiB 常驻内存。数值会随硬件和 Python 版本变化。
+
 ### 重新生成
 
 1. 获取固定版本的 `mapull/chinese-dictionary` 本地副本，保留 `word/word.json`。
