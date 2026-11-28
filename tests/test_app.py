@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from PySide6.QtWidgets import QMessageBox
+
 from mobian import app
 from mobian.infra.unihan import UnihanDataError
 from mobian.infra.windows_ink import LocalRecognizerUnavailable
@@ -292,11 +294,18 @@ def test_app_does_not_build_model_infrastructure(monkeypatch):
 
 def test_app_with_legacy_config_does_not_prompt_or_clean(monkeypatch, tmp_path):
     captured = {}
+    prompts = []
     config_path = tmp_path / "config.json"
     config_path.write_text(
         '{"base_url":"u","model":"m","notebook_path":"n"}',
         encoding="utf-8",
     )
+
+    def record_question(*args, **kwargs):
+        prompts.append((args, kwargs))
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", record_question)
     _install_fakes(
         monkeypatch,
         captured,
@@ -307,7 +316,8 @@ def test_app_with_legacy_config_does_not_prompt_or_clean(monkeypatch, tmp_path):
     assert app.main([]) == 0
     assert not hasattr(app, "_make_legacy_cleaner")
     assert not hasattr(app, "_startup_legacy_warnings")
-    assert "prompts" not in captured
+    assert not hasattr(app, "QMessageBox")
+    assert prompts == []
 
 
 def test_app_warns_when_windows_ink_unavailable_without_model(monkeypatch):
