@@ -21,6 +21,7 @@ from mobian.core.errors import LocalDictionaryMiss
 from mobian.core.models import TSV_HEADER
 from mobian.core.recognition import RecognitionMode
 from mobian.core.validation import ModelOutputError, normalize_char
+from mobian.infra.word_dictionary import WordEntry
 from mobian.services.lookup_service import LookupItem
 
 LONG_FIELDS = {"同音字", "现代义项", "文言语境例句", "异体通假"}
@@ -39,6 +40,26 @@ class GroupStatus(Enum):
     READY = "ready"
     EMPTY = "empty"
     ERROR = "error"
+
+
+class WordStatus(Enum):
+    WAITING = "waiting"
+    PENDING = "pending"
+    READY = "ready"
+    NOT_FOUND = "not_found"
+    ERROR = "error"
+
+
+WORD_STATUS_TEXT = {
+    WordStatus.WAITING: "等待组字",
+    WordStatus.PENDING: "更新中",
+    WordStatus.NOT_FOUND: "词语未收录",
+    WordStatus.ERROR: "词语查询失败",
+}
+
+
+def _word_status_text(status: WordStatus) -> str:
+    return WORD_STATUS_TEXT.get(status, WORD_STATUS_TEXT[WordStatus.WAITING])
 
 
 @dataclass
@@ -357,6 +378,71 @@ def _field_text(field: QLineEdit | QPlainTextEdit) -> str:
     return field.text() if isinstance(field, QLineEdit) else field.toPlainText()
 
 
+class WordResultCard(QGroupBox):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__("词语", parent)
+        self.favorite_button: QToolButton | None = None
+        self._entry: WordEntry | None = None
+        self._status = WordStatus.WAITING
+        layout = QVBoxLayout(self)
+        self.word_label = QLabel()
+        self.pinyin_label = QLabel()
+        self.definition_label = QLabel()
+        self.source_label = QLabel()
+        for label in (
+            self.word_label,
+            self.pinyin_label,
+            self.definition_label,
+            self.source_label,
+        ):
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        self._refresh()
+
+    def set_status(self, status: WordStatus) -> None:
+        self._status = status
+        if status is not WordStatus.READY:
+            self._entry = None
+        self._refresh()
+
+    def set_entry(self, entry: WordEntry) -> None:
+        self._entry = entry
+        self._status = WordStatus.READY
+        self._refresh()
+
+    def clear(self) -> None:
+        self._entry = None
+        self._status = WordStatus.WAITING
+        self._refresh()
+
+    def text(self) -> str:
+        if self._status is WordStatus.READY and self._entry is not None:
+            return self._entry.word
+        return _word_status_text(self._status)
+
+    def _refresh(self) -> None:
+        entry = self._entry
+        if self._status is WordStatus.READY and entry is not None:
+            self.word_label.setText(entry.word)
+            self.pinyin_label.setText(entry.pinyin)
+            self.definition_label.setText("；".join(entry.definitions))
+            source = _source_segment(
+                entry.source, entry.source_version, entry.source_license
+            )
+            self.source_label.setText(f"来源：{source}" if source else "")
+            self.pinyin_label.show()
+            self.definition_label.show()
+            self.source_label.setVisible(bool(source))
+            return
+        self.word_label.setText(_word_status_text(self._status))
+        self.pinyin_label.clear()
+        self.definition_label.clear()
+        self.source_label.clear()
+        self.pinyin_label.hide()
+        self.definition_label.hide()
+        self.source_label.hide()
+
+
 class ResultPanel(QWidget):
     favoriteRequested = Signal(int, object)
     unfavoriteRequested = Signal(int, str)
@@ -370,6 +456,9 @@ class ResultPanel(QWidget):
         self._favorite_chars: set[str] = set()
         self._numbered = False
         self._layout = QVBoxLayout(self)
+        self.word_card = WordResultCard(self)
+        self._layout.addWidget(self.word_card)
+        self.word_card.hide()
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -411,6 +500,18 @@ class ResultPanel(QWidget):
         self._sync_items()
         self._replace_card(index)
         self.refresh_favorites()
+
+    def set_word_status(self, status: WordStatus) -> None:
+        self.word_card.set_status(status)
+        self.word_card.show()
+
+    def set_word_result(self, entry: WordEntry) -> None:
+        self.word_card.set_entry(entry)
+        self.word_card.show()
+
+    def clear_word(self) -> None:
+        self.word_card.clear()
+        self.word_card.hide()
 
     def item_at(self, index: int) -> LookupItem | None:
         if not 0 <= index < len(self._states):

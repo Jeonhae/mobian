@@ -13,6 +13,7 @@ from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import LocalDictionaryMiss, UserFacingError
 from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
 from mobian.core.recognition import RecognitionMode
+from mobian.infra.word_dictionary import WordEntry
 from mobian.services.lookup_service import (
     MULTI_CANDIDATE_WARNING,
     LookupItem,
@@ -23,6 +24,7 @@ from mobian.ui.result_panel import (
     GroupStatus,
     ResultCard,
     ResultPanel,
+    WordStatus,
 )
 
 
@@ -997,3 +999,33 @@ def test_card_without_warning_has_no_warning_label(qtbot):
     qtbot.addWidget(panel)
     set_ready(panel, [make_multi_facts_item("㺷", "xù")])
     assert panel._cards[0].warning_label is None
+
+
+def test_word_card_is_above_group_cards_and_read_only(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(
+        WordEntry("动脉", "dòng mài", ("血管。", "比喻重要的交通干线。"), "汉语拼音辞典", "2021", "MIT")
+    )
+    panel.set_group_states(
+        [GroupResultView(0, GroupStatus.READY, make_item("动"))],
+        RecognitionMode.MULTI,
+    )
+    assert panel.word_card.word_label.text() == "动脉"
+    assert panel.word_card.pinyin_label.text() == "dòng mài"
+    assert "比喻重要的交通干线。" in panel.word_card.definition_label.text()
+    assert panel.word_card.favorite_button is None
+    assert panel._layout.indexOf(panel.word_card) < panel._layout.indexOf(panel._scroll)
+
+
+def test_word_card_states(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_status(WordStatus.WAITING)
+    assert panel.word_card.text() == "等待组字"
+    panel.set_word_status(WordStatus.PENDING)
+    assert panel.word_card.text() == "更新中"
+    panel.set_word_status(WordStatus.NOT_FOUND)
+    assert panel.word_card.text() == "词语未收录"
+    panel.set_word_status(WordStatus.ERROR)
+    assert panel.word_card.text() == "词语查询失败"
