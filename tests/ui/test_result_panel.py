@@ -1029,3 +1029,104 @@ def test_word_card_states(qtbot):
     assert panel.word_card.text() == "词语未收录"
     panel.set_word_status(WordStatus.ERROR)
     assert panel.word_card.text() == "词语查询失败"
+
+
+def test_word_card_is_initially_hidden(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    assert panel.word_card.isHidden()
+    assert panel.word_card.text() == "等待组字"
+
+
+def test_clear_word_hides_card_and_resets_content(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(
+        WordEntry("动脉", "dòng mài", ("血管。",), "汉语拼音辞典", "2021", "MIT")
+    )
+    assert not panel.word_card.isHidden()
+
+    panel.clear_word()
+
+    card = panel.word_card
+    assert card.isHidden()
+    assert card.text() == "等待组字"
+    assert card.word_label.text() == "等待组字"
+    assert card.pinyin_label.text() == ""
+    assert card.definition_label.text() == ""
+    assert card.source_label.text() == ""
+
+
+def test_ready_to_pending_clears_and_hides_word_details(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(
+        WordEntry("动脉", "dòng mài", ("血管。",), "汉语拼音辞典", "2021", "MIT")
+    )
+
+    panel.set_word_status(WordStatus.PENDING)
+
+    card = panel.word_card
+    assert card.text() == "更新中"
+    assert card.word_label.text() == "更新中"
+    assert card.pinyin_label.text() == ""
+    assert card.definition_label.text() == ""
+    assert card.source_label.text() == ""
+    assert card.pinyin_label.isHidden()
+    assert card.definition_label.isHidden()
+    assert card.source_label.isHidden()
+
+
+def test_set_word_status_rejects_ready(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    with pytest.raises(ValueError, match="READY"):
+        panel.set_word_status(WordStatus.READY)
+
+
+def test_word_card_shows_all_definitions_and_source(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(
+        WordEntry(
+            "动脉",
+            "dòng mài",
+            ("血管。", "比喻重要的交通干线。"),
+            "汉语拼音辞典",
+            "2021",
+            "MIT",
+        )
+    )
+    card = panel.word_card
+    definitions = card.definition_label.text()
+    assert "血管。" in definitions
+    assert "比喻重要的交通干线。" in definitions
+    source = card.source_label.text()
+    assert "汉语拼音辞典" in source
+    assert "2021" in source
+    assert "MIT" in source
+
+
+def test_long_word_definition_does_not_starve_group_cards(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    long_definition = "很长的词语释义；" * 400
+    assert len(long_definition) >= 850
+    panel.set_word_result(
+        WordEntry("动脉", "dòng mài", (long_definition,), "汉语拼音辞典", "2021", "MIT")
+    )
+    panel.set_group_states(
+        [GroupResultView(0, GroupStatus.READY, make_item("动"))],
+        RecognitionMode.MULTI,
+    )
+
+    panel.resize(700, 600)
+    panel.show()
+    qtbot.wait(100)
+
+    card = panel.word_card
+    assert card.definition_label.maximumHeight() <= 200
+    assert card.definition_label.verticalScrollBar().maximum() > 0
+    assert panel._scroll.height() >= 150
+    assert panel._scroll.viewport().height() >= 100
+    assert panel._cards[0].isVisible()

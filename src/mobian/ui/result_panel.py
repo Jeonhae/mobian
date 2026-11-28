@@ -378,6 +378,50 @@ def _field_text(field: QLineEdit | QPlainTextEdit) -> str:
     return field.text() if isinstance(field, QLineEdit) else field.toPlainText()
 
 
+class DefinitionView(QPlainTextEdit):
+    """Read-only, height-capped view for word definitions.
+
+    Long definitions scroll internally instead of stretching the word card and
+    starving the group result scroll area below it.
+    """
+
+    MAX_HEIGHT = 180
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setReadOnly(True)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setTabChangesFocus(True)
+        self._line_height = self.fontMetrics().lineSpacing()
+        self._min_height = self._line_height + 8
+        self.textChanged.connect(self._fit_height)
+        self._fit_height()
+
+    def _fit_height(self) -> None:
+        line_count = int(self.document().size().height())
+        content_height = line_count * self._line_height + 8
+        target = min(self.MAX_HEIGHT, max(self._min_height, content_height))
+        if self.minimumHeight() != target or self.maximumHeight() != target:
+            self.setFixedHeight(target)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "_line_height"):
+            self._fit_height()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._fit_height()
+
+    def text(self) -> str:
+        return self.toPlainText()
+
+    def setText(self, text: str) -> None:
+        self.setPlainText(text)
+
+
 class WordResultCard(QGroupBox):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("词语", parent)
@@ -387,22 +431,21 @@ class WordResultCard(QGroupBox):
         layout = QVBoxLayout(self)
         self.word_label = QLabel()
         self.pinyin_label = QLabel()
-        self.definition_label = QLabel()
+        self.definition_label = DefinitionView()
         self.source_label = QLabel()
-        for label in (
-            self.word_label,
-            self.pinyin_label,
-            self.definition_label,
-            self.source_label,
-        ):
+        for label in (self.word_label, self.pinyin_label):
             label.setWordWrap(True)
             layout.addWidget(label)
+        layout.addWidget(self.definition_label)
+        self.source_label.setWordWrap(True)
+        layout.addWidget(self.source_label)
         self._refresh()
 
     def set_status(self, status: WordStatus) -> None:
+        if status is WordStatus.READY:
+            raise ValueError("READY 状态只能通过 set_word_result 设置")
         self._status = status
-        if status is not WordStatus.READY:
-            self._entry = None
+        self._entry = None
         self._refresh()
 
     def set_entry(self, entry: WordEntry) -> None:
@@ -502,6 +545,8 @@ class ResultPanel(QWidget):
         self.refresh_favorites()
 
     def set_word_status(self, status: WordStatus) -> None:
+        if status is WordStatus.READY:
+            raise ValueError("READY 状态只能通过 set_word_result 设置")
         self.word_card.set_status(status)
         self.word_card.show()
 
