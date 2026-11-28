@@ -24,6 +24,7 @@ from mobian.core.recognition import (
 )
 from mobian.infra.image_renderer import StrokeSegmentationResult
 from mobian.infra.tsv_repository import NotebookFormatError, TSVRepository
+from mobian.infra.word_dictionary import WordEntry
 from mobian.services.lookup_service import (
     MULTI_CANDIDATE_WARNING,
     LookupItem,
@@ -161,8 +162,13 @@ class FakeNotebook:
         self.rows = [row for row in self.rows if row.get("字") != char]
 
 
-def make_window(qtbot, lookup=None, notebook=None):
-    window = MainWindow(FakeSettings(), lookup or FakeLookup(), notebook or FakeNotebook())
+def make_window(qtbot, lookup=None, notebook=None, *, word_dictionary=None):
+    window = MainWindow(
+        FakeSettings(),
+        lookup or FakeLookup(),
+        notebook or FakeNotebook(),
+        word_dictionary=word_dictionary,
+    )
     qtbot.addWidget(window)
     window.show()
     return window
@@ -272,6 +278,37 @@ def show_ready_items(window, items, *, favorites=None):
         ],
         favorites=favorites,
     )
+
+
+class FakeWordDictionary:
+    def __init__(self, entries=None):
+        self.entries = dict(entries or {})
+        self.calls = []
+
+    def lookup(self, word):
+        self.calls.append(word)
+        return self.entries.get(word)
+
+
+def make_word_entry(word, pinyin="p", meaning="释义"):
+    return WordEntry(
+        word=word,
+        pinyin=pinyin,
+        definitions=(meaning,),
+        source="汉语拼音辞典",
+        source_version="2021",
+        source_license="MIT",
+    )
+
+
+def show_multi_groups(window, groups):
+    class Worker:
+        pass
+
+    worker = Worker()
+    window._recognition_worker = worker
+    window._query_mode = RecognitionMode.MULTI
+    window._on_groups_ready(worker, window._query_token, groups)
 
 
 def draw_stroke(qtbot, canvas):
@@ -1919,3 +1956,192 @@ def test_group_lookup_worker_reports_indexed_failure(qtbot):
 
     assert failures[0][0] == 3
     assert failures[0][1].message == "释义失败"
+
+
+def test_multi_groups_show_word_card_for_current_chars(qtbot):
+    dictionary = FakeWordDictionary({"动脉": make_word_entry("动脉", "dòng mài")})
+    window = MainWindow(
+        FakeSettings(),
+        FakeGroupService(),
+        FakeNotebook(),
+        word_dictionary=dictionary,
+    )
+    qtbot.addWidget(window)
+    window.show()
+
+    show_multi_groups(
+        window,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"), (Candidate("动", 1.0),)
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"two"), (Candidate("脉", 1.0),)
+            ),
+        ],
+    )
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "动脉",
+        timeout=2000,
+    )
+    assert dictionary.calls == ["动脉"]
+    assert window.result_panel.word_card.pinyin_label.text() == "dòng mài"
+    assert not window.result_panel.word_card.isHidden()
+
+
+def test_empty_group_shows_waiting_word_card_without_query(qtbot):
+    dictionary = FakeWordDictionary()
+    window = MainWindow(
+        FakeSettings(),
+        FakeGroupService(),
+        FakeNotebook(),
+        word_dictionary=dictionary,
+    )
+    qtbot.addWidget(window)
+    window.show()
+
+    show_multi_groups(
+        window,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"), (Candidate("动", 1.0),)
+            ),
+            GroupCandidates(RecognitionGroup((), b"two"), ()),
+        ],
+    )
+
+    assert window.result_panel.word_card.text() == "等待组字"
+    assert not window.result_panel.word_card.isHidden()
+    assert window._word_worker is None
+    assert dictionary.calls == []
+
+
+def test_single_mode_does_not_show_word_card(qtbot):
+    dictionary = FakeWordDictionary()
+    window = make_window(qtbot, word_dictionary=dictionary)
+    draw_stroke(qtbot, window.canvas)
+    window.mode_single.setChecked(True)
+
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    assert window.result_panel.word_card.isHidden()
+    assert dictionary.calls == []
+
+
+def test_changing_group_recomposes_word_and_ignores_stale_result(qtbot):
+    dictionary = FakeWordDictionary(
+        {
+            "甲乙": make_word_entry("甲乙", "jiǎ yǐ"),
+            "丙乙": make_word_entry("丙乙", "bǐng yǐ"),
+        }
+    )
+    window = MainWindow(
+        FakeSettings(),
+        FakeGroupService(),
+        FakeNotebook(),
+        word_dictionary=dictionary,
+    )
+    qtbot.addWidget(window)
+    window.show()
+    show_multi_groups(
+        window,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"),
+                (Candidate("甲", 1.0), Candidate("丙", 0.9)),
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"two"), (Candidate("乙", 1.0),)
+            ),
+        ],
+    )
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "甲乙",
+        timeout=2000,
+    )
+    stale_generation = window._word_generation
+
+    window.candidate_panel.group_widgets[0].candidate_buttons[1].click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "丙乙",
+        timeout=2000,
+    )
+    window._on_word_result(stale_generation, make_word_entry("旧词"))
+    assert window.result_panel.word_card.word_label.text() == "丙乙"
+    assert dictionary.calls == ["甲乙", "丙乙"]
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(0).confirmed_char == "丙",
+        timeout=2000,
+    )
+    assert window.result_panel.item_at(1).confirmed_char == "乙"
+    assert len(window.result_panel._cards) == 2
+
+
+def test_word_not_found_keeps_group_results(qtbot):
+    window = MainWindow(
+        FakeSettings(),
+        FakeGroupService(),
+        FakeNotebook(),
+        word_dictionary=FakeWordDictionary(),
+    )
+    qtbot.addWidget(window)
+    window.show()
+    show_multi_groups(
+        window,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"), (Candidate("动", 1.0),)
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"two"), (Candidate("脉", 1.0),)
+            ),
+        ],
+    )
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.text() == "词语未收录",
+        timeout=2000,
+    )
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(1) is not None,
+        timeout=2000,
+    )
+    assert len(window.result_panel._cards) == 2
+    assert window.result_panel.item_at(0).confirmed_char == "动"
+    assert window.result_panel.item_at(1).confirmed_char == "脉"
+
+
+def test_word_card_has_no_favorite_action(qtbot):
+    dictionary = FakeWordDictionary({"动脉": make_word_entry("动脉")})
+    window = MainWindow(
+        FakeSettings(),
+        FakeGroupService(),
+        FakeNotebook(),
+        word_dictionary=dictionary,
+    )
+    qtbot.addWidget(window)
+    window.show()
+    show_multi_groups(
+        window,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"), (Candidate("动", 1.0),)
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"two"), (Candidate("脉", 1.0),)
+            ),
+        ],
+    )
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "动脉",
+        timeout=2000,
+    )
+    assert window.result_panel.word_card.favorite_button is None
