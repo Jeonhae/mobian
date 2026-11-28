@@ -719,4 +719,3 @@ def test_changing_group_recomposes_word_and_ignores_stale_result(qtbot, tmp_path
 
     assert window.result_panel.word_card.word_label.text() == "静脉"
     assert window.result_panel.word_card.pinyin_label.text() == "jìng mài"
-

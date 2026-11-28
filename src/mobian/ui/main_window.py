@@ -107,6 +107,8 @@ class MainWindow(QMainWindow):
         self.result_panel.favoriteRequested.connect(self._on_favorite)
         self.result_panel.unfavoriteRequested.connect(self._on_unfavorite)
         self.result_panel.retryRequested.connect(self._on_retry)
+        self.mode_single.toggled.connect(self._on_mode_toggled)
+        self.mode_multi.toggled.connect(self._on_mode_toggled)
         self.notebook_view = NotebookView(notebook_service)
 
         mode_row = QHBoxLayout()
@@ -140,6 +142,16 @@ class MainWindow(QMainWindow):
     def _on_tab_changed(self, index: int) -> None:
         if index == self._notebook_tab:
             self.notebook_view.refresh()
+
+    def _on_mode_toggled(self, checked: bool) -> None:
+        if not checked:
+            return
+        if self.mode_single.isChecked():
+            self._word_generation += 1
+            self._cancel_word_worker()
+            self.result_panel.clear_word()
+            return
+        self._refresh_word()
 
     def _cancel_workers(self) -> None:
         self._query_token += 1

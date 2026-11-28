@@ -2051,6 +2051,39 @@ def test_single_mode_does_not_show_word_card(qtbot):
     assert dictionary.calls == []
 
 
+def test_switching_to_single_hides_existing_word_card(qtbot):
+    dictionary = FakeWordDictionary({"动脉": make_word_entry("动脉")})
+    window = MainWindow(
+        FakeSettings(),
+        FakeGroupService(),
+        FakeNotebook(),
+        word_dictionary=dictionary,
+    )
+    qtbot.addWidget(window)
+    window.show()
+    window.mode_multi.setChecked(True)
+    show_multi_groups(
+        window,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"), (Candidate("动", 1.0),)
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"two"), (Candidate("脉", 1.0),)
+            ),
+        ],
+    )
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "动脉",
+        timeout=2000,
+    )
+
+    window.mode_single.setChecked(True)
+
+    assert window.result_panel.word_card.isHidden()
+    assert window._word_worker is None
+
+
 def test_changing_group_recomposes_word_and_ignores_stale_result(qtbot):
     dictionary = FakeWordDictionary(
         {

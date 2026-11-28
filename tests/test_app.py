@@ -181,7 +181,7 @@ def test_main_injects_shared_word_dictionary(monkeypatch):
     assert "word_dictionary_loaded" not in captured
 
 
-def test_main_starts_when_word_data_is_missing(monkeypatch):
+def test_main_does_not_eager_load_word_dictionary(monkeypatch):
     captured = {}
     _install_fakes(monkeypatch, captured)
 
