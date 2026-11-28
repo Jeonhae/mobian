@@ -1,8 +1,8 @@
 # 内置字库数据
 
-本目录随程序分发两套离线字库快照：Unihan（读音、总笔画、结构）与汉语拼音辞典
-（中文释义）。运行时都通过 `importlib.resources` 读取，不需要网络，也不会访问
-GitHub。
+本目录随程序分发三套离线数据快照：Unihan（读音、总笔画、结构）、汉语拼音辞典
+单字释义，以及词语/成语释义。运行时都通过 `importlib.resources` 读取，不需要
+网络，也不会访问 GitHub。
 
 ## Unihan
 
@@ -99,8 +99,9 @@ V3 约束；使用、复制或分发该数据时请遵守许可证条款。完�
 
 `chinese_dictionary.json.gz` 提供中文释义，数据来自社区项目
 [`mapull/chinese-dictionary`](https://github.com/mapull/chinese-dictionary)（汉语拼音
-辞典）。本仓库只导入其中的单字数据，不使用 `word.json` 或 `idiom.json`。数据未经
-严格校勘，仅供参考；释义准确性以原始项目为准。
+辞典）。本仓库分别导入其中的单字数据（`character/`）和词语数据
+（`word/word.json`）；源项目的 `word.json` 已包含全部成语，因此不单独导入
+`idiom.json`。数据未经严格校勘，仅供参考；释义准确性以原始项目为准。
 
 ### 数据来源
 
@@ -179,3 +180,86 @@ V3 约束；使用、复制或分发该数据时请遵守许可证条款。完�
 升级数据版本时，必须同时更新本 README 中的版本、来源 URL、生成命令和
 `meta.source_version`，然后重新生成并提交 `chinese_dictionary.json.gz`。构建过程
 会跳过格式错误的行并输出 warning。
+
+## 词语库（word.json）
+
+`word_dictionary.json.gz` 提供多字词语和成语的拼音与中文释义，与单字库分开存放。
+运行时按完整词精确查询，不做分词、拼音搜索或模糊匹配。数据同样来自
+[`mapull/chinese-dictionary`](https://github.com/mapull/chinese-dictionary) 的
+`word/word.json`。源项目说明该文件已包含全部成语，因此不重复导入 `idiom.json`。
+
+### 数据来源
+
+| 项目 | 值 |
+|---|---|
+| 数据源 | 汉语拼音辞典（mapull/chinese-dictionary）`word/word.json` |
+| 版本 | 2021 |
+| 来源 URL | https://github.com/mapull/chinese-dictionary |
+| 许可证 | MIT |
+| 许可证链接 | https://github.com/mapull/chinese-dictionary/blob/master/LICENSE |
+| 许可证文本 | `src/mobian/data/LICENSE-chinese-dictionary.txt` |
+| 生成文件 | `src/mobian/data/word_dictionary.json.gz` |
+
+源文件约 63.8 MB，共 320,349 条记录。构建时跳过单字词语 3 条、缺少拼音或释义的
+记录 16,120 条；同一词语多次出现时保留第一次出现的记录（2021 版数据没有重复
+词条）。最终收录 304,226 条，压缩后 13,242,121 字节（约 12.6 MiB）。数据文件受
+MIT 许可证约束；使用、复制或分发时请遵守 `LICENSE-chinese-dictionary.txt` 中的
+条款。
+
+### 字段映射
+
+| 源字段 | JSON 字段 | 说明 |
+|---|---|---|
+| `word` | `word` / 条目键 | 至少 2 个字符；单字词语跳过 |
+| `pinyin` | `pinyin` | 去首尾空白；缺失或为空的记录跳过 |
+| `explanation` | `definitions` | 去首尾空白后作为唯一释义（单元素数组）；缺失或为空的记录跳过 |
+
+`explanation` 原文可能包含 `|` 分隔的多段文字，本仓库原样保留为一条释义，不拆分。
+源记录中的 `abbr`、`source`、`similar`、`opposite`、`usage`、`quote` 等字段不写入
+数据文件。
+
+输出结构：
+
+```json
+{
+  "meta": {
+    "source": "汉语拼音辞典",
+    "source_version": "2021",
+    "source_url": "https://github.com/mapull/chinese-dictionary",
+    "license": "MIT",
+    "license_url": "https://github.com/mapull/chinese-dictionary/blob/master/LICENSE",
+    "generated_at": "YYYY-MM-DDTHH:MM:SSZ"
+  },
+  "entries": {
+    "动脉": {
+      "word": "动脉",
+      "pinyin": "dòng mài",
+      "definitions": ["..."]
+    }
+  }
+}
+```
+
+### 重新生成
+
+1. 获取固定版本的 `mapull/chinese-dictionary` 本地副本，保留 `word/word.json`。
+
+2. 运行构建脚本（使用项目环境，避免 `uv sync` 改动）：
+
+   ```powershell
+   uv run --no-sync python scripts/build_word_dictionary_data.py `
+     --input "C:\path\to\chinese-dictionary\word\word.json" `
+     --output src/mobian/data/word_dictionary.json.gz `
+     --source-version "2021" `
+     --source-url "https://github.com/mapull/chinese-dictionary"
+   ```
+
+3. 运行转换测试：
+
+   ```powershell
+   uv run --no-sync pytest tests/scripts/test_build_word_dictionary_data.py -q
+   ```
+
+升级数据版本时，必须同时更新本 README 中的版本、来源 URL、生成命令和
+`meta.source_version`，然后重新生成并提交 `word_dictionary.json.gz`。原始
+`word.json` 不提交到仓库，只提交精简压缩后的数据文件。
