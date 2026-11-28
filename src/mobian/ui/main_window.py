@@ -416,7 +416,7 @@ class MainWindow(QMainWindow):
             del self._group_workers[index]
 
     def _refresh_word(self) -> None:
-        if self._query_mode != RecognitionMode.MULTI:
+        if self.mode_single.isChecked() or self._query_mode != RecognitionMode.MULTI:
             self._word_generation += 1
             self._cancel_word_worker()
             self.result_panel.clear_word()

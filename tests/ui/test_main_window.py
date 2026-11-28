@@ -324,6 +324,7 @@ def show_multi_groups(window, groups):
     class Worker:
         pass
 
+    window.mode_multi.setChecked(True)
     worker = Worker()
     window._recognition_worker = worker
     window._query_mode = RecognitionMode.MULTI
@@ -2082,6 +2083,89 @@ def test_switching_to_single_hides_existing_word_card(qtbot):
 
     assert window.result_panel.word_card.isHidden()
     assert window._word_worker is None
+
+
+def test_single_mode_prevents_word_lookup_after_group_selection(qtbot):
+    dictionary = FakeWordDictionary({"动脉": make_word_entry("动脉")})
+    window = MainWindow(
+        FakeSettings(),
+        FakeGroupService(),
+        FakeNotebook(),
+        word_dictionary=dictionary,
+    )
+    qtbot.addWidget(window)
+    window.show()
+    window.mode_multi.setChecked(True)
+    show_multi_groups(
+        window,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"),
+                (Candidate("动", 1.0), Candidate("同", 0.9)),
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"two"), (Candidate("脉", 1.0),)
+            ),
+        ],
+    )
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "动脉",
+        timeout=2000,
+    )
+    assert dictionary.calls == ["动脉"]
+
+    window.mode_single.setChecked(True)
+    assert window.result_panel.word_card.isHidden()
+
+    window.candidate_panel.group_widgets[0].candidate_buttons[1].click()
+
+    assert window.result_panel.word_card.isHidden()
+    assert window._word_worker is None
+    assert dictionary.calls == ["动脉"]
+
+    group = window.candidate_panel.group_widgets[1]
+    group.manual_input.setText("丁")
+    group.manual_button.click()
+
+    assert window.result_panel.word_card.isHidden()
+    assert window._word_worker is None
+    assert dictionary.calls == ["动脉"]
+
+
+def test_single_mode_keeps_word_card_hidden_when_groups_arrive(qtbot):
+    dictionary = FakeWordDictionary({"动脉": make_word_entry("动脉")})
+    window = MainWindow(
+        FakeSettings(),
+        FakeGroupService(),
+        FakeNotebook(),
+        word_dictionary=dictionary,
+    )
+    qtbot.addWidget(window)
+    window.show()
+    window.mode_multi.setChecked(True)
+    window._query_mode = RecognitionMode.MULTI
+    pending = GroupRecognitionWorker(FakeLookup(), RecognitionMode.MULTI, b"png")
+    window._recognition_worker = pending
+    window.mode_single.setChecked(True)
+
+    window._on_groups_ready(
+        pending,
+        window._query_token,
+        [
+            GroupCandidates(
+                RecognitionGroup((), b"one"), (Candidate("动", 1.0),)
+            ),
+            GroupCandidates(
+                RecognitionGroup((), b"two"), (Candidate("脉", 1.0),)
+            ),
+        ],
+    )
+
+    assert window._current_chars == ["动", "脉"]
+    assert window.result_panel.word_card.isHidden()
+    assert window._word_worker is None
+    qtbot.wait(100)
+    assert dictionary.calls == []
 
 
 def test_changing_group_recomposes_word_and_ignores_stale_result(qtbot):
