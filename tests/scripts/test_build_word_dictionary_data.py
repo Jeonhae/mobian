@@ -8,7 +8,7 @@ from scripts.build_word_dictionary_data import LOGGER, build, main
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 REAL_DATA = PROJECT_ROOT / "src" / "mobian" / "data" / "word_dictionary.json.gz"
-ENTRY_COUNT = 304142
+ENTRY_COUNT = 304130
 FIXED_GENERATED_AT = "2021-01-01T00:00:00Z"
 
 
@@ -36,7 +36,7 @@ def test_build_writes_valid_words_with_meta(tmp_path):
                 "pinyin": "yī fān fēng shùn",
                 "explanation": "比喻非常顺利，没有阻碍。",
             },
-            {"word": "动脉", "pinyin": "dòng mài", "explanation": "重复词条应被忽略。"},
+            {"word": "动脉", "pinyin": "dòng mài", "explanation": "重复。"},
             {"word": "一", "pinyin": "yī", "explanation": "数字。"},
             {"word": "空释义", "pinyin": "kōng shì yì", "explanation": "   "},
             {"word": "空拼音", "pinyin": "  ", "explanation": "没有拼音。"},
@@ -57,7 +57,7 @@ def test_build_writes_valid_words_with_meta(tmp_path):
     assert count == 2
     assert len(entries) == count
     assert set(entries) == {"动脉", "一帆风顺"}
-    # 重复词条保留第一次出现的记录，保证构建结果确定。
+    # 重复词条优先保留较长的释义；长度相同时保留第一条。
     assert entries["动脉"] == {
         "word": "动脉",
         "pinyin": "dòng mài",
@@ -76,19 +76,19 @@ def test_build_writes_valid_words_with_meta(tmp_path):
     assert payload["meta"]["generated_at"]
 
 
-def test_build_normalizes_punctuation_keys_and_keeps_display_word(tmp_path, caplog):
+def test_build_normalizes_punctuation_keys_and_prefers_exact_word(tmp_path, caplog):
     source = make_source(
         tmp_path / "word.json",
         [
             {
                 "word": "一不做，二不休",
                 "pinyin": "yī bù zuò，èr bù xiū",
-                "explanation": "要么不做，要么做到底。",
+                "explanation": "带标点的释义即使更长也不是无标点原词。",
             },
             {
                 "word": "一不做二不休",
                 "pinyin": "yī bù zuò èr bù xiū",
-                "explanation": "规范化后与上一条冲突，应保留第一条。",
+                "explanation": "短。",
             },
             {"word": " 空格词 ", "pinyin": "kōng gé cí", "explanation": "去首尾空白。"},
         ],
@@ -101,13 +101,94 @@ def test_build_normalizes_punctuation_keys_and_keeps_display_word(tmp_path, capl
     entries = read_payload(output)["entries"]
     assert count == 2
     assert set(entries) == {"一不做二不休", "空格词"}
+    # 无标点原词优先于带标点、释义更长的记录。
     assert entries["一不做二不休"] == {
-        "word": "一不做，二不休",
-        "pinyin": "yī bù zuò，èr bù xiū",
-        "definitions": ["要么不做，要么做到底。"],
+        "word": "一不做二不休",
+        "pinyin": "yī bù zuò èr bù xiū",
+        "definitions": ["短。"],
     }
     assert entries["空格词"]["word"] == "空格词"
-    assert "ignored 1 duplicate/normalized-collision words" in caplog.text
+    assert "resolved 1 collision(s)" in caplog.text
+
+
+def test_build_skips_short_normalized_keys(tmp_path, caplog):
+    source = make_source(
+        tmp_path / "word.json",
+        [
+            {"word": "朱]", "pinyin": "zhū", "explanation": "损坏词条。"},
+            {"word": "大]", "pinyin": "dà", "explanation": "损坏词条。"},
+            {"word": "动脉", "pinyin": "dòng mài", "explanation": "血液流通的血管。"},
+        ],
+    )
+    output = tmp_path / "word_dictionary.json.gz"
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER.name):
+        count = build(source, output, "2021")
+
+    entries = read_payload(output)["entries"]
+    assert count == 1
+    assert set(entries) == {"动脉"}
+    assert "short-normalized-key=2" in caplog.text
+
+
+def test_build_excludes_ellipsis_patterns(tmp_path, caplog):
+    source = make_source(
+        tmp_path / "word.json",
+        [
+            {"word": "东…西…", "pinyin": "dōng xī", "explanation": "很长的重复格式释义。"},
+            {"word": "东西", "pinyin": "dōng xi", "explanation": "短。"},
+            {"word": "南…北…", "pinyin": "nán běi", "explanation": "只有格式词。"},
+        ],
+    )
+    output = tmp_path / "word_dictionary.json.gz"
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER.name):
+        count = build(source, output, "2021")
+
+    entries = read_payload(output)["entries"]
+    assert count == 1
+    assert set(entries) == {"东西"}
+    assert entries["东西"] == {
+        "word": "东西",
+        "pinyin": "dōng xi",
+        "definitions": ["短。"],
+    }
+    assert "ellipsis-pattern=2" in caplog.text
+
+
+def test_build_prefers_longest_explanation_for_non_exact_collisions(tmp_path):
+    source = make_source(
+        tmp_path / "word.json",
+        [
+            {"word": "一不做，二不休", "pinyin": "a", "explanation": "短。"},
+            {"word": "一不做。二不休", "pinyin": "b", "explanation": "更长的释义内容。"},
+        ],
+    )
+    output = tmp_path / "word_dictionary.json.gz"
+
+    build(source, output, "2021")
+
+    entries = read_payload(output)["entries"]
+    assert set(entries) == {"一不做二不休"}
+    assert entries["一不做二不休"]["word"] == "一不做。二不休"
+    assert entries["一不做二不休"]["definitions"] == ["更长的释义内容。"]
+
+
+def test_build_collision_tie_keeps_source_order(tmp_path):
+    source = make_source(
+        tmp_path / "word.json",
+        [
+            {"word": "一不做，二不休", "pinyin": "a", "explanation": "同长甲。"},
+            {"word": "一不做。二不休", "pinyin": "b", "explanation": "同长乙。"},
+        ],
+    )
+    output = tmp_path / "word_dictionary.json.gz"
+
+    build(source, output, "2021")
+
+    entry = read_payload(output)["entries"]["一不做二不休"]
+    assert entry["word"] == "一不做，二不休"
+    assert entry["definitions"] == ["同长甲。"]
 
 
 def test_build_is_deterministic_for_duplicates(tmp_path):
@@ -225,6 +306,10 @@ def test_real_data_matches_documented_coverage():
     assert entries["一帆风顺"]["definitions"]
     assert entries["一不做二不休"]["word"] == "一不做，二不休"
     assert entries["一不做二不休"]["definitions"]
-    assert all(key for key in entries)
+    for word in ("东西", "一半", "一再", "一二", "三五", "七八", "左倾机会主义"):
+        assert entries[word]["word"] == word
+        assert entries[word]["definitions"]
+    assert all(len(key) >= 2 for key in entries)
     assert all(normalize_word_key(key) == key for key in entries)
+    assert all("\u2026" not in entry["word"] for entry in entries.values())
     assert all(len(entry["word"]) >= 2 for entry in entries.values())

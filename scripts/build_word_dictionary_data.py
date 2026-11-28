@@ -6,6 +6,7 @@ import gzip
 import json
 import logging
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -16,6 +17,7 @@ LOGGER = logging.getLogger("mobian.build_word_dictionary")
 SOURCE_NAME = "汉语拼音辞典"
 LICENSE = "MIT"
 LICENSE_URL = "https://github.com/mapull/chinese-dictionary/blob/master/LICENSE"
+ELLIPSIS = "\u2026"
 
 EntryMap = dict[str, dict[str, object]]
 
@@ -24,15 +26,34 @@ class WordDictionaryBuildError(RuntimeError):
     pass
 
 
+@dataclass(frozen=True)
+class _Candidate:
+    key: str
+    word: str
+    pinyin: str
+    explanation: str
+    order: int
+
+    @property
+    def rank(self) -> tuple[int, int, int]:
+        # 优先无标点的原词，其次释义更长的记录，最后按源文件顺序。
+        return (
+            1 if self.word == self.key else 0,
+            len(self.explanation),
+            -self.order,
+        )
+
+
 def _collect_entries(records: list[object], path: Path) -> EntryMap:
-    entries: EntryMap = {}
+    candidates: dict[str, _Candidate] = {}
     non_object = 0
     short_word = 0
     missing_pinyin = 0
     missing_explanation = 0
-    empty_key = 0
+    short_key = 0
+    ellipsis_pattern = 0
     collisions = 0
-    for record in records:
+    for order, record in enumerate(records):
         if not isinstance(record, dict):
             non_object += 1
             continue
@@ -40,6 +61,10 @@ def _collect_entries(records: list[object], path: Path) -> EntryMap:
         word = raw_word.strip() if isinstance(raw_word, str) else raw_word
         if not isinstance(word, str) or len(word) < 2:
             short_word += 1
+            continue
+        if ELLIPSIS in word:
+            # “东…西…”这类重复格式无法由字组拼出，且规范化后会覆盖真实词。
+            ellipsis_pattern += 1
             continue
         pinyin = record.get("pinyin")
         if not isinstance(pinyin, str) or not pinyin.strip():
@@ -50,37 +75,56 @@ def _collect_entries(records: list[object], path: Path) -> EntryMap:
             missing_explanation += 1
             continue
         key = normalize_word_key(word)
-        if not key:
-            empty_key += 1
+        if len(key) < 2:
+            short_key += 1
             continue
-        if key in entries:
-            # 规范化后同一个键可能对应多个源词（如全角标点差异）。保留源文件
-            # 顺序中的第一条记录，保证冲突处理结果确定。
-            collisions += 1
+        candidate = _Candidate(
+            key=key,
+            word=word,
+            pinyin=pinyin.strip(),
+            explanation=explanation.strip(),
+            order=order,
+        )
+        existing = candidates.get(key)
+        if existing is None:
+            candidates[key] = candidate
             continue
-        entries[key] = {
-            "word": word,
-            "pinyin": pinyin.strip(),
-            "definitions": [explanation.strip()],
-        }
-    skipped = non_object + short_word + missing_pinyin + missing_explanation + empty_key
+        collisions += 1
+        if candidate.rank > existing.rank:
+            candidates[key] = candidate
+    skipped = (
+        non_object
+        + short_word
+        + missing_pinyin
+        + missing_explanation
+        + short_key
+        + ellipsis_pattern
+    )
     if skipped or collisions:
         LOGGER.warning(
             "%s: kept %d entries, skipped %d records "
             "(non-object=%d, word-too-short=%d, missing-pinyin=%d, "
-            "missing-explanation=%d, empty-normalized-key=%d), "
-            "ignored %d duplicate/normalized-collision words",
+            "missing-explanation=%d, short-normalized-key=%d, "
+            "ellipsis-pattern=%d), resolved %d collision(s)",
             path.name,
-            len(entries),
+            len(candidates),
             skipped,
             non_object,
             short_word,
             missing_pinyin,
             missing_explanation,
-            empty_key,
+            short_key,
+            ellipsis_pattern,
             collisions,
         )
-    return entries
+    return {
+        key: {
+            "word": candidate.word,
+            "pinyin": candidate.pinyin,
+            "definitions": [candidate.explanation],
+        }
+        for key, candidate in candidates.items()
+    }
 
 
 def _build_payload(
