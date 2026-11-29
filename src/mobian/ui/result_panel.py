@@ -441,8 +441,6 @@ class DefinitionView(QPlainTextEdit):
 
 
 class WordResultCard(QGroupBox):
-    HIDDEN_FIELD_NAMES = ("拼音", "释义", "来源")
-
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("词语结果", parent)
         self.favorite_button: QToolButton | None = None
@@ -453,22 +451,24 @@ class WordResultCard(QGroupBox):
         self.pinyin_label = QLabel()
         self.definition_label = DefinitionView()
         self.source_label = QLabel()
-        for label in (self.word_label, self.pinyin_label, self.source_label):
-            label.setWordWrap(True)
-        values: tuple[tuple[str, QWidget], ...] = (
-            ("词语", self.word_label),
-            ("拼音", self.pinyin_label),
-            ("释义", self.definition_label),
-            ("来源", self.source_label),
-        )
         layout = _make_card_layout(self)
-        for name, value in values:
+        for name, value in self._field_rows():
+            if isinstance(value, QLabel):
+                value.setWordWrap(True)
             label = QLabel(name)
             label.setWordWrap(True)
             self.field_labels[name] = label
             layout.addWidget(label)
             layout.addWidget(value)
         self._refresh()
+
+    def _field_rows(self) -> tuple[tuple[str, QLabel | DefinitionView], ...]:
+        return (
+            ("词语", self.word_label),
+            ("拼音", self.pinyin_label),
+            ("释义", self.definition_label),
+            ("来源", self.source_label),
+        )
 
     def set_status(self, status: WordStatus) -> None:
         if status is WordStatus.READY:
@@ -502,21 +502,18 @@ class WordResultCard(QGroupBox):
                 entry.source, entry.source_version, entry.source_license
             )
             self.source_label.setText(source)
-            for name in self.HIDDEN_FIELD_NAMES:
-                self.field_labels[name].show()
-            self.pinyin_label.show()
-            self.definition_label.show()
-            self.source_label.setVisible(bool(source))
+            for name, value in self._field_rows():
+                visible = bool(source) if name == "来源" else True
+                self.field_labels[name].setVisible(visible)
+                value.setVisible(visible)
             return
         self.word_label.setText(_word_status_text(self._status))
-        self.pinyin_label.clear()
-        self.definition_label.clear()
-        self.source_label.clear()
-        for name in self.HIDDEN_FIELD_NAMES:
+        for name, value in self._field_rows():
+            if name == "词语":
+                continue
+            value.clear()
             self.field_labels[name].hide()
-        self.pinyin_label.hide()
-        self.definition_label.hide()
-        self.source_label.hide()
+            value.hide()
 
 
 class ResultPanel(QWidget):

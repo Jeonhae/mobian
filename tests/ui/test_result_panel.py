@@ -1147,6 +1147,44 @@ def test_word_card_ready_shows_labeled_values(qtbot):
     assert not card.source_label.isHidden()
 
 
+def test_word_card_rows_place_label_before_value(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    card = panel.word_card
+    layout = card.layout()
+    assert layout is not None
+    rows = (
+        ("词语", card.word_label),
+        ("拼音", card.pinyin_label),
+        ("释义", card.definition_label),
+        ("来源", card.source_label),
+    )
+    positions = []
+    for name, value in rows:
+        label = card.field_labels[name]
+        label_index = layout.indexOf(label)
+        value_index = layout.indexOf(value)
+        assert label_index >= 0
+        assert value_index == label_index + 1
+        positions.extend((label_index, value_index))
+    assert positions == sorted(positions)
+
+
+def test_word_card_ready_without_source_hides_whole_source_row(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(WordEntry("动脉", "dòng mài", ("血管。",), "", "", ""))
+    card = panel.word_card
+    assert card.source_label.text() == ""
+    assert card.source_label.isHidden()
+    assert card.field_labels["来源"].isHidden()
+    assert not card.field_labels["词语"].isHidden()
+    assert not card.field_labels["拼音"].isHidden()
+    assert not card.field_labels["释义"].isHidden()
+    assert not card.pinyin_label.isHidden()
+    assert not card.definition_label.isHidden()
+
+
 def test_word_card_source_value_has_no_duplicate_label_prefix(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
