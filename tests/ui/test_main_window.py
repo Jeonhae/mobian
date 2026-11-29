@@ -1037,7 +1037,7 @@ def test_recognition_failure_keeps_candidate_panel_visible_and_failed(
 def test_recognition_failure_with_empty_message_uses_default_placeholder(
     qtbot, monkeypatch
 ):
-    capture_warnings(monkeypatch)
+    warnings = capture_warnings(monkeypatch)
 
     class EmptyMessageLookup(FakeLookup):
         def recognize_local(self, strokes=None):
@@ -1054,6 +1054,12 @@ def test_recognition_failure_with_empty_message_uses_default_placeholder(
         window.candidate_panel.placeholder_text
         == "识别失败，请重写或改用其他模式"
     )
+    assert (
+        window.statusBar().currentMessage()
+        == "识别失败，请重写或改用其他模式"
+    )
+    assert warnings and warnings[0][1] == "识别失败"
+    assert warnings[0][2] == "识别失败，请重写或改用其他模式"
 
 
 def test_clear_keeps_candidate_panel_visible_and_idle(qtbot):

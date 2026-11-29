@@ -30,7 +30,11 @@ from mobian.services.lookup_service import (
     TooManySegmentsError,
 )
 from mobian.services.notebook_service import NotebookService
-from mobian.ui.candidate_panel import CandidatePanel, CandidatePanelState
+from mobian.ui.candidate_panel import (
+    FAILED_PLACEHOLDER,
+    CandidatePanel,
+    CandidatePanelState,
+)
 from mobian.ui.canvas import Canvas
 from mobian.ui.notebook_view import NotebookView
 from mobian.ui.result_panel import (
@@ -482,6 +486,7 @@ class MainWindow(QMainWindow):
         self._recognition_worker = None
         self.query_button.setEnabled(True)
         message = getattr(error, "message", str(error))
+        display_message = message or FAILED_PLACEHOLDER
         self.candidate_panel.set_state(
             CandidatePanelState.FAILED, message or None
         )
@@ -498,14 +503,14 @@ class MainWindow(QMainWindow):
             isinstance(error, LocalMultiRecognitionError)
             and self._query_mode == RecognitionMode.MULTI
         ):
-            self.statusBar().showMessage(error.message)
+            self.statusBar().showMessage(display_message)
             return
         if isinstance(error, TooManySegmentsError):
-            self.statusBar().showMessage(error.message)
-            self._show_failure("切分过碎", error)
+            self.statusBar().showMessage(display_message)
+            self._show_failure("切分过碎", error, display_message)
             return
-        self.statusBar().showMessage(message)
-        self._show_failure("识别失败", error)
+        self.statusBar().showMessage(display_message)
+        self._show_failure("识别失败", error, display_message)
 
     def _group_label(self, index: int) -> str:
         if self._query_mode == RecognitionMode.MULTI:
@@ -595,8 +600,11 @@ class MainWindow(QMainWindow):
                 continue
         return favorite_chars, None
 
-    def _show_failure(self, title: str, error: Any) -> None:
-        QMessageBox.warning(self, title, getattr(error, "message", str(error)))
+    def _show_failure(
+        self, title: str, error: Any, message: str | None = None
+    ) -> None:
+        text = message if message else str(getattr(error, "message", str(error)))
+        QMessageBox.warning(self, title, text)
 
     def _on_favorite(self, index: int, row: dict[str, str]) -> None:
         try:
