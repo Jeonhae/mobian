@@ -145,11 +145,20 @@ class MainWindow(QMainWindow):
     def _on_mode_toggled(self, checked: bool) -> None:
         if not checked:
             return
+        mode = (
+            RecognitionMode.MULTI
+            if self.mode_multi.isChecked()
+            else RecognitionMode.SINGLE
+        )
         self._cancel_workers()
         self.candidate_panel.clear()
-        self.candidate_panel.set_busy(False)
         self.query_button.setEnabled(True)
+        self.result_panel.set_group_states([], mode)
         self.result_panel.clear_word()
+        self._query_mode = mode
+        self._query_png = None
+        self._query_strokes = None
+        self.statusBar().showMessage("准备就绪")
 
     def _cancel_workers(self) -> None:
         self._query_token += 1
@@ -176,13 +185,13 @@ class MainWindow(QMainWindow):
         self._cancel_workers()
         self.canvas.clear()
         self.candidate_panel.clear()
-        self.candidate_panel.set_busy(False)
         self.result_panel.set_group_states([], RecognitionMode.SINGLE)
         self.result_panel.clear_word()
         self._query_mode = RecognitionMode.SINGLE
         self._query_png = None
         self._query_strokes = None
         self.query_button.setEnabled(True)
+        self.statusBar().showMessage("准备就绪")
 
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self.settings_service, self)
@@ -473,7 +482,9 @@ class MainWindow(QMainWindow):
         self._recognition_worker = None
         self.query_button.setEnabled(True)
         message = getattr(error, "message", str(error))
-        self.candidate_panel.set_state(CandidatePanelState.FAILED, message)
+        self.candidate_panel.set_state(
+            CandidatePanelState.FAILED, message or None
+        )
         self._group_generations = []
         self._group_candidate_warnings = []
         self._group_recognition_warnings = []

@@ -1034,6 +1034,28 @@ def test_recognition_failure_keeps_candidate_panel_visible_and_failed(
     assert window.candidate_panel.manual_inputs == []
 
 
+def test_recognition_failure_with_empty_message_uses_default_placeholder(
+    qtbot, monkeypatch
+):
+    capture_warnings(monkeypatch)
+
+    class EmptyMessageLookup(FakeLookup):
+        def recognize_local(self, strokes=None):
+            raise UserFacingError("")
+
+    window = make_window(qtbot, EmptyMessageLookup())
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
+
+    assert window.candidate_panel.isVisible()
+    assert window.candidate_panel.state is CandidatePanelState.FAILED
+    assert (
+        window.candidate_panel.placeholder_text
+        == "识别失败，请重写或改用其他模式"
+    )
+
+
 def test_clear_keeps_candidate_panel_visible_and_idle(qtbot):
     window = make_window(qtbot, FakeGroupService())
     draw_stroke(qtbot, window.canvas)
@@ -1047,6 +1069,7 @@ def test_clear_keeps_candidate_panel_visible_and_idle(qtbot):
     assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert window.candidate_panel.placeholder_text == "书写后显示本地候选"
     assert window.candidate_panel.group_count == 0
+    assert window.statusBar().currentMessage() == "准备就绪"
 
 
 def test_mode_switch_cancels_gated_recognition_and_ignores_stale_groups(qtbot):
@@ -1097,6 +1120,26 @@ def test_mode_switch_clears_single_candidates(qtbot):
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert window.candidate_panel.group_count == 0
+    assert window.statusBar().currentMessage() == "准备就绪"
+
+
+def test_mode_switch_clears_result_cards_and_word(qtbot):
+    dictionary = FakeWordDictionary({"动脉": make_word_entry("动脉")})
+    window = make_window(qtbot, FakeLookup(), word_dictionary=dictionary)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    assert window.result_panel._items
+
+    window.mode_multi.setChecked(True)
+
+    assert window.result_panel._items == []
+    assert window.result_panel._cards == []
+    assert window.result_panel._states == []
+    assert window.result_panel.word_card.isHidden()
+    assert window.statusBar().currentMessage() == "准备就绪"
 
 
 def test_empty_group_manual_submit_uses_group_source(qtbot):
@@ -2241,47 +2284,38 @@ def test_switching_to_single_hides_existing_word_card(qtbot):
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert window.candidate_panel.group_count == 0
+    assert window.result_panel._cards == []
 
 
-def test_single_mode_prevents_word_lookup_after_group_selection(qtbot):
-    dictionary = FakeWordDictionary({"动脉": make_word_entry("动脉")})
-    window = MainWindow(
-        FakeSettings(),
-        FakeGroupService(),
-        FakeNotebook(),
-        word_dictionary=dictionary,
-    )
-    qtbot.addWidget(window)
-    window.show()
-    window.mode_multi.setChecked(True)
-    show_multi_groups(
-        window,
-        [
-            GroupCandidates(
-                RecognitionGroup((), b"one"),
-                (Candidate("动", 1.0), Candidate("同", 0.9)),
-            ),
-            GroupCandidates(
-                RecognitionGroup((), b"two"), (Candidate("脉", 1.0),)
-            ),
-        ],
-    )
+def test_single_mode_candidate_and_manual_submit_do_not_lookup_word(qtbot):
+    dictionary = FakeWordDictionary({"龘": make_word_entry("龘")})
+    window = make_window(qtbot, FakeLookup(), word_dictionary=dictionary)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
     qtbot.waitUntil(
-        lambda: window.result_panel.word_card.word_label.text() == "动脉",
+        lambda: len(window.candidate_panel.candidate_buttons) == 2,
         timeout=2000,
     )
-    assert dictionary.calls == ["动脉"]
 
-    window.mode_single.setChecked(True)
-    assert window.result_panel.word_card.isHidden()
-    assert window.candidate_panel.group_count == 0
+    window.candidate_panel.candidate_buttons[1].click()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(0).confirmed_char == "龖",
+        timeout=2000,
+    )
 
-    window._on_group_selected(0, "同")
+    window.candidate_panel.manual_input.setText("甲")
+    window.candidate_panel.manual_button.click()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(0).confirmed_char == "甲",
+        timeout=2000,
+    )
+    wait_idle(qtbot, window)
 
     assert window.result_panel.word_card.isHidden()
     assert window._word_worker is None
-    assert window.candidate_panel.manual_inputs == []
-    assert dictionary.calls == ["动脉"]
+    assert dictionary.calls == []
 
 
 def test_single_mode_ignores_old_groups_and_keeps_word_card_hidden(qtbot):
