@@ -20,7 +20,6 @@ from mobian.ui.candidate_panel import (
     FAILED_PLACEHOLDER,
     IDLE_PLACEHOLDER,
     MAX_HEIGHT,
-    MIN_HEIGHT,
     RECOGNIZING_PLACEHOLDER,
     CandidatePanelState,
 )
@@ -128,7 +127,7 @@ def test_candidate_panel_lifecycle_from_startup_to_clear(
     )
     QApplication.processEvents()
     scroll_bar = window.candidate_panel._scroll.verticalScrollBar()
-    assert MIN_HEIGHT <= window.candidate_panel.sizeHint().height() <= MAX_HEIGHT
+    assert window.candidate_panel.sizeHint().height() < MAX_HEIGHT
     assert scroll_bar.maximum() == 0
 
     lookup.started.clear()
@@ -200,6 +199,18 @@ def test_mode_switch_clears_candidates_and_cancels_recognition(
 
 def test_candidate_panel_content_height_caps_and_scrolls(qtbot, tmp_path: Path):
     window = _make_window(qtbot, IdleLookupService(), tmp_path)
+    one_group = [
+        GroupCandidates(
+            RecognitionGroup((), b""),
+            (Candidate("甲", 1.0),),
+        )
+    ]
+
+    window.candidate_panel.set_groups(one_group, RecognitionMode.MULTI)
+    QApplication.processEvents()
+    one_group_height = window.candidate_panel.sizeHint().height()
+    assert window.candidate_panel._scroll.verticalScrollBar().maximum() == 0
+
     groups = [
         GroupCandidates(
             RecognitionGroup((), b""),
@@ -207,11 +218,12 @@ def test_candidate_panel_content_height_caps_and_scrolls(qtbot, tmp_path: Path):
         )
         for index in range(12)
     ]
-
     window.candidate_panel.set_groups(groups, RecognitionMode.MULTI)
     QApplication.processEvents()
 
-    scroll_bar = window.candidate_panel._scroll.verticalScrollBar()
-    assert window.candidate_panel.sizeHint().height() <= MAX_HEIGHT
-    assert window.candidate_panel._scroll.height() <= MAX_HEIGHT
+    panel = window.candidate_panel
+    scroll_bar = panel._scroll.verticalScrollBar()
+    assert panel.sizeHint().height() > one_group_height
+    assert panel.sizeHint().height() == MAX_HEIGHT
+    assert panel._scroll.height() == panel._max_content_height()
     assert scroll_bar.maximum() > 0

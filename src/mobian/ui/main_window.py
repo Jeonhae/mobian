@@ -507,10 +507,10 @@ class MainWindow(QMainWindow):
             return
         if isinstance(error, TooManySegmentsError):
             self.statusBar().showMessage(display_message)
-            self._show_failure("切分过碎", error, display_message)
+            self._show_failure("切分过碎", display_message)
             return
         self.statusBar().showMessage(display_message)
-        self._show_failure("识别失败", error, display_message)
+        self._show_failure("识别失败", display_message)
 
     def _group_label(self, index: int) -> str:
         if self._query_mode == RecognitionMode.MULTI:
@@ -600,11 +600,8 @@ class MainWindow(QMainWindow):
                 continue
         return favorite_chars, None
 
-    def _show_failure(
-        self, title: str, error: Any, message: str | None = None
-    ) -> None:
-        text = message if message else str(getattr(error, "message", str(error)))
-        QMessageBox.warning(self, title, text)
+    def _show_failure(self, title: str, message: str) -> None:
+        QMessageBox.warning(self, title, message)
 
     def _on_favorite(self, index: int, row: dict[str, str]) -> None:
         try:
