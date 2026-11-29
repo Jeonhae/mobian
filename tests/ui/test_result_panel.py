@@ -1451,5 +1451,3 @@ def test_placeholder_card_shares_layout_metrics_with_result_card(qtbot):
     assert isinstance(placeholder, PlaceholderCard)
     assert placeholder.layout().contentsMargins() == result.layout().contentsMargins()
     assert placeholder.layout().spacing() == result.layout().spacing() == 8
-
-
