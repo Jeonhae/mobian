@@ -2,9 +2,8 @@ from dataclasses import dataclass
 from enum import Enum
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPalette, QResizeEvent, QShowEvent
+from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
-    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -386,60 +385,6 @@ def _field_text(field: QLineEdit | QPlainTextEdit) -> str:
     return field.text() if isinstance(field, QLineEdit) else field.toPlainText()
 
 
-class DefinitionView(QPlainTextEdit):
-    """Read-only, height-capped view for word definitions.
-
-    Long definitions scroll internally instead of stretching the word card and
-    starving the group result scroll area below it.
-    """
-
-    MAX_HEIGHT = 180
-
-    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
-        super().__init__(text, parent)
-        self.setReadOnly(True)
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setCursorWidth(0)
-        self.setAutoFillBackground(False)
-        palette = self.palette()
-        palette.setColor(QPalette.ColorRole.Base, Qt.GlobalColor.transparent)
-        self.setPalette(palette)
-        viewport_palette = self.viewport().palette()
-        viewport_palette.setColor(QPalette.ColorRole.Base, Qt.GlobalColor.transparent)
-        self.viewport().setPalette(viewport_palette)
-        self.document().setDocumentMargin(0)
-        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.setTabChangesFocus(True)
-        self._line_height = self.fontMetrics().lineSpacing()
-        self._min_height = self._line_height
-        self.textChanged.connect(self._fit_height)
-        self._fit_height()
-
-    def _fit_height(self) -> None:
-        line_count = int(self.document().size().height())
-        content_height = line_count * self._line_height
-        target = min(self.MAX_HEIGHT, max(self._min_height, content_height))
-        if self.minimumHeight() != target or self.maximumHeight() != target:
-            self.setFixedHeight(target)
-
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        if hasattr(self, "_line_height"):
-            self._fit_height()
-
-    def showEvent(self, event: QShowEvent) -> None:
-        super().showEvent(event)
-        self._fit_height()
-
-    def text(self) -> str:
-        return self.toPlainText()
-
-    def setText(self, text: str) -> None:
-        self.setPlainText(text)
-
-
 class WordResultCard(QGroupBox):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("词语结果", parent)
@@ -449,7 +394,13 @@ class WordResultCard(QGroupBox):
         self.field_labels: dict[str, QLabel] = {}
         self.word_label = QLabel()
         self.pinyin_label = QLabel()
-        self.definition_label = DefinitionView()
+        self.definition_label = QLabel()
+        self.definition_label.setWordWrap(True)
+        self.definition_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        self.definition_label.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.source_label = QLabel()
         layout = _make_card_layout(self)
         for name, value in self._field_rows():
@@ -462,7 +413,7 @@ class WordResultCard(QGroupBox):
             layout.addWidget(value)
         self._refresh()
 
-    def _field_rows(self) -> tuple[tuple[str, QLabel | DefinitionView], ...]:
+    def _field_rows(self) -> tuple[tuple[str, QLabel], ...]:
         return (
             ("词语", self.word_label),
             ("拼音", self.pinyin_label),

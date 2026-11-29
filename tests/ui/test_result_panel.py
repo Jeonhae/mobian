@@ -2,7 +2,6 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
-    QFrame,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
@@ -21,7 +20,6 @@ from mobian.services.lookup_service import (
     LookupItem,
 )
 from mobian.ui.result_panel import (
-    DefinitionView,
     FieldEditor,
     GroupResultView,
     GroupStatus,
@@ -1290,7 +1288,33 @@ def test_word_card_non_ready_shows_only_word_status_row(qtbot, status, text):
     assert card.source_label.text() == ""
 
 
-def test_long_word_definition_does_not_starve_group_cards(qtbot):
+def test_word_definition_is_wrapped_selectable_label(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(
+        WordEntry(
+            "动脉",
+            "dòng mài",
+            ("血管。", "比喻重要的交通干线。"),
+            "汉语拼音辞典",
+            "2021",
+            "MIT",
+        )
+    )
+
+    label = panel.word_card.definition_label
+    assert isinstance(label, QLabel)
+    assert label.wordWrap() is True
+    flags = label.textInteractionFlags()
+    assert flags & Qt.TextInteractionFlag.TextSelectableByMouse
+    assert flags & Qt.TextInteractionFlag.TextSelectableByKeyboard
+    assert label.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    assert label.text() == "血管。；比喻重要的交通干线。"
+    assert not hasattr(label, "verticalScrollBar")
+    assert label.findChildren(QScrollArea) == []
+
+
+def test_long_word_definition_expands_card_and_uses_outer_scroll(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     long_definition = "很长的词语释义；" * 400
@@ -1308,11 +1332,13 @@ def test_long_word_definition_does_not_starve_group_cards(qtbot):
     qtbot.wait(100)
 
     card = panel.word_card
-    assert card.definition_label.maximumHeight() <= 200
-    assert card.definition_label.verticalScrollBar().maximum() > 0
-    assert panel._scroll.height() >= 150
-    assert panel._scroll.viewport().height() >= 100
-    assert panel._cards[0].isVisible()
+    label = card.definition_label
+    assert isinstance(label, QLabel)
+    assert label.height() > 200
+    assert card.height() >= label.height()
+    assert panel._scroll.verticalScrollBar().maximum() > 0
+    assert panel._container.findChildren(QScrollArea) == []
+    assert label.findChildren(QScrollArea) == []
 
 
 def test_word_and_result_cards_share_layout_metrics_and_palette(qtbot):
@@ -1360,26 +1386,3 @@ def test_placeholder_card_shares_layout_metrics_with_result_card(qtbot):
     assert placeholder.layout().spacing() == result.layout().spacing() == 8
 
 
-def test_definition_view_is_read_only_frameless_and_transparent(qtbot):
-    view = DefinitionView("很长的释义")
-    qtbot.addWidget(view)
-
-    assert view.isReadOnly()
-    assert view.frameShape() == QFrame.Shape.NoFrame
-    assert view.focusPolicy() != Qt.FocusPolicy.NoFocus
-    assert view.cursorWidth() == 0
-    assert view.palette().color(QPalette.ColorRole.Base).alpha() == 0
-    assert view.viewport().palette().color(QPalette.ColorRole.Base).alpha() == 0
-    assert view.document().documentMargin() == 0
-    assert view.height() == view.fontMetrics().lineSpacing()
-
-
-def test_definition_view_caps_height_and_scrolls_for_long_text(qtbot):
-    view = DefinitionView("\n".join(["释义"] * 100))
-    qtbot.addWidget(view)
-    view.resize(200, view.height())
-    view.show()
-    qtbot.wait(20)
-
-    assert view.height() == DefinitionView.MAX_HEIGHT
-    assert view.verticalScrollBar().maximum() > 0
