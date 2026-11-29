@@ -1020,7 +1020,9 @@ def test_word_card_is_above_group_cards_and_read_only(qtbot):
     assert panel.word_card.pinyin_label.text() == "dòng mài"
     assert "比喻重要的交通干线。" in panel.word_card.definition_label.text()
     assert panel.word_card.favorite_button is None
-    assert panel._layout.indexOf(panel.word_card) < panel._layout.indexOf(panel._scroll)
+    assert panel._layout.indexOf(panel._scroll) == 0
+    assert panel._content_layout.indexOf(panel.word_card) == 0
+    assert panel._content_layout.indexOf(panel._cards_layout) == 1
 
 
 def test_word_card_states(qtbot):
@@ -1042,6 +1044,64 @@ def test_word_card_is_initially_hidden(qtbot):
     assert panel.word_card.isHidden()
     assert panel.word_card.title() == "词语结果"
     assert panel.word_card.text() == "等待组字"
+
+
+def test_word_card_is_inside_scroll_container_above_group_cards(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(
+        WordEntry("动脉", "dòng mài", ("血管。",), "汉语拼音辞典", "2021", "MIT")
+    )
+    panel.set_group_states(
+        [GroupResultView(0, GroupStatus.PENDING)],
+        RecognitionMode.SINGLE,
+    )
+
+    assert panel._scroll.widget() is panel._container
+    assert panel._container.layout() is panel._content_layout
+    assert panel.word_card.parentWidget() is panel._container
+    assert panel._content_layout.itemAt(0).widget() is panel.word_card
+    assert panel._content_layout.itemAt(1).layout() is panel._cards_layout
+    assert panel._content_layout.itemAt(2).spacerItem() is not None
+    assert panel._layout.itemAt(0).widget() is panel._scroll
+    assert panel._layout.count() == 1
+    assert panel.word_card not in panel._cards
+    assert panel._cards_layout.count() == 1
+    assert panel._cards_layout.itemAt(0).widget() is panel._cards[0]
+
+
+def test_hidden_word_card_leaves_no_gap_above_group_cards(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [GroupResultView(0, GroupStatus.READY, make_item("甲"))],
+        RecognitionMode.SINGLE,
+    )
+
+    panel.resize(600, 500)
+    panel.show()
+    qtbot.wait(50)
+
+    assert panel.word_card.isHidden()
+    assert (
+        panel._cards[0].geometry().top()
+        == panel._content_layout.contentsMargins().top()
+    )
+
+
+def test_scroll_container_has_no_nested_scroll_area(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(
+        WordEntry("动脉", "dòng mài", ("血管。",), "汉语拼音辞典", "2021", "MIT")
+    )
+    panel.set_group_states(
+        [GroupResultView(0, GroupStatus.READY, make_item("动"))],
+        RecognitionMode.SINGLE,
+    )
+
+    assert panel._container.findChild(QScrollArea) is None
+    assert panel._container.findChildren(QScrollArea) == []
 
 
 def test_clear_word_hides_card_and_resets_content(qtbot):
