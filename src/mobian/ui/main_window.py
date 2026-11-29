@@ -30,7 +30,7 @@ from mobian.services.lookup_service import (
     TooManySegmentsError,
 )
 from mobian.services.notebook_service import NotebookService
-from mobian.ui.candidate_panel import CandidatePanel
+from mobian.ui.candidate_panel import CandidatePanel, CandidatePanelState
 from mobian.ui.canvas import Canvas
 from mobian.ui.notebook_view import NotebookView
 from mobian.ui.result_panel import (
@@ -101,7 +101,6 @@ class MainWindow(QMainWindow):
         self.candidate_panel = CandidatePanel()
         self.candidate_panel.groupSelected.connect(self._on_group_selected)
         self.candidate_panel.manualSubmitted.connect(self._on_group_selected)
-        self.candidate_panel.setVisible(False)
 
         self.result_panel = ResultPanel()
         self.result_panel.favoriteRequested.connect(self._on_favorite)
@@ -146,12 +145,11 @@ class MainWindow(QMainWindow):
     def _on_mode_toggled(self, checked: bool) -> None:
         if not checked:
             return
-        if self.mode_single.isChecked():
-            self._word_generation += 1
-            self._cancel_word_worker()
-            self.result_panel.clear_word()
-            return
-        self._refresh_word()
+        self._cancel_workers()
+        self.candidate_panel.clear()
+        self.candidate_panel.set_busy(False)
+        self.query_button.setEnabled(True)
+        self.result_panel.clear_word()
 
     def _cancel_workers(self) -> None:
         self._query_token += 1
@@ -179,7 +177,6 @@ class MainWindow(QMainWindow):
         self.canvas.clear()
         self.candidate_panel.clear()
         self.candidate_panel.set_busy(False)
-        self.candidate_panel.setVisible(False)
         self.result_panel.set_group_states([], RecognitionMode.SINGLE)
         self.result_panel.clear_word()
         self._query_mode = RecognitionMode.SINGLE
@@ -228,9 +225,7 @@ class MainWindow(QMainWindow):
         self._query_mode = mode
         self._query_png = png
         self._query_strokes = list(self.canvas.strokes)
-        self.candidate_panel.clear()
-        self.candidate_panel.set_busy(False)
-        self.candidate_panel.setVisible(False)
+        self.candidate_panel.set_state(CandidatePanelState.RECOGNIZING)
         self.result_panel.set_group_states([], mode)
         self.result_panel.clear_word()
         self.statusBar().showMessage("识别中…")
@@ -275,15 +270,16 @@ class MainWindow(QMainWindow):
             for group in groups
         ]
         if not groups:
-            self.candidate_panel.clear()
-            self.candidate_panel.setVisible(False)
+            self.candidate_panel.set_state(
+                CandidatePanelState.FAILED,
+                "本地无候选，请重新书写",
+            )
             self.result_panel.set_group_states([], self._query_mode)
             self._refresh_word()
             self._refresh_status()
             return
         self.candidate_panel.set_groups(groups, self._query_mode)
         self.candidate_panel.set_busy(False)
-        self.candidate_panel.setVisible(True)
         self.result_panel.set_group_states(
             [
                 GroupResultView(
@@ -476,8 +472,8 @@ class MainWindow(QMainWindow):
             return
         self._recognition_worker = None
         self.query_button.setEnabled(True)
-        self.candidate_panel.set_busy(False)
-        self.candidate_panel.setVisible(False)
+        message = getattr(error, "message", str(error))
+        self.candidate_panel.set_state(CandidatePanelState.FAILED, message)
         self._group_generations = []
         self._group_candidate_warnings = []
         self._group_recognition_warnings = []
@@ -497,7 +493,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(error.message)
             self._show_failure("切分过碎", error)
             return
-        self.statusBar().showMessage(getattr(error, "message", str(error)))
+        self.statusBar().showMessage(message)
         self._show_failure("识别失败", error)
 
     def _group_label(self, index: int) -> str:

@@ -33,6 +33,7 @@ from mobian.services.lookup_service import (
 )
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import Settings
+from mobian.ui.candidate_panel import CandidatePanelState
 from mobian.ui.main_window import MainWindow
 from mobian.ui.result_panel import GroupResultView, GroupStatus
 from mobian.ui.worker import (
@@ -352,6 +353,15 @@ def test_empty_canvas_shows_message_and_does_not_query(qtbot):
     assert lookup.calls == 0
 
 
+def test_candidate_panel_visible_idle_at_startup(qtbot):
+    window = make_window(qtbot)
+
+    assert window.candidate_panel.isVisible()
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.candidate_panel.placeholder_text == "书写后显示本地候选"
+    assert window.candidate_panel.manual_inputs == []
+
+
 def test_single_query_auto_looks_up_first_candidate(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
@@ -524,7 +534,9 @@ def test_clear_cancels_active_recognition_and_group_workers(qtbot):
     assert window._group_workers == {}
     assert window._query_png is None
     assert window._query_mode == RecognitionMode.SINGLE
-    assert not window.candidate_panel.isVisible()
+    assert window.candidate_panel.isVisible()
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.candidate_panel.placeholder_text == "书写后显示本地候选"
 
 
 def test_failed_query_with_modal_warning_reenables_button(qtbot):
@@ -870,6 +882,18 @@ class GatedSingleService(FakeGroupService):
         )
 
 
+class GatedRecognitionService(FakeGroupService):
+    def __init__(self):
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def recognize_plan(self, plan):
+        self.started.set()
+        self.release.wait(2.0)
+        return super().recognize_plan(plan)
+
+
 def test_single_pending_group_is_unnumbered_before_auto_result(qtbot):
     service = GatedSingleService()
     window = make_window(qtbot, service)
@@ -941,7 +965,138 @@ def test_clear_discards_in_flight_group_results(qtbot):
     assert window.result_panel._items == []
     assert window.result_panel._cards == []
     assert window.result_panel._states == []
-    assert not window.candidate_panel.isVisible()
+    assert window.candidate_panel.isVisible()
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.candidate_panel.placeholder_text == "书写后显示本地候选"
+
+
+def test_query_keeps_candidate_panel_visible_while_recognizing(qtbot):
+    service = GatedRecognitionService()
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+
+    window.query_button.click()
+    assert service.started.wait(1.0)
+
+    assert window.candidate_panel.isVisible()
+    assert window.candidate_panel.state is CandidatePanelState.RECOGNIZING
+    assert window.candidate_panel.placeholder_text == "识别中…"
+    assert window.candidate_panel.manual_inputs == []
+
+    service.release.set()
+    qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
+
+
+def test_groups_ready_keeps_candidate_panel_visible_and_ready(qtbot):
+    window = make_window(qtbot, FakeGroupService())
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: window.candidate_panel.group_count == 2, timeout=2000)
+
+    assert window.candidate_panel.isVisible()
+    assert window.candidate_panel.state is CandidatePanelState.READY
+
+
+def test_empty_groups_marks_candidate_panel_failed(qtbot):
+    class EmptyGroupsService(FakeGroupService):
+        def recognize_plan(self, plan):
+            return []
+
+    window = make_window(qtbot, EmptyGroupsService())
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
+
+    assert window.candidate_panel.isVisible()
+    assert window.candidate_panel.state is CandidatePanelState.FAILED
+    assert window.candidate_panel.placeholder_text == "本地无候选，请重新书写"
+    assert window.candidate_panel.manual_inputs == []
+
+
+def test_recognition_failure_keeps_candidate_panel_visible_and_failed(
+    qtbot, monkeypatch
+):
+    capture_warnings(monkeypatch)
+
+    class FailingLookup(FakeLookup):
+        def recognize_local(self, strokes=None):
+            raise UserFacingError("没有识别到字")
+
+    window = make_window(qtbot, FailingLookup())
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
+
+    assert window.candidate_panel.isVisible()
+    assert window.candidate_panel.state is CandidatePanelState.FAILED
+    assert window.candidate_panel.placeholder_text == "没有识别到字"
+    assert window.candidate_panel.manual_inputs == []
+
+
+def test_clear_keeps_candidate_panel_visible_and_idle(qtbot):
+    window = make_window(qtbot, FakeGroupService())
+    draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: window.candidate_panel.group_count == 2, timeout=2000)
+
+    window._on_clear()
+
+    assert window.candidate_panel.isVisible()
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.candidate_panel.placeholder_text == "书写后显示本地候选"
+    assert window.candidate_panel.group_count == 0
+
+
+def test_mode_switch_cancels_gated_recognition_and_ignores_stale_groups(qtbot):
+    service = GatedRecognitionService()
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    assert service.started.wait(1.0)
+    worker = window._recognition_worker
+    old_token = window._query_token
+    assert worker is not None
+
+    window.mode_multi.setChecked(True)
+
+    assert worker._cancelled is True
+    assert window._recognition_worker is None
+    assert window.query_button.isEnabled()
+    assert window.candidate_panel.isVisible()
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+
+    service.release.set()
+    worker.wait(2.0)
+    qtbot.wait(50)
+    assert window.candidate_panel.group_count == 0
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+
+    stale_groups = [
+        GroupCandidates(
+            RecognitionGroup((), b"old"), (Candidate("甲", 1.0),)
+        )
+    ]
+    window._on_groups_ready(worker, old_token, stale_groups)
+
+    assert window.candidate_panel.group_count == 0
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.result_panel.item_at(0) is None
+
+
+def test_mode_switch_clears_single_candidates(qtbot):
+    window = make_window(qtbot, FakeLookup())
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: window.candidate_panel.group_count == 1, timeout=2000)
+    assert window.candidate_panel.candidate_buttons
+
+    window.mode_multi.setChecked(True)
+
+    assert window.candidate_panel.isVisible()
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.candidate_panel.group_count == 0
 
 
 def test_empty_group_manual_submit_uses_group_source(qtbot):
@@ -2083,6 +2238,9 @@ def test_switching_to_single_hides_existing_word_card(qtbot):
 
     assert window.result_panel.word_card.isHidden()
     assert window._word_worker is None
+    assert window.candidate_panel.isVisible()
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.candidate_panel.group_count == 0
 
 
 def test_single_mode_prevents_word_lookup_after_group_selection(qtbot):
@@ -2116,23 +2274,17 @@ def test_single_mode_prevents_word_lookup_after_group_selection(qtbot):
 
     window.mode_single.setChecked(True)
     assert window.result_panel.word_card.isHidden()
+    assert window.candidate_panel.group_count == 0
 
-    window.candidate_panel.group_widgets[0].candidate_buttons[1].click()
-
-    assert window.result_panel.word_card.isHidden()
-    assert window._word_worker is None
-    assert dictionary.calls == ["动脉"]
-
-    group = window.candidate_panel.group_widgets[1]
-    group.manual_input.setText("丁")
-    group.manual_button.click()
+    window._on_group_selected(0, "同")
 
     assert window.result_panel.word_card.isHidden()
     assert window._word_worker is None
+    assert window.candidate_panel.manual_inputs == []
     assert dictionary.calls == ["动脉"]
 
 
-def test_single_mode_keeps_word_card_hidden_when_groups_arrive(qtbot):
+def test_single_mode_ignores_old_groups_and_keeps_word_card_hidden(qtbot):
     dictionary = FakeWordDictionary({"动脉": make_word_entry("动脉")})
     window = MainWindow(
         FakeSettings(),
@@ -2146,11 +2298,12 @@ def test_single_mode_keeps_word_card_hidden_when_groups_arrive(qtbot):
     window._query_mode = RecognitionMode.MULTI
     pending = GroupRecognitionWorker(FakeLookup(), RecognitionMode.MULTI, b"png")
     window._recognition_worker = pending
+    old_token = window._query_token
     window.mode_single.setChecked(True)
 
     window._on_groups_ready(
         pending,
-        window._query_token,
+        old_token,
         [
             GroupCandidates(
                 RecognitionGroup((), b"one"), (Candidate("动", 1.0),)
@@ -2161,7 +2314,9 @@ def test_single_mode_keeps_word_card_hidden_when_groups_arrive(qtbot):
         ],
     )
 
-    assert window._current_chars == ["动", "脉"]
+    assert window._current_chars == []
+    assert window.candidate_panel.group_count == 0
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert window.result_panel.word_card.isHidden()
     assert window._word_worker is None
     qtbot.wait(100)
