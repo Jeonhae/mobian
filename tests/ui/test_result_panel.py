@@ -1,6 +1,8 @@
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
+    QFrame,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
@@ -19,6 +21,7 @@ from mobian.services.lookup_service import (
     LookupItem,
 )
 from mobian.ui.result_panel import (
+    DefinitionView,
     FieldEditor,
     GroupResultView,
     GroupStatus,
@@ -1130,3 +1133,37 @@ def test_long_word_definition_does_not_starve_group_cards(qtbot):
     assert panel._scroll.height() >= 150
     assert panel._scroll.viewport().height() >= 100
     assert panel._cards[0].isVisible()
+
+
+def test_word_and_result_cards_share_layout_metrics_and_palette(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_result(0, make_item("甲"))
+
+    word_card = panel.word_card
+    result_card = panel._cards[0]
+
+    for card in (word_card, result_card):
+        layout = card.layout()
+        assert layout is not None
+        margins = layout.contentsMargins()
+        assert (margins.left(), margins.top(), margins.right(), margins.bottom()) == (
+            12,
+            12,
+            12,
+            12,
+        )
+        assert layout.spacing() == 8
+
+    assert word_card.palette() == result_card.palette()
+
+
+def test_definition_view_is_read_only_frameless_and_transparent(qtbot):
+    view = DefinitionView("很长的释义")
+    qtbot.addWidget(view)
+
+    assert view.isReadOnly()
+    assert view.frameShape() == QFrame.Shape.NoFrame
+    assert view.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert view.palette().color(QPalette.ColorRole.Base).alpha() == 0
+    assert view.maximumHeight() <= DefinitionView.MAX_HEIGHT

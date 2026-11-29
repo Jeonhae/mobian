@@ -2,8 +2,9 @@ from dataclasses import dataclass
 from enum import Enum
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QResizeEvent, QShowEvent
+from PySide6.QtGui import QPalette, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -158,6 +159,13 @@ def _structure_text(entry: DictionaryEntry) -> str:
     return "；".join(parts) if parts else MISSING_FACT
 
 
+def _make_card_layout(card: QGroupBox) -> QVBoxLayout:
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(12, 12, 12, 12)
+    layout.setSpacing(8)
+    return layout
+
+
 class ResultCard(QGroupBox):
     _SOURCE_TEXT = {
         "local": "来源：本地生词本",
@@ -177,7 +185,7 @@ class ResultCard(QGroupBox):
         self.warning_label: QLabel | None = None
         self.favorite_button: QToolButton | None = None
         self.favorite_error_label: QLabel | None = None
-        layout = QVBoxLayout(self)
+        layout = _make_card_layout(self)
         if item.ok():
             self._add_favorite_header(layout)
         if item.authoritative is not None:
@@ -390,6 +398,15 @@ class DefinitionView(QPlainTextEdit):
     def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
         super().__init__(text, parent)
         self.setReadOnly(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAutoFillBackground(False)
+        palette = self.palette()
+        palette.setColor(QPalette.ColorRole.Base, Qt.GlobalColor.transparent)
+        self.setPalette(palette)
+        viewport_palette = self.viewport().palette()
+        viewport_palette.setColor(QPalette.ColorRole.Base, Qt.GlobalColor.transparent)
+        self.viewport().setPalette(viewport_palette)
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -428,7 +445,7 @@ class WordResultCard(QGroupBox):
         self.favorite_button: QToolButton | None = None
         self._entry: WordEntry | None = None
         self._status = WordStatus.WAITING
-        layout = QVBoxLayout(self)
+        layout = _make_card_layout(self)
         self.word_label = QLabel()
         self.pinyin_label = QLabel()
         self.definition_label = DefinitionView()
