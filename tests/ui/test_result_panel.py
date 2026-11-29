@@ -25,6 +25,7 @@ from mobian.ui.result_panel import (
     FieldEditor,
     GroupResultView,
     GroupStatus,
+    PlaceholderCard,
     ResultCard,
     ResultPanel,
     WordStatus,
@@ -1154,8 +1155,30 @@ def test_word_and_result_cards_share_layout_metrics_and_palette(qtbot):
             12,
         )
         assert layout.spacing() == 8
+        assert card.styleSheet() == ""
+        assert card.autoFillBackground() is False
+        assert card.backgroundRole() == QPalette.ColorRole.Window
 
     assert word_card.palette() == result_card.palette()
+
+
+def test_placeholder_card_shares_layout_metrics_with_result_card(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [
+            GroupResultView(0, GroupStatus.PENDING),
+            GroupResultView(1, GroupStatus.PENDING),
+        ],
+        RecognitionMode.MULTI,
+    )
+    panel.set_group_result(1, make_item("甲"))
+
+    placeholder = panel._cards[0]
+    result = panel._cards[1]
+    assert isinstance(placeholder, PlaceholderCard)
+    assert placeholder.layout().contentsMargins() == result.layout().contentsMargins()
+    assert placeholder.layout().spacing() == result.layout().spacing() == 8
 
 
 def test_definition_view_is_read_only_frameless_and_transparent(qtbot):
@@ -1164,6 +1187,20 @@ def test_definition_view_is_read_only_frameless_and_transparent(qtbot):
 
     assert view.isReadOnly()
     assert view.frameShape() == QFrame.Shape.NoFrame
-    assert view.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert view.focusPolicy() != Qt.FocusPolicy.NoFocus
+    assert view.cursorWidth() == 0
     assert view.palette().color(QPalette.ColorRole.Base).alpha() == 0
-    assert view.maximumHeight() <= DefinitionView.MAX_HEIGHT
+    assert view.viewport().palette().color(QPalette.ColorRole.Base).alpha() == 0
+    assert view.document().documentMargin() == 0
+    assert view.height() == view.fontMetrics().lineSpacing()
+
+
+def test_definition_view_caps_height_and_scrolls_for_long_text(qtbot):
+    view = DefinitionView("\n".join(["释义"] * 100))
+    qtbot.addWidget(view)
+    view.resize(200, view.height())
+    view.show()
+    qtbot.wait(20)
+
+    assert view.height() == DefinitionView.MAX_HEIGHT
+    assert view.verticalScrollBar().maximum() > 0

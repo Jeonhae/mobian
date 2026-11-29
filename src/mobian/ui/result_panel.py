@@ -351,7 +351,7 @@ class PlaceholderCard(QGroupBox):
         self.source_label: QLabel | None = None
         self.warning_label: QLabel | None = None
         self._text = self._placeholder_text(view, numbered)
-        layout = QVBoxLayout(self)
+        layout = _make_card_layout(self)
         label = QLabel(self._text)
         label.setWordWrap(True)
         layout.addWidget(label)
@@ -399,7 +399,7 @@ class DefinitionView(QPlainTextEdit):
         super().__init__(text, parent)
         self.setReadOnly(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setCursorWidth(0)
         self.setAutoFillBackground(False)
         palette = self.palette()
         palette.setColor(QPalette.ColorRole.Base, Qt.GlobalColor.transparent)
@@ -407,18 +407,19 @@ class DefinitionView(QPlainTextEdit):
         viewport_palette = self.viewport().palette()
         viewport_palette.setColor(QPalette.ColorRole.Base, Qt.GlobalColor.transparent)
         self.viewport().setPalette(viewport_palette)
+        self.document().setDocumentMargin(0)
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setTabChangesFocus(True)
         self._line_height = self.fontMetrics().lineSpacing()
-        self._min_height = self._line_height + 8
+        self._min_height = self._line_height
         self.textChanged.connect(self._fit_height)
         self._fit_height()
 
     def _fit_height(self) -> None:
         line_count = int(self.document().size().height())
-        content_height = line_count * self._line_height + 8
+        content_height = line_count * self._line_height
         target = min(self.MAX_HEIGHT, max(self._min_height, content_height))
         if self.minimumHeight() != target or self.maximumHeight() != target:
             self.setFixedHeight(target)
