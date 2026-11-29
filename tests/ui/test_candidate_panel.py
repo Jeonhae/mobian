@@ -7,7 +7,12 @@ from mobian.core.recognition import (
     RecognitionGroup,
     RecognitionMode,
 )
-from mobian.ui.candidate_panel import CandidatePanel, CandidatePanelState
+from mobian.ui.candidate_panel import (
+    MAX_HEIGHT,
+    MIN_HEIGHT,
+    CandidatePanel,
+    CandidatePanelState,
+)
 
 
 def group(_source, chars, png=b""):
@@ -147,13 +152,60 @@ def test_panel_height_caps_and_scrolls(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
     panel.show()
+    panel.resize(500, 300)
     groups = [
         group(chr(0x4E00 + index), [chr(0x4E00 + index)]) for index in range(10)
     ]
     panel.set_groups(groups, RecognitionMode.MULTI)
     QApplication.processEvents()
-    assert panel._scroll.height() <= 300
+    assert panel.sizeHint().height() <= MAX_HEIGHT
+    assert panel._scroll.height() <= MAX_HEIGHT
     assert panel._scroll.verticalScrollBar().maximum() > 0
+
+
+@pytest.mark.parametrize("group_count", [1, 2])
+def test_small_content_has_no_scrollbar(qtbot, group_count):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    panel.resize(500, 300)
+    groups = [
+        group(chr(0x4E00 + index), [chr(0x4E00 + index)])
+        for index in range(group_count)
+    ]
+    panel.set_groups(groups, RecognitionMode.MULTI)
+    QApplication.processEvents()
+
+    scroll_bar = panel._scroll.verticalScrollBar()
+    assert scroll_bar.maximum() == 0
+    assert not scroll_bar.isVisible()
+
+
+def test_panel_minimum_height_survives_small_resize(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    assert panel.minimumHeight() == MIN_HEIGHT
+    panel.resize(400, 10)
+    QApplication.processEvents()
+    assert panel.height() >= MIN_HEIGHT
+
+
+def test_long_non_ready_message_is_capped(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    panel.resize(320, 300)
+    panel.set_state(
+        CandidatePanelState.FAILED,
+        message="很长的失败信息" * 200,
+    )
+    QApplication.processEvents()
+
+    assert panel.sizeHint().height() <= MAX_HEIGHT
+    assert panel.height() <= MAX_HEIGHT
+    assert panel.placeholder.height() <= MAX_HEIGHT
+    assert panel.placeholder.maximumHeight() <= MAX_HEIGHT
 
 
 @pytest.mark.parametrize(
@@ -182,7 +234,7 @@ def test_non_ready_panel_stays_compact(qtbot, state):
     assert panel.placeholder.isVisible()
     assert not panel._scroll.isVisible()
     assert panel._scroll.height() == 0
-    assert panel.sizeHint().height() < 300
+    assert MIN_HEIGHT <= panel.sizeHint().height() < MAX_HEIGHT
     assert panel.sizeHint().height() < ready_height
 
 

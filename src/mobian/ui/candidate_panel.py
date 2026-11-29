@@ -2,12 +2,14 @@ from enum import Enum
 
 from PySide6.QtCore import QSize, Signal
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -179,6 +181,7 @@ class CandidatePanel(QWidget):
 
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._scroll.setMaximumHeight(MAX_HEIGHT)
         self._scroll.setSizePolicy(
             QSizePolicy.Policy.Preferred,
@@ -189,6 +192,8 @@ class CandidatePanel(QWidget):
         self._scroll.setWidget(self._groups_container)
         layout.addWidget(self._scroll)
 
+        self.setMinimumHeight(MIN_HEIGHT)
+        self.setMaximumHeight(MAX_HEIGHT)
         self._refresh_geometry()
 
     @property
@@ -302,24 +307,62 @@ class CandidatePanel(QWidget):
     def sizeHint(self) -> QSize:
         hint = super().sizeHint()
         if self._state is CandidatePanelState.READY:
-            content_height = min(self._content_height(), MAX_HEIGHT)
+            content_height = min(self._content_height(), self._max_content_height())
         else:
-            content_height = self._placeholder_label.sizeHint().height()
-        height = self._header.sizeHint().height() + content_height + 24
-        return QSize(hint.width(), max(MIN_HEIGHT, height))
+            content_height = min(
+                self._placeholder_label.sizeHint().height(),
+                self._max_content_height(),
+            )
+        height = self._header.sizeHint().height() + content_height + self._chrome_height()
+        return QSize(hint.width(), max(MIN_HEIGHT, min(MAX_HEIGHT, height)))
+
+    def _chrome_height(self) -> int:
+        layout = self.layout()
+        if layout is None:
+            return 0
+        margins = layout.contentsMargins()
+        spacing = layout.spacing()
+        if spacing < 0:
+            spacing = self.style().pixelMetric(
+                QStyle.PixelMetric.PM_LayoutVerticalSpacing,
+                None,
+                self,
+            )
+        return margins.top() + margins.bottom() + spacing
+
+    def _max_content_height(self) -> int:
+        return max(
+            0,
+            MAX_HEIGHT - self._header.sizeHint().height() - self._chrome_height(),
+        )
 
     def _content_height(self) -> int:
         if self._state is not CandidatePanelState.READY:
             return 0
-        return max(0, self._groups_container.sizeHint().height())
+        margins = self._groups_layout.contentsMargins()
+        spacing = self._groups_layout.spacing()
+        if spacing < 0:
+            spacing = self.style().pixelMetric(
+                QStyle.PixelMetric.PM_LayoutVerticalSpacing,
+                None,
+                self,
+            )
+        height = margins.top() + margins.bottom()
+        height += sum(widget.sizeHint().height() for widget in self.group_widgets)
+        if self.group_widgets:
+            height += spacing * (len(self.group_widgets) - 1)
+        return max(0, height)
 
     def _refresh_geometry(self) -> None:
         if self._state is CandidatePanelState.READY:
-            self._scroll.setFixedHeight(min(self._content_height(), MAX_HEIGHT))
+            self._scroll.setFixedHeight(
+                min(self._content_height(), self._max_content_height())
+            )
             self._placeholder_label.hide()
             self._scroll.show()
         else:
             self._scroll.setFixedHeight(0)
+            self._placeholder_label.setMaximumHeight(self._max_content_height())
             self._placeholder_label.show()
             self._scroll.hide()
         self.updateGeometry()
