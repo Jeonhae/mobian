@@ -1005,6 +1005,7 @@ def test_empty_groups_marks_candidate_panel_failed(qtbot):
 
     window = make_window(qtbot, EmptyGroupsService())
     draw_stroke(qtbot, window.canvas)
+    window.mode_multi.setChecked(True)
     window.query_button.click()
     qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
 
@@ -1012,6 +1013,7 @@ def test_empty_groups_marks_candidate_panel_failed(qtbot):
     assert window.candidate_panel.state is CandidatePanelState.FAILED
     assert window.candidate_panel.placeholder_text == "本地无候选，请重新书写"
     assert window.candidate_panel.manual_inputs == []
+    assert window.result_panel.word_card.isHidden()
 
 
 def test_recognition_failure_keeps_candidate_panel_visible_and_failed(

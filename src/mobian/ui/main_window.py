@@ -288,7 +288,7 @@ class MainWindow(QMainWindow):
                 "本地无候选，请重新书写",
             )
             self.result_panel.set_group_states([], self._query_mode)
-            self._refresh_word()
+            self.result_panel.clear_word()
             self._refresh_status()
             return
         self.candidate_panel.set_groups(groups, self._query_mode)
