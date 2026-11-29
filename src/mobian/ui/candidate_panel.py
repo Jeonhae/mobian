@@ -1,3 +1,5 @@
+from enum import Enum
+
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -15,6 +17,23 @@ from mobian.core.validation import ModelOutputError, normalize_char
 
 MAX_CANDIDATES = 3
 EMPTY_CANDIDATES_NOTICE = "无本地候选，请手动输入"
+IDLE_PLACEHOLDER = "书写后显示本地候选"
+RECOGNIZING_PLACEHOLDER = "识别中…"
+FAILED_PLACEHOLDER = "识别失败"
+
+
+class CandidatePanelState(Enum):
+    IDLE = "idle"
+    RECOGNIZING = "recognizing"
+    READY = "ready"
+    FAILED = "failed"
+
+
+STATE_PLACEHOLDERS = {
+    CandidatePanelState.IDLE: IDLE_PLACEHOLDER,
+    CandidatePanelState.RECOGNIZING: RECOGNIZING_PLACEHOLDER,
+    CandidatePanelState.FAILED: FAILED_PLACEHOLDER,
+}
 
 
 class CandidateGroupWidget(QWidget):
@@ -143,10 +162,15 @@ class CandidatePanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._busy = False
+        self._state = CandidatePanelState.IDLE
         self.group_widgets: list[CandidateGroupWidget] = []
 
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("识别候选"))
+
+        self._placeholder_label = QLabel(IDLE_PLACEHOLDER)
+        self._placeholder_label.setWordWrap(True)
+        layout.addWidget(self._placeholder_label)
 
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
@@ -155,7 +179,15 @@ class CandidatePanel(QWidget):
         self._scroll.setWidget(self._groups_container)
         layout.addWidget(self._scroll)
 
-        self._show_default_group()
+        self._apply_state_display()
+
+    @property
+    def state(self) -> CandidatePanelState:
+        return self._state
+
+    @property
+    def placeholder(self) -> str:
+        return self._placeholder_label.text()
 
     @property
     def group_count(self) -> int:
@@ -210,6 +242,20 @@ class CandidatePanel(QWidget):
                 index,
             )
         self._groups_layout.addStretch(1)
+        self._state = CandidatePanelState.READY
+        self._apply_state_display()
+
+    def set_state(
+        self,
+        state: CandidatePanelState,
+        message: str | None = None,
+    ) -> None:
+        if state is CandidatePanelState.READY:
+            raise ValueError("READY state is entered via set_groups")
+        self._clear_groups()
+        self._state = state
+        self._placeholder_label.setText(message or STATE_PLACEHOLDERS[state])
+        self._apply_state_display()
 
     def set_candidates(self, candidates: list[Candidate]) -> None:
         group = GroupCandidates(RecognitionGroup((), b""), tuple(candidates))
@@ -222,10 +268,14 @@ class CandidatePanel(QWidget):
 
     def clear(self) -> None:
         self._clear_groups()
+        self._state = CandidatePanelState.IDLE
+        self._placeholder_label.setText(IDLE_PLACEHOLDER)
+        self._apply_state_display()
 
-    def _show_default_group(self, mode: RecognitionMode = RecognitionMode.SINGLE) -> None:
-        self._append_group(None, (), None, mode, 0)
-        self._groups_layout.addStretch(1)
+    def _apply_state_display(self) -> None:
+        ready = self._state is CandidatePanelState.READY
+        self._scroll.setVisible(ready)
+        self._placeholder_label.setVisible(not ready)
 
     def _append_group(
         self,

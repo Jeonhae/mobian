@@ -1,16 +1,65 @@
+import pytest
+
 from mobian.core.models import Candidate
 from mobian.core.recognition import (
     GroupCandidates,
     RecognitionGroup,
     RecognitionMode,
 )
-from mobian.ui.candidate_panel import CandidatePanel
+from mobian.ui.candidate_panel import CandidatePanel, CandidatePanelState
 
 
 def group(_source, chars, png=b""):
     recognition_group = RecognitionGroup((), png)
     candidates = tuple(Candidate(char, 1.0) for char in chars)
     return GroupCandidates(recognition_group, candidates)
+
+
+def test_new_panel_starts_idle_with_placeholder(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    assert panel.state is CandidatePanelState.IDLE
+    assert panel.group_count == 0
+    assert panel.placeholder == "书写后显示本地候选"
+    assert panel.manual_inputs == []
+
+
+def test_recognizing_state_has_no_groups_or_manual_input(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_candidates([Candidate("甲", 1.0)])
+    panel.set_state(CandidatePanelState.RECOGNIZING)
+    assert panel.state is CandidatePanelState.RECOGNIZING
+    assert panel.placeholder == "识别中…"
+    assert panel.group_count == 0
+    assert panel.manual_inputs == []
+
+
+def test_failed_state_shows_message_without_groups(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_candidates([Candidate("甲", 1.0)])
+    panel.set_state(CandidatePanelState.FAILED, message="识别失败，请重试")
+    assert panel.state is CandidatePanelState.FAILED
+    assert panel.placeholder == "识别失败，请重试"
+    assert panel.group_count == 0
+    assert panel.manual_inputs == []
+
+
+def test_set_groups_enters_ready_state(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_groups([group("甲", ["甲"])], RecognitionMode.SINGLE)
+    assert panel.state is CandidatePanelState.READY
+    assert panel.group_count == 1
+    assert len(panel.manual_inputs) == 1
+
+
+def test_ready_state_must_come_from_set_groups(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    with pytest.raises(ValueError):
+        panel.set_state(CandidatePanelState.READY)
 
 
 def test_candidate_button_emits_char(qtbot):
@@ -25,6 +74,7 @@ def test_candidate_button_emits_char(qtbot):
 def test_manual_input_emits_normalized_char(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
+    panel.set_candidates([Candidate("甲", 1.0)])
     panel.manual_input.setText(" 甲 ")
     with qtbot.waitSignal(panel.manualSubmitted, timeout=1000) as blocker:
         panel.manual_button.click()
@@ -34,6 +84,7 @@ def test_manual_input_emits_normalized_char(qtbot):
 def test_empty_manual_input_does_not_emit(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
+    panel.set_candidates([Candidate("甲", 1.0)])
     with qtbot.assertNotEmitted(panel.manualSubmitted):
         panel.manual_button.click()
     assert panel.error_label.text() != ""
@@ -70,6 +121,7 @@ def test_panel_has_no_model_controls(qtbot):
 def test_multi_code_point_manual_input_does_not_emit(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
+    panel.set_candidates([Candidate("甲", 1.0)])
     panel.manual_input.setText("甲乙")
     with qtbot.assertNotEmitted(panel.manualSubmitted):
         panel.manual_button.click()
@@ -79,6 +131,7 @@ def test_multi_code_point_manual_input_does_not_emit(qtbot):
 def test_successful_manual_input_clears_error(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
+    panel.set_candidates([Candidate("甲", 1.0)])
     panel.manual_button.click()
     assert panel.error_label.text() != ""
     panel.manual_input.setText("甲")
@@ -94,6 +147,8 @@ def test_clear_removes_all_groups(qtbot):
     panel.manual_input.setText("甲")
     panel.manual_button.click()
     panel.clear()
+    assert panel.state is CandidatePanelState.IDLE
+    assert panel.placeholder == "书写后显示本地候选"
     assert panel.group_count == 0
     assert panel.group_widgets == []
     assert panel.candidate_buttons == []
