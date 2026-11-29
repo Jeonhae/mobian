@@ -441,22 +441,33 @@ class DefinitionView(QPlainTextEdit):
 
 
 class WordResultCard(QGroupBox):
+    HIDDEN_FIELD_NAMES = ("拼音", "释义", "来源")
+
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("词语", parent)
+        super().__init__("词语结果", parent)
         self.favorite_button: QToolButton | None = None
         self._entry: WordEntry | None = None
         self._status = WordStatus.WAITING
-        layout = _make_card_layout(self)
+        self.field_labels: dict[str, QLabel] = {}
         self.word_label = QLabel()
         self.pinyin_label = QLabel()
         self.definition_label = DefinitionView()
         self.source_label = QLabel()
-        for label in (self.word_label, self.pinyin_label):
+        for label in (self.word_label, self.pinyin_label, self.source_label):
             label.setWordWrap(True)
+        values: tuple[tuple[str, QWidget], ...] = (
+            ("词语", self.word_label),
+            ("拼音", self.pinyin_label),
+            ("释义", self.definition_label),
+            ("来源", self.source_label),
+        )
+        layout = _make_card_layout(self)
+        for name, value in values:
+            label = QLabel(name)
+            label.setWordWrap(True)
+            self.field_labels[name] = label
             layout.addWidget(label)
-        layout.addWidget(self.definition_label)
-        self.source_label.setWordWrap(True)
-        layout.addWidget(self.source_label)
+            layout.addWidget(value)
         self._refresh()
 
     def set_status(self, status: WordStatus) -> None:
@@ -490,7 +501,9 @@ class WordResultCard(QGroupBox):
             source = _source_segment(
                 entry.source, entry.source_version, entry.source_license
             )
-            self.source_label.setText(f"来源：{source}" if source else "")
+            self.source_label.setText(source)
+            for name in self.HIDDEN_FIELD_NAMES:
+                self.field_labels[name].show()
             self.pinyin_label.show()
             self.definition_label.show()
             self.source_label.setVisible(bool(source))
@@ -499,6 +512,8 @@ class WordResultCard(QGroupBox):
         self.pinyin_label.clear()
         self.definition_label.clear()
         self.source_label.clear()
+        for name in self.HIDDEN_FIELD_NAMES:
+            self.field_labels[name].hide()
         self.pinyin_label.hide()
         self.definition_label.hide()
         self.source_label.hide()

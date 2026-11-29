@@ -1015,6 +1015,7 @@ def test_word_card_is_above_group_cards_and_read_only(qtbot):
         [GroupResultView(0, GroupStatus.READY, make_item("动"))],
         RecognitionMode.MULTI,
     )
+    assert panel.word_card.title() == "词语结果"
     assert panel.word_card.word_label.text() == "动脉"
     assert panel.word_card.pinyin_label.text() == "dòng mài"
     assert "比喻重要的交通干线。" in panel.word_card.definition_label.text()
@@ -1039,6 +1040,7 @@ def test_word_card_is_initially_hidden(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     assert panel.word_card.isHidden()
+    assert panel.word_card.title() == "词语结果"
     assert panel.word_card.text() == "等待组字"
 
 
@@ -1059,6 +1061,11 @@ def test_clear_word_hides_card_and_resets_content(qtbot):
     assert card.pinyin_label.text() == ""
     assert card.definition_label.text() == ""
     assert card.source_label.text() == ""
+    for name in ("拼音", "释义", "来源"):
+        assert card.field_labels[name].isHidden()
+    assert card.pinyin_label.isHidden()
+    assert card.definition_label.isHidden()
+    assert card.source_label.isHidden()
 
 
 def test_ready_to_pending_clears_and_hides_word_details(qtbot):
@@ -1106,9 +1113,83 @@ def test_word_card_shows_all_definitions_and_source(qtbot):
     assert "血管。" in definitions
     assert "比喻重要的交通干线。" in definitions
     source = card.source_label.text()
-    assert "汉语拼音辞典" in source
-    assert "2021" in source
-    assert "MIT" in source
+    assert source == "汉语拼音辞典 2021（MIT）"
+
+
+def test_word_card_field_labels_keep_insertion_order(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    card = panel.word_card
+    assert list(card.field_labels) == ["词语", "拼音", "释义", "来源"]
+    assert [label.text() for label in card.field_labels.values()] == [
+        "词语",
+        "拼音",
+        "释义",
+        "来源",
+    ]
+
+
+def test_word_card_ready_shows_labeled_values(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(
+        WordEntry("动脉", "dòng mài", ("血管。",), "汉语拼音辞典", "2021", "MIT")
+    )
+    card = panel.word_card
+    assert card.word_label.text() == "动脉"
+    assert card.pinyin_label.text() == "dòng mài"
+    assert card.definition_label.text() == "血管。"
+    assert card.source_label.text() == "汉语拼音辞典 2021（MIT）"
+    for label in card.field_labels.values():
+        assert not label.isHidden()
+    assert not card.pinyin_label.isHidden()
+    assert not card.definition_label.isHidden()
+    assert not card.source_label.isHidden()
+
+
+def test_word_card_source_value_has_no_duplicate_label_prefix(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(
+        WordEntry("动脉", "dòng mài", ("血管。",), "汉语拼音辞典", "2021", "MIT")
+    )
+    card = panel.word_card
+    assert card.field_labels["来源"].text() == "来源"
+    assert not card.source_label.text().startswith("来源")
+    assert card.source_label.text().count("来源") == 0
+
+
+@pytest.mark.parametrize(
+    ("status", "text"),
+    [
+        (WordStatus.WAITING, "等待组字"),
+        (WordStatus.PENDING, "更新中"),
+        (WordStatus.NOT_FOUND, "词语未收录"),
+        (WordStatus.ERROR, "词语查询失败"),
+    ],
+)
+def test_word_card_non_ready_shows_only_word_status_row(qtbot, status, text):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(
+        WordEntry("动脉", "dòng mài", ("血管。",), "汉语拼音辞典", "2021", "MIT")
+    )
+
+    panel.set_word_status(status)
+
+    card = panel.word_card
+    assert card.text() == text
+    assert card.word_label.text() == text
+    assert not card.field_labels["词语"].isHidden()
+    assert not card.word_label.isHidden()
+    for name in ("拼音", "释义", "来源"):
+        assert card.field_labels[name].isHidden()
+    assert card.pinyin_label.isHidden()
+    assert card.definition_label.isHidden()
+    assert card.source_label.isHidden()
+    assert card.pinyin_label.text() == ""
+    assert card.definition_label.text() == ""
+    assert card.source_label.text() == ""
 
 
 def test_long_word_definition_does_not_starve_group_cards(qtbot):
