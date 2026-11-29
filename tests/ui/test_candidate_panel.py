@@ -1,4 +1,5 @@
 import pytest
+from PySide6.QtWidgets import QApplication
 
 from mobian.core.models import Candidate
 from mobian.core.recognition import (
@@ -124,6 +125,65 @@ def test_ready_state_visibility(qtbot):
     panel.set_groups([group("甲", ["甲"])], RecognitionMode.SINGLE)
     assert panel.placeholder.isHidden()
     assert panel._scroll.isVisible()
+
+
+def test_panel_height_grows_with_groups(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_groups([group("甲", ["甲"])], RecognitionMode.MULTI)
+    one_group_height = panel.sizeHint().height()
+    panel.set_groups(
+        [
+            group("甲", ["甲"]),
+            group("乙", ["乙"]),
+            group("丙", ["丙"]),
+        ],
+        RecognitionMode.MULTI,
+    )
+    assert panel.sizeHint().height() > one_group_height
+
+
+def test_panel_height_caps_and_scrolls(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    groups = [
+        group(chr(0x4E00 + index), [chr(0x4E00 + index)]) for index in range(10)
+    ]
+    panel.set_groups(groups, RecognitionMode.MULTI)
+    QApplication.processEvents()
+    assert panel._scroll.height() <= 300
+    assert panel._scroll.verticalScrollBar().maximum() > 0
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        CandidatePanelState.IDLE,
+        CandidatePanelState.RECOGNIZING,
+        CandidatePanelState.FAILED,
+    ],
+)
+def test_non_ready_panel_stays_compact(qtbot, state):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    groups = [
+        group(chr(0x4E00 + index), [chr(0x4E00 + index)]) for index in range(10)
+    ]
+    panel.set_groups(groups, RecognitionMode.MULTI)
+    QApplication.processEvents()
+    ready_height = panel.sizeHint().height()
+
+    panel.set_state(state)
+    QApplication.processEvents()
+
+    assert panel.state is state
+    assert panel.placeholder.isVisible()
+    assert not panel._scroll.isVisible()
+    assert panel._scroll.height() == 0
+    assert panel.sizeHint().height() < 300
+    assert panel.sizeHint().height() < ready_height
 
 
 def test_failed_message_clear_restores_idle(qtbot):

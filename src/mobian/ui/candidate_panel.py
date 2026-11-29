@@ -1,12 +1,13 @@
 from enum import Enum
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QSize, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -16,6 +17,8 @@ from mobian.core.recognition import GroupCandidates, RecognitionGroup, Recogniti
 from mobian.core.validation import ModelOutputError, normalize_char
 
 MAX_CANDIDATES = 3
+MAX_HEIGHT = 300
+MIN_HEIGHT = 80
 EMPTY_CANDIDATES_NOTICE = "无本地候选，请手动输入"
 IDLE_PLACEHOLDER = "书写后显示本地候选"
 RECOGNIZING_PLACEHOLDER = "识别中…"
@@ -167,7 +170,8 @@ class CandidatePanel(QWidget):
         self.group_widgets: list[CandidateGroupWidget] = []
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("识别候选"))
+        self._header = QLabel("识别候选")
+        layout.addWidget(self._header)
 
         self._placeholder_label = QLabel(IDLE_PLACEHOLDER)
         self._placeholder_label.setWordWrap(True)
@@ -175,12 +179,17 @@ class CandidatePanel(QWidget):
 
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
+        self._scroll.setMaximumHeight(MAX_HEIGHT)
+        self._scroll.setSizePolicy(
+            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Maximum,
+        )
         self._groups_container = QWidget()
         self._groups_layout = QVBoxLayout(self._groups_container)
         self._scroll.setWidget(self._groups_container)
         layout.addWidget(self._scroll)
 
-        self._apply_state_display()
+        self._refresh_geometry()
 
     @property
     def state(self) -> CandidatePanelState:
@@ -256,7 +265,7 @@ class CandidatePanel(QWidget):
             )
         self._groups_layout.addStretch(1)
         self._state = CandidatePanelState.READY
-        self._apply_state_display()
+        self._refresh_geometry()
 
     def set_state(
         self,
@@ -276,7 +285,7 @@ class CandidatePanel(QWidget):
         self._placeholder_label.setText(
             message if message is not None else default_text
         )
-        self._apply_state_display()
+        self._refresh_geometry()
 
     def set_candidates(self, candidates: list[Candidate]) -> None:
         group = GroupCandidates(RecognitionGroup((), b""), tuple(candidates))
@@ -290,10 +299,30 @@ class CandidatePanel(QWidget):
     def clear(self) -> None:
         self.set_state(CandidatePanelState.IDLE)
 
-    def _apply_state_display(self) -> None:
-        ready = self._state is CandidatePanelState.READY
-        self._scroll.setVisible(ready)
-        self._placeholder_label.setVisible(not ready)
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint()
+        if self._state is CandidatePanelState.READY:
+            content_height = min(self._content_height(), MAX_HEIGHT)
+        else:
+            content_height = self._placeholder_label.sizeHint().height()
+        height = self._header.sizeHint().height() + content_height + 24
+        return QSize(hint.width(), max(MIN_HEIGHT, height))
+
+    def _content_height(self) -> int:
+        if self._state is not CandidatePanelState.READY:
+            return 0
+        return max(0, self._groups_container.sizeHint().height())
+
+    def _refresh_geometry(self) -> None:
+        if self._state is CandidatePanelState.READY:
+            self._scroll.setFixedHeight(min(self._content_height(), MAX_HEIGHT))
+            self._placeholder_label.hide()
+            self._scroll.show()
+        else:
+            self._scroll.setFixedHeight(0)
+            self._placeholder_label.show()
+            self._scroll.hide()
+        self.updateGeometry()
 
     def _append_group(
         self,
