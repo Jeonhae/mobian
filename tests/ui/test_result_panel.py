@@ -1314,6 +1314,73 @@ def test_word_definition_is_wrapped_selectable_label(qtbot):
     assert label.findChildren(QScrollArea) == []
 
 
+def test_word_definition_label_uses_plain_text_format(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    definition = "<b>粗体</b> &amp; <未闭合"
+    panel.set_word_result(
+        WordEntry("动脉", "dòng mài", (definition,), "汉语拼音辞典", "2021", "MIT")
+    )
+
+    label = panel.word_card.definition_label
+    assert label.textFormat() == Qt.TextFormat.PlainText
+    assert label.text() == definition
+
+
+def test_short_word_definition_does_not_show_outer_scrollbar(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(
+        WordEntry("动脉", "dòng mài", ("血管。",), "汉语拼音辞典", "2021", "MIT")
+    )
+    panel.set_group_states(
+        [GroupResultView(0, GroupStatus.READY, make_item("动"))],
+        RecognitionMode.MULTI,
+    )
+
+    panel.resize(1000, 1000)
+    panel.show()
+    qtbot.wait(100)
+
+    scroll_bar = panel._scroll.verticalScrollBar()
+    assert scroll_bar.maximum() == 0
+    assert not scroll_bar.isVisible()
+    assert panel._container.findChildren(QScrollArea) == []
+
+
+def test_updating_word_card_keeps_outer_scroll_position(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    first = "甲" * 1200
+    second = "乙" * 1200
+    panel.set_word_result(
+        WordEntry("动脉", "dòng mài", (first,), "汉语拼音辞典", "2021", "MIT")
+    )
+    panel.set_group_states(
+        [GroupResultView(0, GroupStatus.READY, make_item("动"))],
+        RecognitionMode.MULTI,
+    )
+
+    panel.resize(700, 500)
+    panel.show()
+    qtbot.wait(100)
+
+    scroll_bar = panel._scroll.verticalScrollBar()
+    assert scroll_bar.maximum() > 0
+    scrolled_to = scroll_bar.maximum() // 2
+    scroll_bar.setValue(scrolled_to)
+    qtbot.wait(20)
+    assert scroll_bar.value() == scrolled_to
+
+    panel.set_word_result(
+        WordEntry("静脉", "jìng mài", (second,), "汉语拼音辞典", "2021", "MIT")
+    )
+    qtbot.wait(100)
+
+    assert panel.word_card.word_label.text() == "静脉"
+    assert scroll_bar.value() == scrolled_to
+
+
 def test_long_word_definition_expands_card_and_uses_outer_scroll(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)

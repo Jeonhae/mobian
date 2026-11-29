@@ -395,6 +395,7 @@ class WordResultCard(QGroupBox):
         self.word_label = QLabel()
         self.pinyin_label = QLabel()
         self.definition_label = QLabel()
+        self.definition_label.setTextFormat(Qt.TextFormat.PlainText)
         self.definition_label.setWordWrap(True)
         self.definition_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
