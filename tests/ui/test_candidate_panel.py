@@ -20,7 +20,8 @@ def test_new_panel_starts_idle_with_placeholder(qtbot):
     qtbot.addWidget(panel)
     assert panel.state is CandidatePanelState.IDLE
     assert panel.group_count == 0
-    assert panel.placeholder == "书写后显示本地候选"
+    assert panel.placeholder.text() == "书写后显示本地候选"
+    assert panel.placeholder_text == "书写后显示本地候选"
     assert panel.manual_inputs == []
 
 
@@ -30,7 +31,7 @@ def test_recognizing_state_has_no_groups_or_manual_input(qtbot):
     panel.set_candidates([Candidate("甲", 1.0)])
     panel.set_state(CandidatePanelState.RECOGNIZING)
     assert panel.state is CandidatePanelState.RECOGNIZING
-    assert panel.placeholder == "识别中…"
+    assert panel.placeholder.text() == "识别中…"
     assert panel.group_count == 0
     assert panel.manual_inputs == []
 
@@ -41,9 +42,23 @@ def test_failed_state_shows_message_without_groups(qtbot):
     panel.set_candidates([Candidate("甲", 1.0)])
     panel.set_state(CandidatePanelState.FAILED, message="识别失败，请重试")
     assert panel.state is CandidatePanelState.FAILED
-    assert panel.placeholder == "识别失败，请重试"
+    assert panel.placeholder.text() == "识别失败，请重试"
     assert panel.group_count == 0
     assert panel.manual_inputs == []
+
+
+def test_failed_state_default_message(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_state(CandidatePanelState.FAILED)
+    assert panel.placeholder.text() == "识别失败，请重写或改用其他模式"
+
+
+def test_failed_state_empty_message_is_intentional(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_state(CandidatePanelState.FAILED, message="")
+    assert panel.placeholder.text() == ""
 
 
 def test_set_groups_enters_ready_state(qtbot):
@@ -60,6 +75,78 @@ def test_ready_state_must_come_from_set_groups(qtbot):
     qtbot.addWidget(panel)
     with pytest.raises(ValueError):
         panel.set_state(CandidatePanelState.READY)
+
+
+def test_invalid_state_does_not_mutate_panel(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_groups([group("甲", ["甲"])], RecognitionMode.SINGLE)
+    placeholder_text = panel.placeholder.text()
+    for invalid_state in (CandidatePanelState.READY, "bogus"):
+        with pytest.raises(ValueError):
+            panel.set_state(invalid_state)  # type: ignore[arg-type]
+        assert panel.state is CandidatePanelState.READY
+        assert panel.group_count == 1
+        assert len(panel.manual_inputs) == 1
+        assert panel.placeholder.text() == placeholder_text
+
+
+def test_idle_state_visibility(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    assert panel.placeholder.isVisible()
+    assert not panel._scroll.isVisible()
+
+
+def test_recognizing_state_visibility(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    panel.set_state(CandidatePanelState.RECOGNIZING)
+    assert panel.placeholder.isVisible()
+    assert not panel._scroll.isVisible()
+
+
+def test_failed_state_visibility(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    panel.set_state(CandidatePanelState.FAILED, message="识别失败，请重试")
+    assert panel.placeholder.isVisible()
+    assert not panel._scroll.isVisible()
+
+
+def test_ready_state_visibility(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    panel.set_groups([group("甲", ["甲"])], RecognitionMode.SINGLE)
+    assert panel.placeholder.isHidden()
+    assert panel._scroll.isVisible()
+
+
+def test_failed_message_clear_restores_idle(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    panel.set_state(CandidatePanelState.FAILED, message="自定义失败")
+    assert panel.placeholder.text() == "自定义失败"
+    panel.clear()
+    assert panel.state is CandidatePanelState.IDLE
+    assert panel.placeholder.text() == "书写后显示本地候选"
+    assert panel.placeholder.isVisible()
+    assert not panel._scroll.isVisible()
+
+
+def test_clear_resets_busy_for_later_groups(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_busy(True)
+    panel.clear()
+    panel.set_candidates([Candidate("甲", 1.0)])
+    assert all(button.isEnabled() for button in panel.candidate_buttons)
+    assert panel.manual_input.isEnabled()
 
 
 def test_candidate_button_emits_char(qtbot):
@@ -148,7 +235,7 @@ def test_clear_removes_all_groups(qtbot):
     panel.manual_button.click()
     panel.clear()
     assert panel.state is CandidatePanelState.IDLE
-    assert panel.placeholder == "书写后显示本地候选"
+    assert panel.placeholder.text() == "书写后显示本地候选"
     assert panel.group_count == 0
     assert panel.group_widgets == []
     assert panel.candidate_buttons == []
@@ -203,13 +290,15 @@ def test_group_manual_submission_carries_index(qtbot):
     assert blocker.args == [1, "乙"]
 
 
-def test_empty_group_shows_notice(qtbot):
+def test_empty_group_shows_notice_and_manual_input(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
     panel.set_groups([group("甲", [])], RecognitionMode.SINGLE)
     widget = panel.group_widgets[0]
     assert widget.candidate_buttons == []
     assert "无本地候选" in widget.empty_label.text()
+    assert len(panel.manual_inputs) == 1
+    assert panel.manual_input.isEnabled()
 
 
 def test_group_shows_at_most_three_candidates(qtbot):
@@ -219,10 +308,13 @@ def test_group_shows_at_most_three_candidates(qtbot):
     assert len(panel.group_widgets[0].candidate_buttons) == 3
 
 
-def test_empty_group_list_has_no_phantom_group(qtbot):
+def test_empty_group_list_resets_to_idle(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
+    panel.set_groups([group("甲", ["甲"])], RecognitionMode.SINGLE)
     panel.set_groups([], RecognitionMode.SINGLE)
+    assert panel.state is CandidatePanelState.IDLE
+    assert panel.placeholder.text() == "书写后显示本地候选"
     assert panel.group_count == 0
     assert panel.group_widgets == []
     assert panel.manual_input is None

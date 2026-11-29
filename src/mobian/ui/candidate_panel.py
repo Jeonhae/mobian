@@ -19,7 +19,7 @@ MAX_CANDIDATES = 3
 EMPTY_CANDIDATES_NOTICE = "无本地候选，请手动输入"
 IDLE_PLACEHOLDER = "书写后显示本地候选"
 RECOGNIZING_PLACEHOLDER = "识别中…"
-FAILED_PLACEHOLDER = "识别失败"
+FAILED_PLACEHOLDER = "识别失败，请重写或改用其他模式"
 
 
 class CandidatePanelState(Enum):
@@ -29,7 +29,8 @@ class CandidatePanelState(Enum):
     FAILED = "failed"
 
 
-STATE_PLACEHOLDERS = {
+# READY is intentionally absent: it is entered only through set_groups.
+STATE_PLACEHOLDERS: dict[CandidatePanelState, str] = {
     CandidatePanelState.IDLE: IDLE_PLACEHOLDER,
     CandidatePanelState.RECOGNIZING: RECOGNIZING_PLACEHOLDER,
     CandidatePanelState.FAILED: FAILED_PLACEHOLDER,
@@ -186,7 +187,11 @@ class CandidatePanel(QWidget):
         return self._state
 
     @property
-    def placeholder(self) -> str:
+    def placeholder(self) -> QLabel:
+        return self._placeholder_label
+
+    @property
+    def placeholder_text(self) -> str:
         return self._placeholder_label.text()
 
     @property
@@ -232,6 +237,14 @@ class CandidatePanel(QWidget):
         groups: list[GroupCandidates],
         mode: RecognitionMode,
     ) -> None:
+        """Show candidate groups.
+
+        An empty list resets the panel to IDLE rather than entering a blank
+        READY state.
+        """
+        if not groups:
+            self.set_state(CandidatePanelState.IDLE)
+            return
         self._clear_groups()
         for index, group in enumerate(groups):
             self._append_group(
@@ -250,11 +263,19 @@ class CandidatePanel(QWidget):
         state: CandidatePanelState,
         message: str | None = None,
     ) -> None:
-        if state is CandidatePanelState.READY:
-            raise ValueError("READY state is entered via set_groups")
+        """Set a non-READY state, replacing any candidate groups."""
+        try:
+            default_text = STATE_PLACEHOLDERS[state]
+        except (KeyError, TypeError):
+            raise ValueError(
+                f"Unsupported candidate panel state: {state!r}"
+            ) from None
+        self._busy = False
         self._clear_groups()
         self._state = state
-        self._placeholder_label.setText(message or STATE_PLACEHOLDERS[state])
+        self._placeholder_label.setText(
+            message if message is not None else default_text
+        )
         self._apply_state_display()
 
     def set_candidates(self, candidates: list[Candidate]) -> None:
@@ -267,10 +288,7 @@ class CandidatePanel(QWidget):
             group_widget.set_busy(busy)
 
     def clear(self) -> None:
-        self._clear_groups()
-        self._state = CandidatePanelState.IDLE
-        self._placeholder_label.setText(IDLE_PLACEHOLDER)
-        self._apply_state_display()
+        self.set_state(CandidatePanelState.IDLE)
 
     def _apply_state_display(self) -> None:
         ready = self._state is CandidatePanelState.READY
