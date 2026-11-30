@@ -453,6 +453,7 @@ class WordResultCard(QGroupBox):
         self._entry = None
         self._word = ""
         self._status = WordStatus.WAITING
+        self.set_char_view_expanded(False)
         self._refresh()
 
     def set_char_view_expanded(self, expanded: bool) -> None:
@@ -507,6 +508,7 @@ class ResultPanel(QWidget):
         self._cards: list[ResultCard | PlaceholderCard] = []
         self._favorite_chars: set[str] = set()
         self._numbered = False
+        self._cards_visible = True
         self._layout = QVBoxLayout(self)
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
@@ -573,6 +575,7 @@ class ResultPanel(QWidget):
         return self.word_card.status
 
     def set_cards_visible(self, visible: bool) -> None:
+        self._cards_visible = visible
         for card in self._cards:
             card.setVisible(visible)
 
@@ -634,6 +637,7 @@ class ResultPanel(QWidget):
             card = self._make_card(view, self._numbered)
             self._cards.append(card)
             self._cards_layout.addWidget(card)
+            card.setVisible(self._cards_visible)
         self.refresh_favorites()
 
     def _replace_card(self, index: int) -> None:
@@ -643,6 +647,7 @@ class ResultPanel(QWidget):
         card = self._make_card(self._states[index], self._numbered)
         self._cards[index] = card
         self._cards_layout.insertWidget(index, card)
+        card.setVisible(self._cards_visible)
 
     def _make_card(
         self,

@@ -1084,6 +1084,30 @@ def test_word_card_char_view_button_toggles_label(qtbot):
     assert panel.word_card.char_view_button.text() == "逐字查看"
 
 
+def test_set_cards_visible_survives_rebuild(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    set_ready(panel, [make_item("甲")])
+    panel.set_cards_visible(False)
+    assert panel._cards[0].isHidden()
+
+    panel.set_group_result(0, make_item("乙"))
+    assert panel._cards[0].isHidden()
+
+    panel.set_cards_visible(True)
+    assert not panel._cards[0].isHidden()
+
+
+def test_word_card_clear_resets_char_view_label(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(make_word_entry("四川"))
+    panel.word_card.set_char_view_expanded(True)
+    assert panel.word_card.char_view_button.text() == "收起逐字"
+    panel.word_card.clear()
+    assert panel.word_card.char_view_button.text() == "逐字查看"
+
+
 def test_word_card_is_inside_scroll_container_above_group_cards(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
