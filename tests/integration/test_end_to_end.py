@@ -13,11 +13,11 @@ from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.infra.word_dictionary import WordDictionary
 from mobian.services.lookup_service import LookupService
 from mobian.services.notebook_service import NotebookService
+from mobian.ui.result_panel import GroupResultView, GroupStatus, WordStatus
 
 
 def _show_ready(panel, items, mode=None):
     from mobian.core.recognition import RecognitionMode
-    from mobian.ui.result_panel import GroupResultView, GroupStatus
 
     panel.set_group_states(
         [
@@ -551,7 +551,7 @@ def test_word_card_ready_from_two_char_text_with_real_word_data(qtbot, tmp_path:
     window.query_button.click()
 
     qtbot.waitUntil(
-        lambda: window.result_panel.word_card.word_label.text() == "动脉",
+        lambda: window.result_panel.word_status is WordStatus.READY,
         timeout=3000,
     )
     card = window.result_panel.word_card
@@ -646,7 +646,7 @@ def test_changing_char_view_recomposes_word_and_ignores_stale_result(qtbot, tmp_
     window.query_button.click()
 
     qtbot.waitUntil(
-        lambda: window.result_panel.word_card.word_label.text() == "动脉",
+        lambda: window.result_panel.word_status is WordStatus.READY,
         timeout=3000,
     )
     window.result_panel.word_card.char_view_button.click()
