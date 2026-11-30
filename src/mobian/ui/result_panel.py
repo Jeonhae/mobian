@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
 from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import LocalDictionaryMiss
 from mobian.core.models import TSV_HEADER
-from mobian.core.recognition import RecognitionMode
 from mobian.core.validation import ModelOutputError, normalize_char
 from mobian.infra.word_dictionary import WordEntry
 from mobian.services.lookup_service import LookupItem
@@ -334,7 +333,6 @@ class PlaceholderCard(QGroupBox):
         self,
         view: GroupResultView,
         panel: "ResultPanel",
-        numbered: bool,
     ) -> None:
         super().__init__(f"结果 {view.index + 1}")
         self.index = view.index
@@ -349,7 +347,7 @@ class PlaceholderCard(QGroupBox):
         self.favorite_error_label: QLabel | None = None
         self.source_label: QLabel | None = None
         self.warning_label: QLabel | None = None
-        self._text = self._placeholder_text(view, numbered)
+        self._text = self._placeholder_text(view)
         layout = _make_card_layout(self)
         label = QLabel(self._text)
         label.setWordWrap(True)
@@ -361,7 +359,7 @@ class PlaceholderCard(QGroupBox):
                 layout.addWidget(retry)
 
     @staticmethod
-    def _placeholder_text(view: GroupResultView, numbered: bool) -> str:
+    def _placeholder_text(view: GroupResultView) -> str:
         if view.status is GroupStatus.EMPTY:
             text = EMPTY_TEXT
         elif view.status is GroupStatus.ERROR:
@@ -370,8 +368,6 @@ class PlaceholderCard(QGroupBox):
             text = ERROR_TEXT if message == ERROR_TEXT else f"{ERROR_TEXT}：{message}"
         else:
             text = PENDING_TEXT if view.status is GroupStatus.PENDING else UPDATING_TEXT
-        if numbered:
-            return f"第 {view.index + 1} 字{text}"
         return text
 
     def placeholder_text(self) -> str:
@@ -507,7 +503,6 @@ class ResultPanel(QWidget):
         self._states: list[GroupResultView] = []
         self._cards: list[ResultCard | PlaceholderCard] = []
         self._favorite_chars: set[str] = set()
-        self._numbered = False
         self._cards_visible = True
         self._layout = QVBoxLayout(self)
         self._scroll = QScrollArea()
@@ -527,11 +522,9 @@ class ResultPanel(QWidget):
     def set_group_states(
         self,
         states: list[GroupResultView],
-        mode: RecognitionMode | bool = RecognitionMode.SINGLE,
     ) -> None:
         self._validate_states(states)
         self._states = list(states)
-        self._numbered = mode if isinstance(mode, bool) else mode == RecognitionMode.MULTI
         self._sync_items()
         self._rebuild_cards()
 
@@ -634,7 +627,7 @@ class ResultPanel(QWidget):
                 widget.deleteLater()
         self._cards = []
         for view in self._states:
-            card = self._make_card(view, self._numbered)
+            card = self._make_card(view)
             self._cards.append(card)
             self._cards_layout.addWidget(card)
             card.setVisible(self._cards_visible)
@@ -644,7 +637,7 @@ class ResultPanel(QWidget):
         old_card = self._cards[index]
         self._cards_layout.removeWidget(old_card)
         old_card.deleteLater()
-        card = self._make_card(self._states[index], self._numbered)
+        card = self._make_card(self._states[index])
         self._cards[index] = card
         self._cards_layout.insertWidget(index, card)
         card.setVisible(self._cards_visible)
@@ -652,7 +645,6 @@ class ResultPanel(QWidget):
     def _make_card(
         self,
         view: GroupResultView,
-        numbered: bool,
     ) -> ResultCard | PlaceholderCard:
         if view.status is GroupStatus.READY and view.item is not None:
             return ResultCard(view.item, view.index, self)
@@ -662,4 +654,4 @@ class ResultPanel(QWidget):
             and not view.item.ok()
         ):
             return ResultCard(view.item, view.index, self)
-        return PlaceholderCard(view, self, numbered)
+        return PlaceholderCard(view, self)

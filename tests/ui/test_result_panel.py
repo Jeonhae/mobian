@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
 from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import LocalDictionaryMiss, UserFacingError
 from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
-from mobian.core.recognition import RecognitionMode
 from mobian.infra.word_dictionary import WordEntry
 from mobian.services.lookup_service import (
     MULTI_CANDIDATE_WARNING,
@@ -52,9 +51,18 @@ def set_ready(panel, items, favorite_chars=None):
             GroupResultView(index, GroupStatus.READY, item)
             for index, item in enumerate(items)
         ],
-        RecognitionMode.SINGLE,
     )
     panel.set_favorite_chars(favorite_chars or set())
+
+
+def test_char_states_are_unnumbered(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_group_states(
+        [GroupResultView(0, GroupStatus.PENDING)]
+    )
+    assert not hasattr(panel, "_numbered")
+    assert "第 1 字" not in panel._cards[0]._text
 
 
 def test_pending_and_empty_cards(qtbot):
@@ -65,61 +73,19 @@ def test_pending_and_empty_cards(qtbot):
             GroupResultView(0, GroupStatus.PENDING),
             GroupResultView(1, GroupStatus.EMPTY),
         ],
-        RecognitionMode.MULTI,
     )
-    assert panel._cards[0].placeholder_text() == "第 1 字更新中"
-    assert panel._cards[1].placeholder_text().startswith("第 2 字")
+    assert panel._cards[0].placeholder_text() == "更新中"
+    assert panel._cards[1].placeholder_text() == "等待手动输入"
     assert panel._cards[1].favorite_button is None
 
 
-def test_multi_updating_groups_have_distinct_numbered_text(qtbot):
-    panel = ResultPanel()
-    qtbot.addWidget(panel)
-    panel.set_group_states(
-        [
-            GroupResultView(0, GroupStatus.UPDATING),
-            GroupResultView(1, GroupStatus.UPDATING),
-        ],
-        RecognitionMode.MULTI,
-    )
-    texts = [card.placeholder_text() for card in panel._cards]
-    assert texts == ["第 1 字更新中", "第 2 字更新中"]
-    assert texts[0] != texts[1]
-
-
-def test_multi_pending_and_updating_texts_are_numbered(qtbot):
-    panel = ResultPanel()
-    qtbot.addWidget(panel)
-    panel.set_group_states(
-        [
-            GroupResultView(0, GroupStatus.PENDING),
-            GroupResultView(1, GroupStatus.UPDATING),
-        ],
-        RecognitionMode.MULTI,
-    )
-    assert panel._cards[0].placeholder_text() == "第 1 字更新中"
-    assert panel._cards[1].placeholder_text() == "第 2 字更新中"
-
-
-def test_single_group_pending_is_unnumbered(qtbot):
+def test_group_pending_is_unnumbered(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     panel.set_group_states(
         [GroupResultView(0, GroupStatus.PENDING)],
-        RecognitionMode.SINGLE,
     )
     assert panel._cards[0].placeholder_text() == "更新中"
-
-
-def test_multi_single_group_pending_and_updating_are_numbered(qtbot):
-    panel = ResultPanel()
-    qtbot.addWidget(panel)
-    for status in (GroupStatus.PENDING, GroupStatus.UPDATING):
-        panel.set_group_states(
-            [GroupResultView(0, status)],
-            RecognitionMode.MULTI,
-        )
-        assert panel._cards[0].placeholder_text() == "第 1 字更新中"
 
 
 def test_non_contiguous_or_out_of_order_indices_are_rejected(qtbot):
@@ -131,7 +97,6 @@ def test_non_contiguous_or_out_of_order_indices_are_rejected(qtbot):
                 GroupResultView(1, GroupStatus.PENDING),
                 GroupResultView(0, GroupStatus.PENDING),
             ],
-            RecognitionMode.MULTI,
         )
     with pytest.raises(ValueError):
         panel.set_group_states(
@@ -139,7 +104,6 @@ def test_non_contiguous_or_out_of_order_indices_are_rejected(qtbot):
                 GroupResultView(0, GroupStatus.PENDING),
                 GroupResultView(2, GroupStatus.PENDING),
             ],
-            RecognitionMode.MULTI,
         )
 
 
@@ -166,7 +130,7 @@ def test_updating_placeholder_has_no_favorite_or_controls(qtbot):
     assert card.findChildren(QPushButton) == []
 
 
-def test_single_empty_placeholder_is_not_numbered(qtbot):
+def test_empty_placeholder_is_not_numbered(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     panel.set_group_states([GroupResultView(0, GroupStatus.EMPTY)])
@@ -181,12 +145,11 @@ def test_ready_group_state_shows_normal_card(qtbot):
             GroupResultView(0, GroupStatus.READY, make_item("甲")),
             GroupResultView(1, GroupStatus.EMPTY),
         ],
-        RecognitionMode.MULTI,
     )
     card = panel._cards[0]
     assert card.fields["字"].text() == "甲"
     assert card.favorite_button is not None
-    assert panel._cards[1].placeholder_text().startswith("第 2 字")
+    assert panel._cards[1].placeholder_text() == "等待手动输入"
 
 
 def test_set_group_result_replaces_placeholder(qtbot):
@@ -197,13 +160,12 @@ def test_set_group_result_replaces_placeholder(qtbot):
             GroupResultView(0, GroupStatus.PENDING),
             GroupResultView(1, GroupStatus.PENDING),
         ],
-        RecognitionMode.MULTI,
     )
     panel.set_group_result(0, make_item("甲"))
     card = panel._cards[0]
     assert card.fields["字"].text() == "甲"
     assert card.favorite_button is not None
-    assert panel._cards[1].placeholder_text() == "第 2 字更新中"
+    assert panel._cards[1].placeholder_text() == "更新中"
 
 
 def test_set_group_result_at_nonzero_index_replaces_only_that_group(qtbot):
@@ -215,12 +177,11 @@ def test_set_group_result_at_nonzero_index_replaces_only_that_group(qtbot):
             GroupResultView(1, GroupStatus.PENDING),
             GroupResultView(2, GroupStatus.PENDING),
         ],
-        RecognitionMode.MULTI,
     )
     panel.set_group_result(1, make_item("甲"))
-    assert panel._cards[0].placeholder_text() == "第 1 字更新中"
+    assert panel._cards[0].placeholder_text() == "更新中"
     assert panel._cards[1].fields["字"].text() == "甲"
-    assert panel._cards[2].placeholder_text() == "第 3 字更新中"
+    assert panel._cards[2].placeholder_text() == "更新中"
 
 
 def test_duplicate_chars_are_bound_by_group_index(qtbot):
@@ -231,12 +192,11 @@ def test_duplicate_chars_are_bound_by_group_index(qtbot):
             GroupResultView(0, GroupStatus.EMPTY),
             GroupResultView(1, GroupStatus.EMPTY),
         ],
-        RecognitionMode.MULTI,
     )
     panel.set_group_result(0, make_item("甲"))
     panel.set_group_result(1, make_item("甲"))
     panel.set_group_status(0, GroupStatus.UPDATING)
-    assert panel._cards[0].placeholder_text() == "第 1 字更新中"
+    assert panel._cards[0].placeholder_text() == "更新中"
     assert panel._cards[1].fields["字"].text() == "甲"
 
 
@@ -248,7 +208,6 @@ def test_group_result_updates_states_and_items_together(qtbot):
             GroupResultView(0, GroupStatus.PENDING),
             GroupResultView(1, GroupStatus.PENDING),
         ],
-        RecognitionMode.MULTI,
     )
     item = make_item("甲")
     panel.set_group_result(1, item)
@@ -264,7 +223,6 @@ def test_retry_after_streamed_result_targets_group_item(qtbot):
             GroupResultView(0, GroupStatus.PENDING),
             GroupResultView(1, GroupStatus.PENDING),
         ],
-        RecognitionMode.MULTI,
     )
     item = make_item("甲")
     panel.set_group_result(1, item)
@@ -282,7 +240,6 @@ def test_set_group_result_resyncs_items_when_desynchronized(qtbot):
             GroupResultView(0, GroupStatus.PENDING),
             GroupResultView(1, GroupStatus.PENDING),
         ],
-        RecognitionMode.MULTI,
     )
     panel._items.clear()
     item = make_item("甲")
@@ -1022,7 +979,6 @@ def test_word_card_is_above_group_cards_and_read_only(qtbot):
     )
     panel.set_group_states(
         [GroupResultView(0, GroupStatus.READY, make_item("动"))],
-        RecognitionMode.MULTI,
     )
     assert panel.word_card.title() == "词语结果"
     assert panel.word_card.word_label.text() == "动脉"
@@ -1116,7 +1072,6 @@ def test_word_card_is_inside_scroll_container_above_group_cards(qtbot):
     )
     panel.set_group_states(
         [GroupResultView(0, GroupStatus.PENDING)],
-        RecognitionMode.SINGLE,
     )
 
     assert panel._scroll.widget() is panel._container
@@ -1137,7 +1092,6 @@ def test_hidden_word_card_leaves_no_gap_above_group_cards(qtbot):
     qtbot.addWidget(panel)
     panel.set_group_states(
         [GroupResultView(0, GroupStatus.READY, make_item("甲"))],
-        RecognitionMode.SINGLE,
     )
 
     panel.resize(600, 500)
@@ -1159,7 +1113,6 @@ def test_scroll_container_has_no_nested_scroll_area(qtbot):
     )
     panel.set_group_states(
         [GroupResultView(0, GroupStatus.READY, make_item("动"))],
-        RecognitionMode.SINGLE,
     )
 
     assert panel._container.findChild(QScrollArea) is None
@@ -1409,7 +1362,6 @@ def test_short_word_definition_does_not_show_outer_scrollbar(qtbot):
     )
     panel.set_group_states(
         [GroupResultView(0, GroupStatus.READY, make_item("动"))],
-        RecognitionMode.MULTI,
     )
 
     panel.resize(1000, 1000)
@@ -1432,7 +1384,6 @@ def test_updating_word_card_keeps_outer_scroll_position(qtbot):
     )
     panel.set_group_states(
         [GroupResultView(0, GroupStatus.READY, make_item("动"))],
-        RecognitionMode.MULTI,
     )
 
     panel.resize(700, 500)
@@ -1465,7 +1416,6 @@ def test_long_word_definition_expands_card_and_uses_outer_scroll(qtbot):
     )
     panel.set_group_states(
         [GroupResultView(0, GroupStatus.READY, make_item("动"))],
-        RecognitionMode.MULTI,
     )
 
     panel.resize(700, 600)
@@ -1516,7 +1466,6 @@ def test_placeholder_card_shares_layout_metrics_with_result_card(qtbot):
             GroupResultView(0, GroupStatus.PENDING),
             GroupResultView(1, GroupStatus.PENDING),
         ],
-        RecognitionMode.MULTI,
     )
     panel.set_group_result(1, make_item("甲"))
 

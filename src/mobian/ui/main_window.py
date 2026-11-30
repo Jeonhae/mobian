@@ -186,7 +186,7 @@ class MainWindow(QMainWindow):
         self._favorite_warning = None
         self.canvas.clear()
         self.candidate_panel.clear()
-        self.result_panel.set_group_states([], RecognitionMode.MULTI)
+        self.result_panel.set_group_states([])
         self.result_panel.clear_word()
         self._query_png = None
         self._query_strokes = None
@@ -230,7 +230,7 @@ class MainWindow(QMainWindow):
         self._query_png = png
         self._query_strokes = list(self.canvas.strokes)
         self.candidate_panel.set_state(CandidatePanelState.RECOGNIZING)
-        self.result_panel.set_group_states([], RecognitionMode.MULTI)
+        self.result_panel.set_group_states([])
         self.result_panel.clear_word()
         self.statusBar().showMessage("识别中…")
 
@@ -270,7 +270,7 @@ class MainWindow(QMainWindow):
         for worker in self._group_workers.values():
             worker.cancel()
         self._group_workers.clear()
-        self.result_panel.set_group_states([], RecognitionMode.MULTI)
+        self.result_panel.set_group_states([])
         self.result_panel.clear_word()
         self.result_panel.set_cards_visible(True)
         self.result_panel.word_card.set_char_view_expanded(False)
@@ -325,7 +325,7 @@ class MainWindow(QMainWindow):
         self._single_candidate_warning = candidate_warning
 
         if not visible:
-            self.result_panel.set_group_states([], RecognitionMode.MULTI)
+            self.result_panel.set_group_states([])
             self.result_panel.clear_word()
             self._refresh_multi_status()
             return
@@ -362,7 +362,6 @@ class MainWindow(QMainWindow):
                 GroupResultView(index, GroupStatus.PENDING)
                 for index in range(len(chars))
             ],
-            RecognitionMode.SINGLE,
         )
         for index, char in enumerate(chars):
             self._start_group_lookup(index, char, self._query_png, auto=True)
@@ -586,7 +585,7 @@ class MainWindow(QMainWindow):
             self._word_generation += 1
             self._cancel_word_worker()
             self._current_chars.clear()
-            self.result_panel.set_group_states([], self._query_mode)
+            self.result_panel.set_group_states([])
             self.result_panel.clear_word()
         if self._query_mode == RecognitionMode.MULTI:
             self.statusBar().showMessage(display_message)

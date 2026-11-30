@@ -225,7 +225,7 @@ def show_group_states(window, states, *, favorites=None):
     else:
         window._group_recognition_warnings = [None] * len(states)
     window._group_empty = [False] * len(states)
-    window.result_panel.set_group_states(states, RecognitionMode.SINGLE)
+    window.result_panel.set_group_states(states)
     window.result_panel.set_favorite_chars(window._favorite_chars)
     window._refresh_status()
 

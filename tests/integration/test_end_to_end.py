@@ -16,15 +16,12 @@ from mobian.services.notebook_service import NotebookService
 from mobian.ui.result_panel import GroupResultView, GroupStatus, WordStatus
 
 
-def _show_ready(panel, items, mode=None):
-    from mobian.core.recognition import RecognitionMode
-
+def _show_ready(panel, items):
     panel.set_group_states(
         [
             GroupResultView(index, GroupStatus.READY, item)
             for index, item in enumerate(items)
         ],
-        RecognitionMode.SINGLE if mode is None else mode,
     )
 
 
@@ -40,7 +37,7 @@ def _show_ready_window(window, items, *, mode=None, chars=None):
         window._query_mode = mode
         window.mode_multi.setChecked(mode == RecognitionMode.MULTI)
     window._current_chars = list(chars or [])
-    _show_ready(window.result_panel, items, mode)
+    _show_ready(window.result_panel, items)
     window.result_panel.set_favorite_chars(window._favorite_chars)
     window._refresh_status()
 
