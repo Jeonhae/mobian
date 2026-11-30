@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mobian.core.errors import (
     LocalDictionaryMiss,
+    LocalMultiRecognitionError,
     UserFacingError,
 )
 from mobian.core.models import (
@@ -138,6 +139,11 @@ class FakeTextService:
             source="local-dictionary",
             confirmed_char=char,
         )
+
+
+class FailingTextService(FakeTextService):
+    def recognize_text(self, strokes):
+        raise LocalMultiRecognitionError()
 
 
 class FakeNotebook:
@@ -478,6 +484,24 @@ def test_selecting_other_candidate_replaces_group_result(qtbot):
         lambda: lookup.confirmed_chars == ["龘", "龖"]
         and window.result_panel.item_at(0) is not None
         and window.result_panel.item_at(0).confirmed_char == "龖",
+        timeout=2000,
+    )
+
+
+def test_single_candidate_warning_cleared_on_selection(qtbot):
+    window = make_window(qtbot, FakeLookup())
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    assert MULTI_CANDIDATE_WARNING in (window.result_panel.item_at(0).warning or "")
+
+    window.candidate_panel.group_widgets[0].candidate_buttons[1].click()
+    qtbot.waitUntil(
+        lambda: (item := window.result_panel.item_at(0)) is not None
+        and MULTI_CANDIDATE_WARNING not in (item.warning or ""),
         timeout=2000,
     )
 
@@ -1690,6 +1714,55 @@ def test_multi_query_shows_whole_candidates_and_word(qtbot):
     assert word_dictionary.calls[0] == "四川"
     assert service.text_calls == 1
     assert service.text_strokes == window._query_strokes
+
+
+def test_multi_recognition_failure_has_no_modal(qtbot, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    window = make_window(qtbot, FailingTextService())
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.state is CandidatePanelState.FAILED,
+        timeout=2000,
+    )
+    assert calls == []
+
+
+def test_multi_word_dictionary_missing_shows_error(qtbot):
+    window = make_window(qtbot, FakeTextService(texts=["四川"]))
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.status_label.text() == "词语查询失败",
+        timeout=2000,
+    )
+    assert window.result_panel.word_card.word_label.text() == "四川"
+
+
+def test_multi_word_dictionary_failure_shows_error(qtbot):
+    window = make_window(
+        qtbot,
+        FakeTextService(texts=["四川"]),
+        word_dictionary=FailingWordDictionary(),
+    )
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.status_label.text() == "词语查询失败",
+        timeout=2000,
+    )
+    assert window.result_panel.word_card.word_label.text() == "四川"
 
 
 def test_multi_one_character_shows_single_result(qtbot):
