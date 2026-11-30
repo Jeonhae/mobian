@@ -5,15 +5,9 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mobian.core.errors import UserFacingError
-from mobian.core.models import Candidate, RareCharEntry, Reading
-from mobian.core.recognition import (
-    GroupCandidates,
-    RecognitionGroup,
-    RecognitionMode,
-    RecognitionPlan,
-)
+from mobian.core.models import RareCharEntry, Reading, TextCandidate
 from mobian.infra.tsv_repository import TSVRepository
-from mobian.services.lookup_service import LookupItem
+from mobian.services.lookup_service import LookupItem, TextRecognitionResult
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import Settings
 from mobian.ui.candidate_panel import (
@@ -31,30 +25,21 @@ class _Settings:
         return Settings("nb.tsv")
 
 
-class GatedLookupService:
-    """Real recognition plan with a release gate, mimicking LookupService."""
+class GatedTextLookupService:
+    """Text recognition with a release gate, mimicking LookupService."""
 
     def __init__(self):
         self.started = threading.Event()
         self.release = threading.Event()
         self.fail = False
 
-    def build_recognition_plan(self, mode, png, strokes, canvas_size):
-        group = RecognitionGroup(tuple(strokes or ()), png)
-        return RecognitionPlan(mode, (group,), auto_select=False)
-
-    def recognize_plan(self, plan):
+    def recognize_text(self, strokes):
         self.started.set()
         if not self.release.wait(2.0):
             raise UserFacingError("识别超时")
         if self.fail:
             raise UserFacingError("")
-        return [
-            GroupCandidates(
-                plan.groups[0],
-                (Candidate("甲", 1.0, source="local"),),
-            )
-        ]
+        return TextRecognitionResult((TextCandidate("甲", 1.0),))
 
     def lookup_confirmed(self, char, source_png=None):
         entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
@@ -70,11 +55,8 @@ class GatedLookupService:
 class IdleLookupService:
     """Only needed to construct MainWindow; no recognition is started."""
 
-    def build_recognition_plan(self, mode, png, strokes, canvas_size):
-        return None
-
-    def recognize_plan(self, plan):
-        return []
+    def lookup_confirmed(self, char, source_png=None):
+        raise AssertionError("no lookup expected")
 
 
 def _make_window(qtbot, lookup, tmp_path: Path):
@@ -99,13 +81,13 @@ def test_candidate_panel_lifecycle_from_startup_to_clear(
     monkeypatch.setattr(
         QMessageBox, "warning", lambda *args: warnings.append(args)
     )
-    lookup = GatedLookupService()
+    lookup = GatedTextLookupService()
     window = _make_window(qtbot, lookup, tmp_path)
 
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert window.candidate_panel.placeholder_text == IDLE_PLACEHOLDER
-    assert window.candidate_panel.group_count == 0
+    assert window.candidate_panel.text_group is None
 
     _draw_stroke(qtbot, window.canvas)
     window.query_button.click()
@@ -120,8 +102,9 @@ def test_candidate_panel_lifecycle_from_startup_to_clear(
         lambda: window.candidate_panel.state is CandidatePanelState.READY,
         timeout=3000,
     )
-    assert window.candidate_panel.group_count == 1
-    assert window.candidate_panel.candidate_buttons
+    text_group = window.candidate_panel.text_group
+    assert text_group is not None
+    assert [button.text() for button in text_group.candidate_buttons] == ["甲"]
     qtbot.waitUntil(
         lambda: window.result_panel.item_at(0) is not None, timeout=3000
     )
@@ -144,22 +127,21 @@ def test_candidate_panel_lifecycle_from_startup_to_clear(
     assert window.candidate_panel.placeholder_text == FAILED_PLACEHOLDER
     assert window.candidate_panel.manual_inputs == []
     assert window.statusBar().currentMessage() == FAILED_PLACEHOLDER
-    assert warnings and warnings[-1][1] == "识别失败"
-    assert warnings[-1][2] == FAILED_PLACEHOLDER
+    assert warnings == []
 
     window.clear_button.click()
 
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert window.candidate_panel.placeholder_text == IDLE_PLACEHOLDER
-    assert window.candidate_panel.group_count == 0
+    assert window.candidate_panel.text_group is None
     assert window.statusBar().currentMessage() == "准备就绪"
 
 
-def test_mode_switch_clears_candidates_and_cancels_recognition(
+def test_clear_cancels_recognition_and_ignores_stale_result(
     qtbot, tmp_path: Path
 ):
-    lookup = GatedLookupService()
+    lookup = GatedTextLookupService()
     window = _make_window(qtbot, lookup, tmp_path)
 
     _draw_stroke(qtbot, window.canvas)
@@ -169,14 +151,14 @@ def test_mode_switch_clears_candidates_and_cancels_recognition(
     old_token = window._query_token
     assert worker is not None
 
-    window.mode_multi.setChecked(True)
+    window.clear_button.click()
 
     assert worker._cancelled is True
     assert window._recognition_worker is None
     assert window.query_button.isEnabled()
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.candidate_panel.group_count == 0
+    assert window.candidate_panel.text_group is None
     assert window.candidate_panel.placeholder_text == IDLE_PLACEHOLDER
     assert window.statusBar().currentMessage() == "准备就绪"
 
@@ -184,46 +166,28 @@ def test_mode_switch_clears_candidates_and_cancels_recognition(
     worker.wait(2.0)
     qtbot.wait(50)
     assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.candidate_panel.group_count == 0
 
-    stale_groups = [
-        GroupCandidates(
-            RecognitionGroup((), b"old"), (Candidate("甲", 1.0),)
-        )
-    ]
-    window._on_groups_ready(worker, old_token, stale_groups)
+    stale = TextRecognitionResult((TextCandidate("甲", 1.0),))
+    window._on_text_candidates_ready(worker, old_token, stale)
 
     assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.candidate_panel.group_count == 0
+    assert window.candidate_panel.text_group is None
 
 
 def test_candidate_panel_content_height_caps_and_scrolls(qtbot, tmp_path: Path):
     window = _make_window(qtbot, IdleLookupService(), tmp_path)
-    one_group = [
-        GroupCandidates(
-            RecognitionGroup((), b""),
-            (Candidate("甲", 1.0),),
-        )
-    ]
-
-    window.candidate_panel.set_groups(one_group, RecognitionMode.MULTI)
-    QApplication.processEvents()
-    one_group_height = window.candidate_panel.sizeHint().height()
-    assert window.candidate_panel._scroll.verticalScrollBar().maximum() == 0
-
-    groups = [
-        GroupCandidates(
-            RecognitionGroup((), b""),
-            (Candidate(chr(0x4E00 + index), 1.0),),
-        )
-        for index in range(12)
-    ]
-    window.candidate_panel.set_groups(groups, RecognitionMode.MULTI)
-    QApplication.processEvents()
-
     panel = window.candidate_panel
+
+    panel.set_text_candidates([TextCandidate("甲", 1.0)])
+    QApplication.processEvents()
+    one_candidate_height = panel.sizeHint().height()
+    assert panel._scroll.verticalScrollBar().maximum() == 0
+
+    panel.set_text_candidates([], warning="很长的提示" * 200)
+    QApplication.processEvents()
+
     scroll_bar = panel._scroll.verticalScrollBar()
-    assert panel.sizeHint().height() > one_group_height
+    assert panel.sizeHint().height() > one_candidate_height
     assert panel.sizeHint().height() == MAX_HEIGHT == 260
     assert panel._scroll.height() == panel._max_content_height()
     assert scroll_bar.maximum() > 0
@@ -237,18 +201,10 @@ def test_canvas_stays_fixed_while_candidates_expand(qtbot, tmp_path: Path):
     assert window.minimumHeight() == 760
 
     before = window.canvas.height()
-    groups = [
-        GroupCandidates(
-            RecognitionGroup((), b""),
-            (Candidate(chr(0x4E00 + index), 1.0),),
-        )
-        for index in range(12)
-    ]
-    window.candidate_panel.set_groups(groups, RecognitionMode.MULTI)
+    window.candidate_panel.set_text_candidates([], warning="很长的提示" * 200)
     QApplication.processEvents()
 
-    assert window.candidate_panel.group_count == 12
-    assert window.candidate_panel._scroll.verticalScrollBar().maximum() > 0
+    assert window.candidate_panel.sizeHint().height() == MAX_HEIGHT
     assert window.canvas.height() == before == 400
     assert window.canvas.minimumHeight() == 400
     assert window.canvas.maximumHeight() == 400
@@ -256,14 +212,7 @@ def test_canvas_stays_fixed_while_candidates_expand(qtbot, tmp_path: Path):
 
 def test_candidate_panel_height_caps_at_260(qtbot, tmp_path: Path):
     window = _make_window(qtbot, IdleLookupService(), tmp_path)
-    groups = [
-        GroupCandidates(
-            RecognitionGroup((), b""),
-            (Candidate(chr(0x4E00 + index), 1.0),),
-        )
-        for index in range(12)
-    ]
-    window.candidate_panel.set_groups(groups, RecognitionMode.MULTI)
+    window.candidate_panel.set_text_candidates([], warning="很长的提示" * 200)
     QApplication.processEvents()
 
     panel = window.candidate_panel

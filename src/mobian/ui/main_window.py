@@ -1,5 +1,4 @@
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -17,14 +16,13 @@ from PySide6.QtWidgets import (
 )
 
 from mobian.core.models import Stroke, TextCandidate
-from mobian.core.recognition import RecognitionMode
 from mobian.core.text import fallback_chars, visible_chars
 from mobian.core.validation import ModelOutputError, normalize_char
 from mobian.infra.timing import log_timing
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.infra.word_dictionary import WordDictionary, WordEntry
 from mobian.services.lookup_service import (
-    MULTI_CANDIDATE_WARNING,
+    MULTIPLE_CANDIDATES_WARNING,
     LookupItem,
     LookupService,
     TextRecognitionResult,
@@ -76,7 +74,6 @@ class MainWindow(QMainWindow):
         self.word_dictionary = word_dictionary
         self._word_generation = 0
         self._word_worker: WordLookupWorker | None = None
-        self._current_chars: list[str | None] = []
         self._recognition_worker: TextRecognitionWorker | None = None
         self._current_text: str | None = None
         self._visible_chars: list[str] = []
@@ -86,13 +83,9 @@ class MainWindow(QMainWindow):
         self._char_view_loaded = False
         self._group_workers: dict[int, GroupLookupWorker] = {}
         self._group_generations: list[int] = []
-        self._group_candidate_warnings: list[str | None] = []
-        self._group_recognition_warnings: list[str | None] = []
-        self._group_empty: list[bool] = []
         self._query_token = 0
         self._query_png: bytes | None = None
         self._query_strokes: list[Stroke] | None = None
-        self._query_mode = RecognitionMode.MULTI
         self._favorite_chars: set[str] = set()
         self.setWindowTitle("mobian 生僻字查询")
         self.setMinimumHeight(760)
@@ -168,12 +161,8 @@ class MainWindow(QMainWindow):
             worker.cancel()
         self._group_workers.clear()
         self._group_generations.clear()
-        self._group_candidate_warnings.clear()
-        self._group_recognition_warnings.clear()
-        self._group_empty.clear()
         self._word_generation += 1
         self._cancel_word_worker()
-        self._current_chars.clear()
 
     def _cancel_word_worker(self) -> None:
         if self._word_worker is not None:
@@ -260,10 +249,6 @@ class MainWindow(QMainWindow):
         self._char_view_expanded = False
         self._char_view_loaded = False
         self._group_generations = []
-        self._group_candidate_warnings = []
-        self._group_recognition_warnings = []
-        self._group_empty = []
-        self._current_chars = []
         self._query_token += 1
         self._word_generation += 1
         self._cancel_word_worker()
@@ -301,7 +286,7 @@ class MainWindow(QMainWindow):
         top = candidates[0].text
         visible = visible_chars(top)
         warning = (
-            MULTI_CANDIDATE_WARNING
+            MULTIPLE_CANDIDATES_WARNING
             if len(visible) == 1 and len(candidates) > 1
             else None
         )
@@ -353,10 +338,6 @@ class MainWindow(QMainWindow):
 
     def _start_char_lookups(self, chars: list[str]) -> None:
         self._group_generations = [0] * len(chars)
-        self._group_candidate_warnings = [None] * len(chars)
-        self._group_recognition_warnings = [None] * len(chars)
-        self._group_empty = [False] * len(chars)
-        self._current_chars = list(chars)
         self.result_panel.set_group_states(
             [
                 GroupResultView(index, GroupStatus.PENDING)
@@ -454,8 +435,6 @@ class MainWindow(QMainWindow):
             old_worker.cancel()
         generation = self._group_generations[index] + 1
         self._group_generations[index] = generation
-        if index < len(self._group_empty):
-            self._group_empty[index] = False
         if not auto:
             self.result_panel.set_group_status(index, GroupStatus.UPDATING)
             self._refresh_status()
@@ -491,14 +470,6 @@ class MainWindow(QMainWindow):
             return
         if self._group_generations[index] != generation:
             return
-        candidate_warning = (
-            self._group_candidate_warnings[index]
-            if index < len(self._group_candidate_warnings)
-            else None
-        )
-        combined_warning = _combine_warnings(item.warning, candidate_warning)
-        if combined_warning != item.warning:
-            item = replace(item, warning=combined_warning)
         self.result_panel.set_group_result(index, item)
         self._refresh_status()
 
@@ -578,83 +549,8 @@ class MainWindow(QMainWindow):
         self._reset_multi_result()
         self.statusBar().showMessage(display_message)
 
-    def _group_label(self, index: int) -> str:
-        if self._query_mode == RecognitionMode.MULTI:
-            return f"第 {index + 1} 字"
-        return ""
-
     def _refresh_status(self) -> None:
-        if self._query_mode == RecognitionMode.MULTI:
-            self._refresh_multi_status()
-            return
-        total = len(self._group_generations)
-        items = [self.result_panel.item_at(index) for index in range(total)]
-        failures = [
-            (index, item)
-            for index, item in enumerate(items)
-            if item is not None and not item.ok()
-        ]
-        warnings: list[str] = []
-        for item in items:
-            if item is not None and item.warning:
-                warnings.append(item.warning)
-        for index in range(total):
-            if index < len(self._group_recognition_warnings):
-                warning = self._group_recognition_warnings[index]
-                if warning:
-                    warnings.append(warning)
-        if failures:
-            succeeded = [
-                item for item in items if item is not None and item.ok()
-            ]
-            if succeeded:
-                self.statusBar().showMessage(
-                    f"完成 {len(succeeded)} 个字，{len(failures)} 个失败"
-                )
-            elif len(failures) == 1:
-                index, item = failures[0]
-                message = getattr(item.error, "message", None) or "查询失败"
-                label = self._group_label(index)
-                prefix = f"{label}" if label else ""
-                self.statusBar().showMessage(f"{prefix}查询失败：{message}")
-            else:
-                self.statusBar().showMessage(f"{len(failures)} 个字查询失败")
-            return
-        if warnings:
-            self.statusBar().showMessage("；".join(dict.fromkeys(warnings)))
-            return
-        ready = [item for item in items if item is not None]
-        empty_count = sum(
-            1
-            for index, item in enumerate(items)
-            if item is None
-            and index < len(self._group_empty)
-            and self._group_empty[index]
-        )
-        pending_count = total - len(ready) - empty_count
-        if ready:
-            if pending_count and empty_count:
-                status = (
-                    f"完成 {len(ready)}/{total} 个字，"
-                    "其余查询中或等待手动输入"
-                )
-            elif pending_count:
-                status = f"完成 {len(ready)}/{total} 个字，其余查询中"
-            elif empty_count:
-                status = f"完成 {len(ready)}/{total} 个字，其余等待手动输入"
-            else:
-                status = f"完成 {len(ready)} 个字"
-            self.statusBar().showMessage(status)
-            return
-        if total:
-            if pending_count:
-                self.statusBar().showMessage("查询中…")
-            elif empty_count:
-                self.statusBar().showMessage("等待手动输入")
-            else:
-                self.statusBar().showMessage("查询完成")
-            return
-        self.statusBar().showMessage("本地无候选，请重新书写")
+        self._refresh_multi_status()
 
     def _load_favorite_chars(self) -> tuple[set[str], str | None]:
         try:
@@ -712,9 +608,6 @@ class MainWindow(QMainWindow):
     def _ensure_group_slot(self, index: int) -> None:
         while len(self._group_generations) <= index:
             self._group_generations.append(0)
-            self._group_candidate_warnings.append(None)
-            self._group_recognition_warnings.append(None)
-            self._group_empty.append(False)
 
     def _on_retry(self, index: int) -> None:
         item = self.result_panel.item_at(index)
@@ -742,11 +635,3 @@ class MainWindow(QMainWindow):
         for worker in workers:
             worker.wait(2.0)
         super().closeEvent(event)
-
-
-def _combine_warnings(*warnings: str | None) -> str | None:
-    combined: list[str] = []
-    for warning in warnings:
-        if warning and warning not in combined:
-            combined.append(warning)
-    return "；".join(combined) if combined else None

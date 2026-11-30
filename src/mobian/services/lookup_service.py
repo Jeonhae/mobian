@@ -1,5 +1,4 @@
 import logging
-import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,20 +13,14 @@ from mobian.core.errors import (
     LocalMultiRecognitionError,
     UserFacingError,
 )
-from mobian.core.models import Candidate, RareCharEntry, RecognitionResult, Stroke, TextCandidate
-from mobian.core.recognition import (
-    GroupCandidates,
-    RecognitionGroup,
-    RecognitionMode,
-    RecognitionPlan,
-)
+from mobian.core.models import RareCharEntry, Stroke, TextCandidate
 from mobian.infra.timing import log_timing
 from mobian.infra.windows_ink import LocalHandwritingRecognizer
 from mobian.services.notebook_service import LocalCacheUnavailable
 
 DICTIONARY_UNAVAILABLE_WARNING = "权威字库不可用"
 READING_ONLY_WARNING = "字库未提供释义"
-MULTI_CANDIDATE_WARNING = (
+MULTIPLE_CANDIDATES_WARNING = (
     "本地识别有多个候选，已采用第一个，可点击其他候选或手动输入"
 )
 
@@ -77,18 +70,6 @@ class LookupService:
         self.local_recognizer = local_recognizer
         self.dictionary = dictionary
 
-    def _local_recognize(
-        self, strokes: Sequence[Stroke] | None
-    ) -> tuple[list[Candidate], str | None]:
-        if self.local_recognizer is None or not strokes:
-            return [], None
-        try:
-            return self.local_recognizer.recognize(strokes, max_candidates=3), None
-        except UserFacingError as exc:
-            return [], exc.message
-        except Exception:
-            return [], "本地手写识别失败"
-
     @staticmethod
     def _combine_warnings(*warnings: str | None) -> str | None:
         combined: list[str] = []
@@ -96,19 +77,6 @@ class LookupService:
             if warning and warning not in combined:
                 combined.append(warning)
         return "；".join(combined) if combined else None
-
-    def recognize_local(
-        self, strokes: Sequence[Stroke] | None
-    ) -> RecognitionResult:
-        started = time.perf_counter()
-        candidates, warning = self._local_recognize(strokes)
-        log_timing(
-            "local_recognize",
-            (time.perf_counter() - started) * 1000,
-            candidates=len(candidates),
-            warned=bool(warning),
-        )
-        return RecognitionResult(candidates, warning=warning)
 
     def recognize_text(
         self, strokes: Sequence[Stroke] | None
@@ -125,40 +93,6 @@ class LookupService:
         except Exception as exc:
             _LOGGER.warning("多字整幅识别失败：%s", exc)
             raise LocalMultiRecognitionError() from exc
-
-    def recognize_single(
-        self,
-        png: bytes,
-        strokes: Sequence[Stroke] | None = None,
-    ) -> RecognitionResult:
-        return self.recognize_local(strokes)
-
-    def build_recognition_plan(
-        self,
-        mode: RecognitionMode,
-        png: bytes,
-        strokes: Sequence[Stroke] | None,
-        canvas_size: tuple[int, int] | None = None,
-    ) -> RecognitionPlan | None:
-        if mode is not RecognitionMode.SINGLE:
-            raise ValueError(mode)
-        if self.local_recognizer is None or not strokes:
-            return None
-        group = RecognitionGroup(tuple(strokes), png)
-        return RecognitionPlan(mode, (group,), auto_select=False)
-
-    def recognize_plan(self, plan: RecognitionPlan) -> list[GroupCandidates]:
-        results: list[GroupCandidates] = []
-        for group in plan.groups:
-            result = self.recognize_local(group.strokes)
-            results.append(
-                GroupCandidates(
-                    group=group,
-                    candidates=tuple(result.candidates),
-                    warning=result.warning,
-                )
-            )
-        return results
 
     def _lookup_authoritative(self, char: str) -> DictionaryEntry | None:
         if self.dictionary is None:

@@ -10,24 +10,15 @@ from mobian.core.errors import (
 )
 from mobian.core.models import (
     TSV_HEADER,
-    Candidate,
     RareCharEntry,
     Reading,
-    RecognitionResult,
     TextCandidate,
-)
-from mobian.core.recognition import (
-    GroupCandidates,
-    RecognitionGroup,
-    RecognitionMode,
-    RecognitionPlan,
 )
 from mobian.infra.tsv_repository import NotebookFormatError, TSVRepository
 from mobian.infra.windows_ink import LocalRecognitionError
 from mobian.infra.word_dictionary import WordEntry
 from mobian.services.lookup_service import (
     LookupItem,
-    LookupService,
     TextRecognitionResult,
 )
 from mobian.services.notebook_service import NotebookService
@@ -41,9 +32,6 @@ from mobian.ui.main_window import MainWindow
 from mobian.ui.result_panel import GroupResultView, GroupStatus, WordStatus
 from mobian.ui.worker import (
     GroupLookupWorker,
-    GroupRecognitionWorker,
-    LookupWorker,
-    RecognitionWorker,
     TextRecognitionWorker,
     WordLookupWorker,
 )
@@ -65,38 +53,9 @@ LOCAL_ROW = {column: "" for column in TSV_HEADER}
 LOCAL_ROW.update({"字": "甲", "拼音": "jiǎ", "现代义项": "义"})
 
 
-class SinglePlanFake:
-    def build_recognition_plan(self, mode, png, strokes, canvas_size):
-        group = RecognitionGroup(tuple(strokes or ()), png)
-        return RecognitionPlan(mode, (group,), auto_select=False)
-
-    def recognize_plan(self, plan):
-        results = []
-        for group in plan.groups:
-            result = self.recognize_local(list(group.strokes))
-            results.append(
-                GroupCandidates(group, tuple(result.candidates), result.warning)
-            )
-        return results
-
-
-class FakeLookup(SinglePlanFake):
+class FakeLookup:
     def __init__(self):
-        self.calls = 0
-        self.lookup_calls = 0
-        self.recognize_calls = 0
-        self.recognize_strokes = None
         self.confirmed_chars = []
-        self.relookup_calls = []
-        self.relookup_pngs = []
-
-    def recognize_local(self, strokes=None):
-        self.recognize_calls += 1
-        self.recognize_strokes = strokes
-        return RecognitionResult([
-            Candidate("龘", 1.0, "三个龙", source="local"),
-            Candidate("龖", 0.6, source="local"),
-        ])
 
     def lookup_confirmed(self, char, source_png=None):
         self.confirmed_chars.append(char)
@@ -106,18 +65,6 @@ class FakeLookup(SinglePlanFake):
         entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
         return LookupItem(entry=entry, error=None, source_png=source_png,
                           source="local-dictionary", confirmed_char=char)
-
-    def relookup_item(self, char, source_png=None):
-        self.relookup_calls.append(char)
-        self.relookup_pngs.append(source_png)
-        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
-        return LookupItem(
-            entry=entry,
-            error=None,
-            source_png=source_png,
-            source="local-dictionary",
-            confirmed_char=char,
-        )
 
 
 class FakeTextService:
@@ -206,25 +153,11 @@ def make_window(qtbot, lookup=None, notebook=None, *, word_dictionary=None):
     return window
 
 
-def group(char, *others, png=b""):
-    recognition_group = RecognitionGroup((), png)
-    candidates = tuple(Candidate(value, 1.0) for value in (char, *others))
-    return GroupCandidates(recognition_group, candidates)
-
-
 def show_group_states(window, states, *, favorites=None):
     if favorites is None:
-        favorites, favorite_warning = window._load_favorite_chars()
-    else:
-        favorite_warning = None
+        favorites, _ = window._load_favorite_chars()
     window._favorite_chars = set(favorites)
     window._group_generations = [0] * len(states)
-    window._group_candidate_warnings = [None] * len(states)
-    if favorite_warning:
-        window._group_recognition_warnings = [favorite_warning] * len(states)
-    else:
-        window._group_recognition_warnings = [None] * len(states)
-    window._group_empty = [False] * len(states)
     window.result_panel.set_group_states(states)
     window.result_panel.set_favorite_chars(window._favorite_chars)
     window._refresh_status()
@@ -298,7 +231,8 @@ def test_empty_canvas_shows_message_and_does_not_query(qtbot):
     lookup = FakeLookup()
     window = make_window(qtbot, lookup)
     window.query_button.click()
-    assert lookup.calls == 0
+    assert window.statusBar().currentMessage() == "请先在画布上写字"
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
 
 
 def test_no_mode_radios_and_text_worker_is_used(qtbot):
@@ -388,16 +322,9 @@ def test_clear_cancels_active_recognition_and_group_workers(qtbot):
     assert window._recognition_worker is None
     assert window._group_workers == {}
     assert window._query_png is None
-    assert window._query_mode == RecognitionMode.MULTI
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert window.candidate_panel.placeholder_text == IDLE_PLACEHOLDER
-
-
-def test_worker_cancel_sets_flag(qtbot):
-    worker = LookupWorker(FakeLookup(), b"png", "single")
-    worker.cancel()
-    assert worker._cancelled is True
 
 
 def test_text_candidate_selection_replaces_result(qtbot):
@@ -719,40 +646,6 @@ def capture_warnings(monkeypatch):
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: warnings.append(args))
     return warnings
-
-
-def test_worker_emits_failed_for_unexpected_exception(qtbot):
-    def boom():
-        raise ValueError("kaboom")
-
-    worker = LookupWorker(job=boom)
-    failures = []
-    finished = []
-    worker.failed.connect(failures.append)
-    worker.finished.connect(lambda: finished.append(True))
-
-    with qtbot.waitSignal(worker.finished, timeout=2000):
-        worker.start()
-
-    assert len(failures) == 1
-    assert "kaboom" in failures[0].message
-    assert finished == [True]
-
-
-def test_worker_emits_failed_for_user_facing_job_error(qtbot):
-    error = UserFacingError("boom")
-
-    def fail():
-        raise error
-
-    worker = LookupWorker(job=fail)
-    failures = []
-    worker.failed.connect(failures.append)
-
-    with qtbot.waitSignal(worker.finished, timeout=2000):
-        worker.start()
-
-    assert failures == [error]
 
 
 def test_retry_without_confirmed_char_does_not_start_worker(qtbot):
@@ -1189,179 +1082,6 @@ def test_set_group_result_preserves_favorite_state_without_saving(qtbot):
 
     assert window.result_panel._cards[0].favorite_button.text() == "★"
     assert notebook.saved is None
-
-
-class FakeRecognition(SinglePlanFake):
-    def recognize_local(self, strokes=None):
-        return RecognitionResult([Candidate("龘", 0.9)])
-
-
-def test_recognition_worker_single_plan_requires_one_group(qtbot):
-    class Service:
-        def build_recognition_plan(self, mode, png, strokes, canvas_size):
-            groups = (
-                RecognitionGroup(([(1.0, 1.0, 0.5)],), b"png-1"),
-                RecognitionGroup(([(2.0, 2.0, 0.5)],), b"png-2"),
-            )
-            return RecognitionPlan(mode, groups, auto_select=False)
-
-        def recognize_plan(self, plan):
-            return [
-                GroupCandidates(group, (Candidate("甲", 1.0, source="local"),))
-                for group in plan.groups
-            ]
-
-    worker = RecognitionWorker(Service(), b"png", strokes=[[(1.0, 1.0, 0.5)]])
-    failures = []
-    worker.failed.connect(failures.append)
-    with qtbot.waitSignal(worker.finished, timeout=2000):
-        worker.start()
-    assert failures
-
-
-def test_recognition_worker_passes_strokes(qtbot):
-    class FakeService(SinglePlanFake):
-        def __init__(self):
-            self.calls = []
-
-        def recognize_local(self, strokes=None):
-            self.calls.append(("local", None, strokes))
-            return RecognitionResult([Candidate("龘", 1.0, source="local")])
-
-    service = FakeService()
-    worker = RecognitionWorker(service, b"png", strokes=[[(1.0, 1.0, 0.5)]])
-    with qtbot.waitSignal(worker.finished, timeout=2000):
-        worker.start()
-    assert service.calls[0][2] == [[(1.0, 1.0, 0.5)]]
-
-
-def test_recognition_worker_emits_local_candidates(qtbot):
-    results = []
-    worker = RecognitionWorker(FakeRecognition(), b"png")
-    worker.localCandidatesReady.connect(results.append)
-    with qtbot.waitSignal(worker.finished, timeout=2000):
-        worker.start()
-    assert [c.char for c in results[0].candidates] == ["龘"]
-
-
-def test_recognition_worker_reports_failure(qtbot):
-    class Broken(SinglePlanFake):
-        def recognize_local(self, strokes=None):
-            raise UserFacingError("识别失败")
-
-    failures = []
-    worker = RecognitionWorker(Broken(), b"png")
-    worker.failed.connect(failures.append)
-    with qtbot.waitSignal(worker.finished, timeout=2000):
-        worker.start()
-    assert failures[0].message == "识别失败"
-
-
-def test_recognition_worker_has_no_model_signal(qtbot):
-    worker = RecognitionWorker(FakeRecognition(), b"png")
-    assert not hasattr(worker, "modelStarted")
-    assert not hasattr(worker, "candidatesReady")
-
-
-def test_recognition_worker_local_multiple_emits_only_local_candidates(qtbot):
-    class Service(SinglePlanFake):
-        def recognize_local(self, strokes=None):
-            return RecognitionResult([
-                Candidate("甲", 1.0, source="local"),
-                Candidate("乙", 0.6, source="local"),
-            ])
-
-    worker = RecognitionWorker(Service(), b"png", strokes=[[(1.0, 1.0, 0.5)]])
-    local = []
-    worker.localCandidatesReady.connect(local.append)
-    with qtbot.waitSignal(worker.finished, timeout=2000):
-        worker.start()
-    assert [c.char for c in local[0].candidates] == ["甲", "乙"]
-
-
-def test_recognition_worker_local_empty_emits_empty(qtbot):
-    class Service(SinglePlanFake):
-        def recognize_local(self, strokes=None):
-            return RecognitionResult([])
-
-    worker = RecognitionWorker(Service(), b"png", strokes=[[(1.0, 1.0, 0.5)]])
-    local = []
-    worker.localCandidatesReady.connect(local.append)
-    with qtbot.waitSignal(worker.finished, timeout=2000):
-        worker.start()
-    assert local[0].candidates == []
-
-
-def test_recognition_worker_cancel_sets_flag(qtbot):
-    worker = RecognitionWorker(FakeRecognition(), b"png")
-    worker.cancel()
-    assert worker._cancelled is True
-
-
-def test_recognition_worker_unique_local_stays_local(qtbot):
-    class Service(SinglePlanFake):
-        def recognize_local(self, strokes):
-            return RecognitionResult([Candidate("甲", 1.0, source="local")])
-
-    worker = RecognitionWorker(Service(), b"png")
-    local = []
-    worker.localCandidatesReady.connect(local.append)
-    with qtbot.waitSignal(worker.finished, timeout=2000):
-        worker.start()
-    assert [c.char for c in local[0].candidates] == ["甲"]
-
-
-def test_group_recognition_worker_single_no_plan_emits_empty_group(qtbot):
-    class NoPlan:
-        def build_recognition_plan(self, mode, png, strokes, canvas_size):
-            return None
-
-    worker = GroupRecognitionWorker(
-        NoPlan(), RecognitionMode.SINGLE, b"png", None, None
-    )
-
-    with qtbot.waitSignal(worker.groupsReady, timeout=2000) as blocker:
-        worker.start()
-
-    groups = blocker.args[0]
-    assert len(groups) == 1
-    assert groups[0].candidates == ()
-    assert groups[0].group.source_png == b"png"
-
-
-def test_group_recognition_worker_missing_recognizer_single_keeps_manual(qtbot):
-    service = LookupService(local_recognizer=None)
-    worker = GroupRecognitionWorker(
-        service,
-        RecognitionMode.SINGLE,
-        b"png",
-        strokes=[[(1.0, 1.0, 0.5)]],
-    )
-
-    with qtbot.waitSignal(worker.groupsReady, timeout=2000) as blocker:
-        worker.start()
-
-    groups = blocker.args[0]
-    assert len(groups) == 1
-    assert groups[0].candidates == ()
-    assert groups[0].group.source_png == b"png"
-
-
-def test_group_recognition_worker_reports_local_failure(qtbot):
-    class Broken:
-        def build_recognition_plan(self, mode, png, strokes, canvas_size):
-            raise UserFacingError("切分失败")
-
-    failures = []
-    worker = GroupRecognitionWorker(
-        Broken(), RecognitionMode.MULTI, b"png", strokes=[[(1.0, 1.0, 0.5)]]
-    )
-    worker.failed.connect(failures.append)
-
-    with qtbot.waitSignal(worker.finished, timeout=2000):
-        worker.start()
-
-    assert failures[0].message == "切分失败"
 
 
 def test_group_lookup_worker_carries_index(qtbot):

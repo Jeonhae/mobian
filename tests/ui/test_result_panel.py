@@ -15,7 +15,7 @@ from mobian.core.errors import LocalDictionaryMiss, UserFacingError
 from mobian.core.models import TSV_HEADER, RareCharEntry, Reading
 from mobian.infra.word_dictionary import WordEntry
 from mobian.services.lookup_service import (
-    MULTI_CANDIDATE_WARNING,
+    MULTIPLE_CANDIDATES_WARNING,
     LookupItem,
 )
 from mobian.ui.result_panel import (
@@ -957,11 +957,11 @@ def test_multi_candidate_warning_is_shown_on_card(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     set_ready(panel, 
-        [make_multi_facts_item("㺷", "xù", warning=MULTI_CANDIDATE_WARNING)]
+        [make_multi_facts_item("㺷", "xù", warning=MULTIPLE_CANDIDATES_WARNING)]
     )
     card = panel._cards[0]
     assert card.warning_label is not None
-    assert MULTI_CANDIDATE_WARNING in card.warning_label.text()
+    assert MULTIPLE_CANDIDATES_WARNING in card.warning_label.text()
 
 
 def test_card_without_warning_has_no_warning_label(qtbot):

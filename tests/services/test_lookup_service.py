@@ -7,12 +7,7 @@ from mobian.core.errors import (
     LocalDictionaryMiss,
     LocalMultiRecognitionError,
 )
-from mobian.core.models import Candidate, RareCharEntry, Reading, TextCandidate
-from mobian.core.recognition import (
-    RecognitionGroup,
-    RecognitionMode,
-    RecognitionPlan,
-)
+from mobian.core.models import RareCharEntry, Reading, TextCandidate
 from mobian.infra.unihan import UnihanDataError
 from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.services.lookup_service import LookupItem, LookupService
@@ -44,7 +39,7 @@ def jue_entry():
 
 
 def test_lookup_service_constructs_without_model_client():
-    service = LookupService(local_recognizer=FakeLocal([local_candidate("甲")]))
+    service = LookupService()
     assert service is not None
 
 
@@ -58,13 +53,6 @@ def test_lookup_service_has_no_model_entry_points():
         "prepare",
     ):
         assert not hasattr(service, name)
-
-
-def test_recognize_single_stays_local_and_never_calls_model():
-    local = FakeLocal([local_candidate("甲"), local_candidate("乙")])
-    service = LookupService(local_recognizer=local)
-    result = service.recognize_single(b"raw", [[(1.0, 1.0, 0.5)]])
-    assert [c.char for c in result.candidates] == ["甲", "乙"]
 
 
 def test_lookup_item_display_row_supports_entry_and_local_row():
@@ -252,160 +240,6 @@ def test_relookup_item_dictionary_error_is_local_miss_with_warning():
     assert not item.ok()
     assert isinstance(item.error, LocalDictionaryMiss)
     assert item.warning
-
-
-class FakeLocal:
-    def __init__(self, candidates=None, error=None):
-        self.candidates = list(candidates or [])
-        self.error = error
-        self.calls = 0
-
-    def recognize(self, strokes, *, max_candidates=3):
-        self.calls += 1
-        if self.error is not None:
-            raise self.error
-        return list(self.candidates)
-
-
-def local_candidate(char):
-    return Candidate(char, 1.0, source="local")
-
-
-def test_unique_local_candidate_stays_local():
-    local = FakeLocal([local_candidate("龘")])
-    service = LookupService(local_recognizer=local)
-    result = service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
-    assert [c.char for c in result.candidates] == ["龘"]
-    assert result.candidates[0].source == "local"
-
-
-def test_multiple_local_candidates_stay_local():
-    local = FakeLocal([local_candidate("甲"), local_candidate("乙")])
-    service = LookupService(local_recognizer=local)
-    result = service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
-    assert [c.char for c in result.candidates] == ["甲", "乙"]
-
-
-def test_no_local_candidates_return_empty():
-    local = FakeLocal([])
-    service = LookupService(local_recognizer=local)
-    result = service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
-    assert result.candidates == []
-
-
-def test_local_unavailable_returns_warning():
-    local = FakeLocal(error=LocalRecognizerUnavailable("未安装中文手写语言包"))
-    service = LookupService(local_recognizer=local)
-    result = service.recognize_single(b"png", [[(1.0, 1.0, 0.5)]])
-    assert result.warning == "未安装中文手写语言包"
-    assert result.candidates == []
-
-
-def test_recognize_local_returns_candidates():
-    local = FakeLocal([local_candidate("甲"), local_candidate("乙")])
-    service = LookupService(local_recognizer=local)
-    result = service.recognize_local([[(1.0, 1.0, 0.5)]])
-    assert [c.char for c in result.candidates] == ["甲", "乙"]
-
-
-def test_recognize_local_warns_when_unavailable():
-    local = FakeLocal(error=LocalRecognizerUnavailable("未安装中文手写语言包"))
-    service = LookupService(local_recognizer=local)
-    result = service.recognize_local([[(1.0, 1.0, 0.5)]])
-    assert result.candidates == []
-    assert result.warning == "未安装中文手写语言包"
-
-
-class SequenceLocal:
-    def __init__(self, results):
-        self.results = iter(results)
-
-    def recognize(self, strokes, *, max_candidates=3):
-        result = next(self.results)
-        if isinstance(result, Exception):
-            raise result
-        return result
-
-
-def test_single_plan_has_one_group_and_source_png():
-    service = LookupService(local_recognizer=FakeLocal([]))
-    strokes = [[(1.0, 1.0, 0.5)]]
-    plan = service.build_recognition_plan(
-        RecognitionMode.SINGLE, b"png", strokes, (100, 100)
-    )
-    assert plan is not None
-    assert plan.mode is RecognitionMode.SINGLE
-    assert len(plan.groups) == 1
-    assert plan.groups[0].source_png == b"png"
-    assert plan.groups[0].strokes == tuple(strokes)
-    assert plan.auto_select is False
-
-
-def test_single_plan_returns_none_without_local_or_strokes():
-    no_local = LookupService()
-    assert (
-        no_local.build_recognition_plan(
-            RecognitionMode.SINGLE, b"png", [[(1.0, 1.0, 0.5)]], (100, 100)
-        )
-        is None
-    )
-    service = LookupService(local_recognizer=FakeLocal([]))
-    assert (
-        service.build_recognition_plan(RecognitionMode.SINGLE, b"png", None, (100, 100))
-        is None
-    )
-    assert (
-        service.build_recognition_plan(RecognitionMode.SINGLE, b"png", [], (100, 100))
-        is None
-    )
-
-
-def test_build_recognition_plan_rejects_unknown_mode():
-    service = LookupService(local_recognizer=FakeLocal([]))
-    with pytest.raises(ValueError):
-        service.build_recognition_plan(
-            "stamp",  # type: ignore[arg-type]
-            b"png",
-            [[(1.0, 1.0, 0.5)]],
-            (100, 100),
-        )
-
-
-def test_recognize_plan_preserves_candidate_and_group_order():
-    groups = (
-        RecognitionGroup(([(10, 10, 0.5)],), b"seg-1"),
-        RecognitionGroup(([(100, 10, 0.5)],), b"seg-2"),
-    )
-    plan = RecognitionPlan(RecognitionMode.MULTI, groups, auto_select=True)
-    local = SequenceLocal(
-        [
-            [Candidate("甲", 1.0, source="local"), Candidate("由", 0.6, source="local")],
-            [Candidate("乙", 1.0, source="local")],
-        ]
-    )
-    service = LookupService(local_recognizer=local)
-    results = service.recognize_plan(plan)
-    assert [candidate.char for candidate in results[0].candidates] == ["甲", "由"]
-    assert [candidate.char for candidate in results[1].candidates] == ["乙"]
-    assert [result.group.source_png for result in results] == [b"seg-1", b"seg-2"]
-    assert results[0].group is plan.groups[0]
-    assert results[1].group is plan.groups[1]
-    assert [result.warning for result in results] == [None, None]
-
-
-def test_recognize_plan_preserves_empty_candidates_and_local_warning():
-    groups = (
-        RecognitionGroup(([(10, 10, 0.5)],), b"seg-1"),
-        RecognitionGroup(([(100, 10, 0.5)],), b"seg-2"),
-    )
-    plan = RecognitionPlan(RecognitionMode.MULTI, groups, auto_select=True)
-    local = SequenceLocal([[], LocalRecognizerUnavailable("未安装中文手写语言包")])
-    service = LookupService(local_recognizer=local)
-    results = service.recognize_plan(plan)
-    assert results[0].candidates == ()
-    assert results[0].warning is None
-    assert results[1].candidates == ()
-    assert results[1].warning == "未安装中文手写语言包"
 
 
 class FakeTextInk:

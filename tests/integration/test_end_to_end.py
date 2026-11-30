@@ -6,10 +6,9 @@ from PySide6.QtCore import QPoint, Qt
 
 from mobian.core.dictionary import DictionaryEntry, DictionaryRegistry
 from mobian.core.errors import LocalDictionaryMiss
-from mobian.core.models import TSV_HEADER, Candidate
+from mobian.core.models import TSV_HEADER, TextCandidate
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.infra.unihan import UnihanDictionary
-from mobian.infra.windows_ink import LocalRecognizerUnavailable
 from mobian.infra.word_dictionary import WordDictionary
 from mobian.services.lookup_service import LookupService
 from mobian.services.notebook_service import NotebookService
@@ -25,18 +24,9 @@ def _show_ready(panel, items):
     )
 
 
-def _show_ready_window(window, items, *, mode=None, chars=None):
-    from mobian.core.recognition import RecognitionMode
-
+def _show_ready_window(window, items):
     window._favorite_chars, _ = window._load_favorite_chars()
     window._group_generations = [0] * len(items)
-    window._group_candidate_warnings = [None] * len(items)
-    window._group_recognition_warnings = [None] * len(items)
-    window._group_empty = [False] * len(items)
-    if mode is not None:
-        window._query_mode = mode
-        window.mode_multi.setChecked(mode == RecognitionMode.MULTI)
-    window._current_chars = list(chars or [])
     _show_ready(window.result_panel, items)
     window.result_panel.set_favorite_chars(window._favorite_chars)
     window._refresh_status()
@@ -63,15 +53,12 @@ def _word_entry(word: str, pinyin: str, definition: str) -> dict[str, object]:
     }
 
 
-class FakeLocal:
-    def __init__(self, candidates=None, error=None):
-        self.candidates = list(candidates or [])
-        self.error = error
+class FakeTextInk:
+    def __init__(self, texts=None):
+        self.texts = list(texts or [])
 
-    def recognize(self, strokes, *, max_candidates=3):
-        if self.error is not None:
-            raise self.error
-        return list(self.candidates)
+    def recognize_text(self, strokes, *, max_candidates=3):
+        return [TextCandidate(text, 1.0, source="local") for text in self.texts]
 
 
 class StaticDictionary:
@@ -116,14 +103,14 @@ def test_local_hit_uses_only_local_sources(tmp_path: Path):
     notebook.save_rows([{"字": "龘", "拼音": "dá", "现代义项": "龙飞之貌"}])
     lookup = LookupService(
         local_lookup=notebook.find_complete_row,
-        local_recognizer=FakeLocal([Candidate("龘", 1.0, source="local")]),
+        local_recognizer=FakeTextInk(["龘"]),
     )
 
-    result = lookup.recognize_single(b"fake-png", [[(1.0, 1.0, 0.5)]])
-    assert result.candidates[0].char == "龘"
+    result = lookup.recognize_text([[(1.0, 1.0, 0.5)]])
+    assert result.candidates[0].text == "龘"
     assert result.candidates[0].source == "local"
 
-    item = lookup.lookup_confirmed(result.candidates[0].char, source_png=b"fake-png")
+    item = lookup.lookup_confirmed(result.candidates[0].text, source_png=b"fake-png")
     assert item.ok()
     assert item.source == "local"
     assert not hasattr(lookup, "client")
@@ -131,60 +118,13 @@ def test_local_hit_uses_only_local_sources(tmp_path: Path):
 
 def test_local_miss_is_local_only(tmp_path: Path):
     notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
-    lookup = LookupService(
-        local_lookup=notebook.find_complete_row,
-        local_recognizer=FakeLocal([Candidate("龘", 1.0, source="local")]),
-    )
+    lookup = LookupService(local_lookup=notebook.find_complete_row)
 
     item = lookup.lookup_confirmed("龘", source_png=b"fake-png")
 
     assert isinstance(item.error, LocalDictionaryMiss)
     assert item.source is None
     assert item.explanation is None
-
-
-def test_local_unique_candidate_stays_local():
-    lookup = LookupService(
-        local_recognizer=FakeLocal([Candidate("甲", 1.0, source="local")]),
-    )
-    result = lookup.recognize_single(b"fake-png", [[(1.0, 1.0, 0.5)]])
-    assert [c.char for c in result.candidates] == ["甲"]
-    assert result.candidates[0].source == "local"
-    assert result.warning is None
-
-
-def test_local_ambiguous_candidates_stay_local():
-    lookup = LookupService(
-        local_recognizer=FakeLocal(
-            [
-                Candidate("甲", 1.0, source="local"),
-                Candidate("乙", 0.6, source="local"),
-            ]
-        ),
-    )
-    result = lookup.recognize_single(b"fake-png", [[(1.0, 1.0, 0.5)]])
-
-    assert [c.char for c in result.candidates] == ["甲", "乙"]
-
-
-def test_local_empty_candidates_stay_local():
-    lookup = LookupService(local_recognizer=FakeLocal([]))
-    result = lookup.recognize_single(b"fake-png", [[(1.0, 1.0, 0.5)]])
-
-    assert result.candidates == []
-    assert result.warning is None
-
-
-def test_windows_ink_unavailable_stays_local():
-    lookup = LookupService(
-        local_recognizer=FakeLocal(
-            error=LocalRecognizerUnavailable("未安装中文手写语言包")
-        ),
-    )
-    result = lookup.recognize_single(b"fake-png", [[(1.0, 1.0, 0.5)]])
-
-    assert result.candidates == []
-    assert result.warning == "未安装中文手写语言包"
 
 
 def test_lookup_then_save_then_update_dedupes(tmp_path: Path):
@@ -503,7 +443,6 @@ def test_whole_text_query_shows_text_candidates(qtbot, tmp_path: Path):
     qtbot.mouseMove(window.canvas, pos=QPoint(30, 30))
     qtbot.mouseRelease(window.canvas, Qt.LeftButton, pos=QPoint(30, 30))
 
-    window.mode_multi.setChecked(True)
     window.query_button.click()
 
     qtbot.waitUntil(
@@ -544,7 +483,6 @@ def test_word_card_ready_from_two_char_text_with_real_word_data(qtbot, tmp_path:
     qtbot.mouseMove(window.canvas, pos=QPoint(30, 30))
     qtbot.mouseRelease(window.canvas, Qt.LeftButton, pos=QPoint(30, 30))
 
-    window.mode_multi.setChecked(True)
     window.query_button.click()
 
     qtbot.waitUntil(
@@ -592,7 +530,6 @@ def test_word_card_not_found_keeps_char_cards(qtbot, tmp_path: Path):
     qtbot.mouseMove(window.canvas, pos=QPoint(30, 30))
     qtbot.mouseRelease(window.canvas, Qt.LeftButton, pos=QPoint(30, 30))
 
-    window.mode_multi.setChecked(True)
     window.query_button.click()
 
     qtbot.waitUntil(
@@ -639,7 +576,6 @@ def test_changing_char_view_recomposes_word_and_ignores_stale_result(qtbot, tmp_
     qtbot.mouseMove(window.canvas, pos=QPoint(30, 30))
     qtbot.mouseRelease(window.canvas, Qt.LeftButton, pos=QPoint(30, 30))
 
-    window.mode_multi.setChecked(True)
     window.query_button.click()
 
     qtbot.waitUntil(
@@ -648,7 +584,7 @@ def test_changing_char_view_recomposes_word_and_ignores_stale_result(qtbot, tmp_
     )
     window.result_panel.word_card.char_view_button.click()
     qtbot.waitUntil(
-        lambda: len(window._current_chars) == 2, timeout=3000
+        lambda: len(window._group_generations) == 2, timeout=3000
     )
     stale_generation = window._word_generation
     stale_entry = dictionary.lookup("动脉")

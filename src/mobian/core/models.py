@@ -23,14 +23,6 @@ class Reading:
 
 
 @dataclass
-class Candidate:
-    char: str
-    confidence: float
-    evidence: str = ""
-    source: str = "local"
-
-
-@dataclass
 class TextCandidate:
     text: str
     confidence: float = 1.0
@@ -42,12 +34,6 @@ class TextCandidate:
         if not normalized:
             raise ValueError("text candidate cannot be empty")
         self.text = normalized
-
-
-@dataclass
-class RecognitionResult:
-    candidates: list[Candidate] = field(default_factory=list)
-    warning: str | None = None
 
 
 @dataclass
