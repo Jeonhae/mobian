@@ -293,7 +293,9 @@ class MainWindow(QMainWindow):
 
         if not candidates:
             self._reset_multi_result()
-            self.statusBar().showMessage("无本地候选，请手动输入")
+            self.statusBar().showMessage(
+                self._with_favorite_warning("无本地候选，请手动输入")
+            )
             return
 
         top = candidates[0].text

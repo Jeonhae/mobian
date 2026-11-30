@@ -580,6 +580,7 @@ def test_recognition_failure_keeps_candidate_panel_visible_and_failed(qtbot):
     assert window.candidate_panel.state is CandidatePanelState.FAILED
     assert window.candidate_panel.placeholder_text == "没有识别到字"
     assert window.candidate_panel.manual_inputs == []
+    assert window.query_button.isEnabled()
 
 
 def test_recognition_failure_with_empty_message_uses_default_placeholder(
@@ -600,11 +601,11 @@ def test_recognition_failure_with_empty_message_uses_default_placeholder(
     assert window.candidate_panel.state is CandidatePanelState.FAILED
     assert (
         window.candidate_panel.placeholder_text
-        == "识别失败，请重写或改用其他模式"
+        == "识别失败，请重写"
     )
     assert (
         window.statusBar().currentMessage()
-        == "识别失败，请重写或改用其他模式"
+        == "识别失败，请重写"
     )
     assert warnings == []
 
@@ -857,9 +858,9 @@ def test_unified_one_char_retry_failure_status(qtbot):
         lambda: window.result_panel.item_at(0) is not None, timeout=2000
     )
     card = window.result_panel._cards[0]
-    retry = card.findChild(QPushButton, None)
-    assert retry is not None
-    assert retry.text() == "重试"
+    retry = next(
+        button for button in card.findChildren(QPushButton) if button.text() == "重试"
+    )
 
     retry.click()
 
@@ -1154,6 +1155,21 @@ def test_favorite_warning_does_not_mask_no_text(qtbot):
         and "读取生词本失败" in window.statusBar().currentMessage(),
         timeout=2000,
     )
+
+
+def test_no_candidates_with_notebook_failure_shows_both(qtbot):
+    window = make_window(
+        qtbot,
+        FakeTextService(texts=[]),
+        FakeNotebook(fail_on_list=True),
+    )
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: "无本地候选" in window.statusBar().currentMessage(),
+        timeout=2000,
+    )
+    assert "读取生词本失败" in window.statusBar().currentMessage()
 
 
 def test_set_group_result_preserves_favorite_state_without_saving(qtbot):

@@ -24,7 +24,7 @@ MIN_HEIGHT = 80
 EMPTY_CANDIDATES_NOTICE = "无本地候选，请手动输入"
 IDLE_PLACEHOLDER = "书写后显示本地候选"
 RECOGNIZING_PLACEHOLDER = "识别中…"
-FAILED_PLACEHOLDER = "识别失败，请重写或改用其他模式"
+FAILED_PLACEHOLDER = "识别失败，请重写"
 
 
 class CandidatePanelState(Enum):

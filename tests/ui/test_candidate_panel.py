@@ -57,7 +57,7 @@ def test_failed_state_default_message(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
     panel.set_state(CandidatePanelState.FAILED)
-    assert panel.placeholder.text() == "识别失败，请重写或改用其他模式"
+    assert panel.placeholder.text() == "识别失败，请重写"
 
 
 def test_failed_state_empty_message_is_intentional(qtbot):
