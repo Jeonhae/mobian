@@ -976,6 +976,14 @@ def test_recognize_text_without_recognizer_raises_multi_error():
         LookupService().recognize_text([[(1.0, 1.0, 0.5)]])
 
 
+@pytest.mark.parametrize("strokes", [None, []])
+def test_recognize_text_empty_strokes_raise_without_recognizer_call(strokes):
+    ink = FakeTextInk([TextCandidate("四川", 1.0)])
+    with pytest.raises(LocalMultiRecognitionError):
+        LookupService(local_recognizer=ink).recognize_text(strokes)
+    assert ink.calls == []
+
+
 def test_recognize_text_user_facing_error_propagates():
     ink = FakeTextInk(error=LocalRecognizerUnavailable("未安装中文手写语言包"))
     with pytest.raises(LocalRecognizerUnavailable, match="中文"):
