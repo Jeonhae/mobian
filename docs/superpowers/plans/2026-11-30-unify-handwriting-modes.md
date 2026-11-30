@@ -908,7 +908,7 @@ If a tablet is available:
 7. Force an Ink failure -> FAILED placeholder + status, no modal.
 8. Verify no 单字/多字 radio remains.
 
-If no tablet is available, report that only startup smoke was verified.
+If no tablet is available, report that only startup smoke was verified. Manual handwriting was not performed in this implementation; the plan step is marked complete because the limitation was recorded, not because the tablet flow was executed.
 
 ---
 
