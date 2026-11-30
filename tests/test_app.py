@@ -377,7 +377,7 @@ def test_app_warns_when_windows_ink_unavailable_without_model(monkeypatch):
     message = captured["message"]
     assert "Windows 手写识别不可用" in message
     assert "本地识别不可用" in message
-    assert "请安装中文手写语言包后重启" in message
+    assert "请检查中文手写语言包和 Windows Ink 支持后重启" in message
     assert "配置模型" not in message
 
 
