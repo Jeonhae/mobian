@@ -217,6 +217,9 @@ class FakeGroupService:
         self.lookup_calls = 0
         self.lookup_chars = []
 
+    def recognize_text(self, strokes):
+        return TextRecognitionResult(())
+
     def build_recognition_plan(self, mode, png, strokes, canvas_size):
         self.plan_args = (mode, png, strokes, canvas_size)
         groups = (
@@ -2875,3 +2878,18 @@ def test_multi_candidate_switch_requeries_word(qtbot):
     window.candidate_panel.text_group.candidate_buttons[1].click()
     qtbot.waitUntil(lambda: word_dictionary.calls[-1] == "罒川", timeout=2000)
 
+
+def test_multi_manual_input_requeries_word(qtbot):
+    service = FakeTextService(texts=[])
+    word_dictionary = FakeWordDictionary({"重庆": make_word_entry("重庆")})
+    window = make_window(qtbot, service, word_dictionary=word_dictionary)
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.text_group is not None, timeout=2000
+    )
+    window.candidate_panel.text_group.manual_input.setText("重庆")
+    window.candidate_panel.text_group.manual_button.click()
+    qtbot.waitUntil(lambda: word_dictionary.calls == ["重庆"], timeout=2000)

@@ -372,6 +372,7 @@ class MainWindow(QMainWindow):
         self._group_recognition_warnings = []
         self._group_empty = []
         self._current_chars = []
+        self._query_token += 1
         self._word_generation += 1
         self._cancel_word_worker()
         for worker in self._group_workers.values():
@@ -392,18 +393,16 @@ class MainWindow(QMainWindow):
             return
         self._recognition_worker = None
         self.query_button.setEnabled(True)
-        self._reset_multi_result()
         self._favorite_chars, favorite_warning = self._load_favorite_chars()
         self.result_panel.set_favorite_chars(self._favorite_chars)
         candidates: list[TextCandidate] = list(result.candidates)
         self.candidate_panel.set_text_candidates(candidates)
 
-        if not result.candidates:
-            self.result_panel.set_group_states([], RecognitionMode.MULTI)
-            self.result_panel.clear_word()
+        if not candidates:
+            self._reset_multi_result()
             self.statusBar().showMessage("无本地候选，请手动输入")
             return
-        self._apply_multi_text(result.candidates[0].text)
+        self._apply_multi_text(candidates[0].text)
         if favorite_warning:
             self.statusBar().showMessage(favorite_warning)
 
@@ -418,24 +417,8 @@ class MainWindow(QMainWindow):
         self._apply_multi_text(text)
 
     def _apply_multi_text(self, text: str) -> None:
+        self._reset_multi_result()
         self._current_text = text
-        self._fallback_chars = []
-        self._char_view_expanded = False
-        self._char_view_loaded = False
-        self._group_generations = []
-        self._group_candidate_warnings = []
-        self._group_recognition_warnings = []
-        self._group_empty = []
-        self._current_chars = []
-        self._word_generation += 1
-        self._cancel_word_worker()
-        for worker in self._group_workers.values():
-            worker.cancel()
-        self._group_workers.clear()
-        self.result_panel.set_group_states([], RecognitionMode.MULTI)
-        self.result_panel.clear_word()
-        self.result_panel.set_cards_visible(True)
-        self.result_panel.word_card.set_char_view_expanded(False)
 
         if len(text) == 1:
             self._start_char_lookups([text])
@@ -451,6 +434,7 @@ class MainWindow(QMainWindow):
             self._refresh_multi_status()
             return
         self.result_panel.set_word_status(WordStatus.PENDING, text)
+        self._refresh_multi_status()
         worker = WordLookupWorker(self.word_dictionary, generation, text)
         worker.resultReady.connect(self._on_word_result)
         worker.failed.connect(self._on_word_failed)
@@ -481,13 +465,14 @@ class MainWindow(QMainWindow):
             return
         if self._char_view_expanded and self._group_generations:
             total = len(self._group_generations)
-            ready = sum(
-                1
-                for index in range(total)
-                if self.result_panel.item_at(index) is not None
-            )
-            if ready < total:
+            items = [self.result_panel.item_at(index) for index in range(total)]
+            ready = sum(1 for item in items if item is not None and item.ok())
+            failures = sum(1 for item in items if item is not None and not item.ok())
+            pending = total - ready - failures
+            if pending:
                 self.statusBar().showMessage(f"逐字查询中… {ready}/{total}")
+            elif failures:
+                self.statusBar().showMessage(f"完成 {ready} 个字，{failures} 个失败")
             else:
                 self.statusBar().showMessage(f"完成 {ready} 个字")
             return
@@ -495,8 +480,10 @@ class MainWindow(QMainWindow):
             item = self.result_panel.item_at(0)
             if item is None:
                 self.statusBar().showMessage("查询中…")
-            else:
+            elif item.ok():
                 self.statusBar().showMessage(f"完成「{self._current_text}」")
+            else:
+                self.statusBar().showMessage("查询失败")
             return
         status = self.result_panel.word_status
         if status is WordStatus.PENDING:
@@ -689,15 +676,18 @@ class MainWindow(QMainWindow):
         self.candidate_panel.set_state(
             CandidatePanelState.FAILED, message or None
         )
-        self._group_generations = []
-        self._group_candidate_warnings = []
-        self._group_recognition_warnings = []
-        self._group_empty = []
-        self._word_generation += 1
-        self._cancel_word_worker()
-        self._current_chars.clear()
-        self.result_panel.set_group_states([], self._query_mode)
-        self.result_panel.clear_word()
+        if self._query_mode == RecognitionMode.MULTI:
+            self._reset_multi_result()
+        else:
+            self._group_generations = []
+            self._group_candidate_warnings = []
+            self._group_recognition_warnings = []
+            self._group_empty = []
+            self._word_generation += 1
+            self._cancel_word_worker()
+            self._current_chars.clear()
+            self.result_panel.set_group_states([], self._query_mode)
+            self.result_panel.clear_word()
         if (
             isinstance(error, LocalMultiRecognitionError)
             and self._query_mode == RecognitionMode.MULTI
