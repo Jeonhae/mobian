@@ -23,5 +23,5 @@ def test_local_dictionary_miss_message():
 
 def test_local_multi_recognition_error_is_local_only():
     message = LocalMultiRecognitionError().message
-    assert "多字本地识别失败" in message
+    assert "本地识别失败" in message
     assert "模型" not in message

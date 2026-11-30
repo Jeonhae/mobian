@@ -307,7 +307,7 @@ def test_main_combines_startup_warnings(monkeypatch):
     assert app.main([]) == 0
     message = captured["message"]
     assert "Windows 手写识别不可用" in message
-    assert "单字和多字本地识别均不可用" in message
+    assert "本地识别不可用" in message
     assert "权威字库不可用" in message
 
 
@@ -376,7 +376,7 @@ def test_app_warns_when_windows_ink_unavailable_without_model(monkeypatch):
     assert app.main([]) == 0
     message = captured["message"]
     assert "Windows 手写识别不可用" in message
-    assert "单字和多字本地识别均不可用" in message
+    assert "本地识别不可用" in message
     assert "手动输入" in message
     assert "配置模型" not in message
 

@@ -91,7 +91,7 @@ class LookupService:
         except UserFacingError:
             raise
         except Exception as exc:
-            _LOGGER.warning("多字整幅识别失败：%s", exc)
+            _LOGGER.warning("整幅识别失败：%s", exc)
             raise LocalMultiRecognitionError() from exc
 
     def _lookup_authoritative(self, char: str) -> DictionaryEntry | None:
