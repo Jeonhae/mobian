@@ -4,13 +4,18 @@ from collections.abc import Sequence
 from typing import Any, Protocol
 
 from mobian.core.errors import UserFacingError
-from mobian.core.models import Candidate, Stroke
+from mobian.core.models import Candidate, Stroke, TextCandidate
+from mobian.core.text import unique_text_candidates
 
 
 class LocalHandwritingRecognizer(Protocol):
     def recognize(
         self, strokes: Sequence[Stroke], *, max_candidates: int = 3
     ) -> list[Candidate]: ...
+
+    def recognize_text(
+        self, strokes: Sequence[Stroke], *, max_candidates: int = 3
+    ) -> list[TextCandidate]: ...
 
 
 class LocalRecognizerUnavailable(UserFacingError):
@@ -71,46 +76,48 @@ class WindowsInkRecognizer:
 
         self._container: Any = container
 
+    def _build_ink_container(self, strokes: Sequence[Stroke]) -> Any | None:
+        from winrt.windows.foundation import Point
+        from winrt.windows.foundation.numerics import Matrix3x2
+        from winrt.windows.ui.input.inking import (
+            InkPoint,
+            InkStrokeBuilder,
+            InkStrokeContainer,
+        )
+
+        container = InkStrokeContainer()
+        builder = InkStrokeBuilder()
+        transform = Matrix3x2(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        added = False
+        for stroke in strokes:
+            points = []
+            for x, y, pressure in stroke:
+                if not (math.isfinite(x) and math.isfinite(y)):
+                    continue
+                points.append(
+                    InkPoint(
+                        Point(float(x), float(y)),
+                        min(1.0, max(0.0, float(pressure))),
+                    )
+                )
+            if len(points) < 2:
+                continue
+            container.add_stroke(
+                builder.create_stroke_from_ink_points(points, transform)
+            )
+            added = True
+        return container if added else None
+
     def recognize(
         self, strokes: Sequence[Stroke], *, max_candidates: int = 3
     ) -> list[Candidate]:
         if not strokes:
             return []
         try:
-            from winrt.windows.foundation import Point
-            from winrt.windows.foundation.numerics import Matrix3x2
-            from winrt.windows.ui.input.inking import (
-                InkPoint,
-                InkRecognitionTarget,
-                InkStrokeBuilder,
-                InkStrokeContainer,
-            )
-        except Exception as exc:
-            raise LocalRecognizerUnavailable("Windows Ink 不可用") from exc
+            from winrt.windows.ui.input.inking import InkRecognitionTarget
 
-        try:
-            ink_container = InkStrokeContainer()
-            builder = InkStrokeBuilder()
-            transform = Matrix3x2(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-            added = False
-            for stroke in strokes:
-                points = []
-                for x, y, pressure in stroke:
-                    if not (math.isfinite(x) and math.isfinite(y)):
-                        continue
-                    points.append(
-                        InkPoint(
-                            Point(float(x), float(y)),
-                            min(1.0, max(0.0, float(pressure))),
-                        )
-                    )
-                if len(points) < 2:
-                    continue
-                ink_container.add_stroke(
-                    builder.create_stroke_from_ink_points(points, transform)
-                )
-                added = True
-            if not added:
+            ink_container = self._build_ink_container(strokes)
+            if ink_container is None:
                 return []
             results = asyncio.run(
                 self._recognize_async(ink_container, InkRecognitionTarget.ALL)
@@ -119,6 +126,48 @@ class WindowsInkRecognizer:
             for result in results:
                 texts.extend(str(text) for text in result.get_text_candidates())
             return _candidates_from_texts(texts, max_candidates)
+        except UserFacingError:
+            raise
+        except Exception as exc:
+            raise LocalRecognitionError("Windows Ink 识别失败") from exc
+
+    def recognize_text(
+        self, strokes: Sequence[Stroke], *, max_candidates: int = 3
+    ) -> list[TextCandidate]:
+        if not strokes:
+            return []
+        try:
+            from winrt.windows.ui.input.inking import InkRecognitionTarget
+
+            ink_container = self._build_ink_container(strokes)
+            if ink_container is None:
+                return []
+            results = asyncio.run(
+                self._recognize_async(ink_container, InkRecognitionTarget.ALL)
+            )
+
+            texts: list[str] = []
+            if len(results) > 1:
+                top_texts: list[str] = []
+                for result in results:
+                    candidates = [
+                        str(text).strip()
+                        for text in result.get_text_candidates()
+                    ]
+                    if candidates:
+                        top_texts.append(candidates[0])
+                if top_texts:
+                    texts = ["".join(top_texts)]
+            else:
+                for result in results:
+                    texts.extend(str(text) for text in result.get_text_candidates())
+
+            unique = unique_text_candidates(texts, max_candidates)
+            confidence = 1.0 if len(unique) == 1 else 0.6
+            return [
+                TextCandidate(text, confidence, source="local")
+                for text in unique
+            ]
         except UserFacingError:
             raise
         except Exception as exc:

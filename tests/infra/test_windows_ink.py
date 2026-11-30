@@ -54,3 +54,54 @@ def test_no_chinese_recognizer_is_reported_as_unavailable(monkeypatch):
     monkeypatch.setitem(sys.modules, "winrt.windows.ui.input.inking", module)
     with pytest.raises(LocalRecognizerUnavailable, match="中文"):
         WindowsInkRecognizer()
+
+
+class FakeInkResult:
+    def __init__(self, texts):
+        self._texts = texts
+
+    def get_text_candidates(self):
+        return list(self._texts)
+
+
+def make_text_recognizer(results):
+    recognizer = object.__new__(WindowsInkRecognizer)
+    recognizer._container = object()
+    recognizer._fake_results = results
+    recognizer._build_ink_container = lambda strokes: object()
+
+    async def fake_recognize(container, target):
+        return recognizer._fake_results
+
+    recognizer._recognize_async = fake_recognize
+    return recognizer
+
+
+STROKES = [[(1.0, 1.0, 0.5), (2.0, 2.0, 0.5)]]
+
+
+def test_recognize_text_preserves_whole_words():
+    recognizer = make_text_recognizer([FakeInkResult(["四川", "罒川"])])
+    result = recognizer.recognize_text(STROKES)
+    assert [candidate.text for candidate in result] == ["四川", "罒川"]
+    assert result[0].source == "local"
+
+
+def test_recognize_text_dedupes_and_caps():
+    recognizer = make_text_recognizer(
+        [FakeInkResult(["四川", "四 川", "罒川", "回川"])]
+    )
+    result = recognizer.recognize_text(STROKES)
+    assert [candidate.text for candidate in result] == ["四川", "罒川", "回川"]
+
+
+def test_recognize_text_combines_multiple_results_by_top_text():
+    recognizer = make_text_recognizer(
+        [FakeInkResult(["四川", "罒川"]), FakeInkResult(["大学", "大宇"])]
+    )
+    result = recognizer.recognize_text(STROKES)
+    assert [candidate.text for candidate in result] == ["四川大学"]
+
+
+def test_recognize_text_empty_strokes_returns_empty():
+    assert make_text_recognizer([]).recognize_text([]) == []
