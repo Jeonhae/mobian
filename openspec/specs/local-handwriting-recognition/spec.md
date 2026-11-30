@@ -1,7 +1,7 @@
 # local-handwriting-recognition Specification
 
 ## Purpose
-使用 Windows Ink 系统手写识别，把画布上的笔迹序列转换为本地候选字，为单字查询提供免费、快速的本地识别来源。
+使用 Windows Ink 系统手写识别，把画布上的整幅笔迹序列转换为最多 3 个整体文本候选，自动采用第 1 个，为后续按可见字符数路由的本地查询提供免费、快速的识别来源。
 
 ## Requirements
 
