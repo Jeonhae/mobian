@@ -32,7 +32,11 @@ from mobian.services.lookup_service import (
 )
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import Settings
-from mobian.ui.candidate_panel import CandidatePanelState
+from mobian.ui.candidate_panel import (
+    IDLE_PLACEHOLDER,
+    MAX_HEIGHT,
+    CandidatePanelState,
+)
 from mobian.ui.main_window import MainWindow
 from mobian.ui.result_panel import GroupResultView, GroupStatus, WordStatus
 from mobian.ui.worker import (
@@ -316,7 +320,7 @@ def test_candidate_panel_visible_idle_at_startup(qtbot):
 
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.candidate_panel.placeholder_text == "书写后显示本地候选"
+    assert window.candidate_panel.placeholder_text == IDLE_PLACEHOLDER
     assert window.candidate_panel.manual_inputs == []
 
 
@@ -348,20 +352,23 @@ def test_canvas_height_stays_400_after_window_resize(qtbot):
     assert window.canvas.height() == 400
 
 
-def test_expanding_candidate_groups_keep_canvas_height(qtbot):
+def test_expanding_text_candidates_keep_canvas_height(qtbot):
     window = make_window(qtbot)
     before = window.canvas.height()
 
-    window.candidate_panel.set_groups(
+    window.candidate_panel.set_text_candidates(
         [
-            group(chr(0x4E00 + index), chr(0x4E01 + index))
-            for index in range(6)
-        ],
-        RecognitionMode.MULTI,
+            TextCandidate("一" * 40),
+            TextCandidate("二" * 40),
+            TextCandidate("三" * 40),
+        ]
     )
     QApplication.processEvents()
 
-    assert window.candidate_panel.group_count == 6
+    panel = window.candidate_panel
+    assert panel.text_group is not None
+    assert panel.sizeHint().height() <= MAX_HEIGHT
+    assert panel.height() <= MAX_HEIGHT
     assert window.canvas.height() == before == 400
 
 
@@ -384,7 +391,7 @@ def test_clear_cancels_active_recognition_and_group_workers(qtbot):
     assert window._query_mode == RecognitionMode.MULTI
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.candidate_panel.placeholder_text == "书写后显示本地候选"
+    assert window.candidate_panel.placeholder_text == IDLE_PLACEHOLDER
 
 
 def test_worker_cancel_sets_flag(qtbot):
@@ -622,8 +629,8 @@ def test_clear_keeps_candidate_panel_visible_and_idle(qtbot):
 
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.candidate_panel.placeholder_text == "书写后显示本地候选"
-    assert window.candidate_panel.group_count == 0
+    assert window.candidate_panel.placeholder_text == IDLE_PLACEHOLDER
+    assert window.candidate_panel.text_group is None
     assert window.statusBar().currentMessage() == "准备就绪"
 
 
