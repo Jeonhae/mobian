@@ -833,8 +833,8 @@ Add method:
         candidates: list[TextCandidate],
         warning: str | None = None,
     ) -> None:
-        self._clear_groups()
         self._clear_text_group()
+        self._clear_groups()
         self._text_group = TextCandidateGroupWidget(tuple(candidates), warning)
         self._text_group.candidateSelected.connect(self.textCandidateSelected)
         self._text_group.manualSubmitted.connect(self.textManualSubmitted)
