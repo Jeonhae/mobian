@@ -178,6 +178,70 @@ class GroupRecognitionWorker(QObject):
             self.finished.emit()
 
 
+class TextRecognitionWorker(QObject):
+    textCandidatesReady = Signal(object)
+    failed = Signal(object)
+    finished = Signal()
+
+    def __init__(
+        self,
+        service: LookupService | None = None,
+        strokes: Sequence[Stroke] | None = None,
+    ) -> None:
+        super().__init__()
+        self.service = service
+        self.strokes = strokes
+        self.query_id = uuid.uuid4().hex[:8]
+        self._cancelled = False
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(
+            target=self._run,
+            daemon=True,
+            name=f"text-recognize-{self.query_id}",
+        )
+        self._thread.start()
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def wait(self, timeout: float = 2.0) -> None:
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
+
+    def _run(self) -> None:
+        started = time.perf_counter()
+        log_timing(
+            "worker_start",
+            0,
+            query=self.query_id,
+            mode="text-recognize",
+        )
+        try:
+            if self.service is None:
+                raise RuntimeError("TextRecognitionWorker 需要 LookupService")
+            result = self.service.recognize_text(self.strokes)
+            if not self._cancelled:
+                self.textCandidatesReady.emit(result)
+        except Exception as exc:
+            log_timing(
+                "worker_error",
+                (time.perf_counter() - started) * 1000,
+                query=self.query_id,
+                error=type(exc).__name__,
+            )
+            if not self._cancelled:
+                self.failed.emit(map_exception(exc))
+        finally:
+            log_timing(
+                "worker_total",
+                (time.perf_counter() - started) * 1000,
+                query=self.query_id,
+            )
+            self.finished.emit()
+
+
 class GroupLookupWorker(QObject):
     resultReady = Signal(int, object)
     failed = Signal(int, object)

@@ -15,7 +15,7 @@ from mobian.core.errors import (
     LocalMultiRecognitionError,
     UserFacingError,
 )
-from mobian.core.models import Candidate, RareCharEntry, RecognitionResult, Stroke
+from mobian.core.models import Candidate, RareCharEntry, RecognitionResult, Stroke, TextCandidate
 from mobian.core.recognition import (
     GroupCandidates,
     RecognitionGroup,
@@ -57,6 +57,12 @@ class LookupItem:
 
     def ok(self) -> bool:
         return bool(self.display_row())
+
+
+@dataclass(frozen=True)
+class TextRecognitionResult:
+    candidates: tuple[TextCandidate, ...]
+    warning: str | None = None
 
 
 class TooManySegmentsError(UserFacingError):
@@ -126,6 +132,22 @@ class LookupService:
             warned=bool(warning),
         )
         return RecognitionResult(candidates, warning=warning)
+
+    def recognize_text(
+        self, strokes: Sequence[Stroke] | None
+    ) -> TextRecognitionResult:
+        if self.local_recognizer is None or not strokes:
+            raise LocalMultiRecognitionError()
+        try:
+            candidates = self.local_recognizer.recognize_text(
+                strokes, max_candidates=3
+            )
+            return TextRecognitionResult(tuple(candidates))
+        except UserFacingError:
+            raise
+        except Exception as exc:
+            _LOGGER.warning("多字整幅识别失败：%s", exc)
+            raise LocalMultiRecognitionError() from exc
 
     def recognize_single(
         self,

@@ -11,7 +11,7 @@ from mobian.core.errors import (
     LocalMultiRecognitionError,
     UserFacingError,
 )
-from mobian.core.models import Candidate, RareCharEntry, Reading
+from mobian.core.models import Candidate, RareCharEntry, Reading, TextCandidate
 from mobian.core.recognition import (
     GroupCandidates,
     RecognitionGroup,
@@ -945,3 +945,44 @@ def test_multi_adapter_empty_group_raises_without_partial_lookups(monkeypatch):
 
     with pytest.raises(LocalMultiRecognitionError):
         service.lookup_multi(b"full", [[(1, 1, 0.5)]], (200, 100))
+
+
+class FakeTextInk:
+    def __init__(self, candidates=None, error=None):
+        self.candidates = list(candidates or [])
+        self.error = error
+        self.calls = []
+
+    def recognize_text(self, strokes, *, max_candidates=3):
+        self.calls.append(list(strokes))
+        if self.error is not None:
+            raise self.error
+        return list(self.candidates)
+
+
+def test_recognize_text_returns_whole_candidates():
+    ink = FakeTextInk(
+        [TextCandidate("四川", 1.0), TextCandidate("罒川", 0.6)]
+    )
+    service = LookupService(local_recognizer=ink)
+    result = service.recognize_text([[(1.0, 1.0, 0.5)]])
+    assert [candidate.text for candidate in result.candidates] == ["四川", "罒川"]
+    assert result.warning is None
+    assert ink.calls[0] == [[(1.0, 1.0, 0.5)]]
+
+
+def test_recognize_text_without_recognizer_raises_multi_error():
+    with pytest.raises(LocalMultiRecognitionError):
+        LookupService().recognize_text([[(1.0, 1.0, 0.5)]])
+
+
+def test_recognize_text_user_facing_error_propagates():
+    ink = FakeTextInk(error=LocalRecognizerUnavailable("未安装中文手写语言包"))
+    with pytest.raises(LocalRecognizerUnavailable, match="中文"):
+        LookupService(local_recognizer=ink).recognize_text([[(1.0, 1.0, 0.5)]])
+
+
+def test_recognize_text_unexpected_error_becomes_multi_error():
+    ink = FakeTextInk(error=RuntimeError("ink broke"))
+    with pytest.raises(LocalMultiRecognitionError):
+        LookupService(local_recognizer=ink).recognize_text([[(1.0, 1.0, 0.5)]])
