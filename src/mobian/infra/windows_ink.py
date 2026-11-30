@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import math
 from collections.abc import Sequence
 from typing import Any, Protocol
@@ -6,6 +7,8 @@ from typing import Any, Protocol
 from mobian.core.errors import UserFacingError
 from mobian.core.models import Candidate, Stroke, TextCandidate
 from mobian.core.text import unique_text_candidates
+
+_LOGGER = logging.getLogger("mobian.windows_ink")
 
 
 class LocalHandwritingRecognizer(Protocol):
@@ -77,13 +80,16 @@ class WindowsInkRecognizer:
         self._container: Any = container
 
     def _build_ink_container(self, strokes: Sequence[Stroke]) -> Any | None:
-        from winrt.windows.foundation import Point
-        from winrt.windows.foundation.numerics import Matrix3x2
-        from winrt.windows.ui.input.inking import (
-            InkPoint,
-            InkStrokeBuilder,
-            InkStrokeContainer,
-        )
+        try:
+            from winrt.windows.foundation import Point
+            from winrt.windows.foundation.numerics import Matrix3x2
+            from winrt.windows.ui.input.inking import (
+                InkPoint,
+                InkStrokeBuilder,
+                InkStrokeContainer,
+            )
+        except Exception as exc:
+            raise LocalRecognizerUnavailable("Windows Ink 不可用") from exc
 
         container = InkStrokeContainer()
         builder = InkStrokeBuilder()
@@ -115,7 +121,10 @@ class WindowsInkRecognizer:
             return []
         try:
             from winrt.windows.ui.input.inking import InkRecognitionTarget
+        except Exception as exc:
+            raise LocalRecognizerUnavailable("Windows Ink 不可用") from exc
 
+        try:
             ink_container = self._build_ink_container(strokes)
             if ink_container is None:
                 return []
@@ -138,7 +147,10 @@ class WindowsInkRecognizer:
             return []
         try:
             from winrt.windows.ui.input.inking import InkRecognitionTarget
+        except Exception as exc:
+            raise LocalRecognizerUnavailable("Windows Ink 不可用") from exc
 
+        try:
             ink_container = self._build_ink_container(strokes)
             if ink_container is None:
                 return []
@@ -148,6 +160,10 @@ class WindowsInkRecognizer:
 
             texts: list[str] = []
             if len(results) > 1:
+                _LOGGER.warning(
+                    "Windows Ink returned %d results; joining top texts",
+                    len(results),
+                )
                 top_texts: list[str] = []
                 for result in results:
                     candidates = [
@@ -163,7 +179,8 @@ class WindowsInkRecognizer:
                     texts.extend(str(text) for text in result.get_text_candidates())
 
             unique = unique_text_candidates(texts, max_candidates)
-            confidence = 1.0 if len(unique) == 1 else 0.6
+            ambiguous = len(results) > 1 or len(unique) > 1
+            confidence = 0.6 if ambiguous else 1.0
             return [
                 TextCandidate(text, confidence, source="local")
                 for text in unique
