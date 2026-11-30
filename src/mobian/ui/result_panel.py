@@ -51,7 +51,7 @@ class WordStatus(Enum):
 
 
 WORD_STATUS_TEXT = {
-    WordStatus.WAITING: "等待组字",
+    WordStatus.WAITING: "等待文本",
     WordStatus.PENDING: "更新中",
     WordStatus.NOT_FOUND: "词语未收录",
     WordStatus.ERROR: "词语查询失败",
@@ -386,13 +386,17 @@ def _field_text(field: QLineEdit | QPlainTextEdit) -> str:
 
 
 class WordResultCard(QGroupBox):
+    charViewRequested = Signal()
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("词语结果", parent)
         self.favorite_button: QToolButton | None = None
         self._entry: WordEntry | None = None
         self._status = WordStatus.WAITING
+        self._word = ""
         self.field_labels: dict[str, QLabel] = {}
         self.word_label = QLabel()
+        self.status_label = QLabel()
         self.pinyin_label = QLabel()
         self.definition_label = QLabel()
         self.definition_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -403,6 +407,8 @@ class WordResultCard(QGroupBox):
         )
         self.definition_label.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.source_label = QLabel()
+        self.char_view_button = QPushButton("逐字查看")
+        self.char_view_button.clicked.connect(self.charViewRequested.emit)
         layout = _make_card_layout(self)
         for name, value in self._field_rows():
             if isinstance(value, QLabel):
@@ -412,32 +418,45 @@ class WordResultCard(QGroupBox):
             self.field_labels[name] = label
             layout.addWidget(label)
             layout.addWidget(value)
+        layout.addWidget(self.char_view_button)
         self._refresh()
 
     def _field_rows(self) -> tuple[tuple[str, QLabel], ...]:
         return (
             ("词语", self.word_label),
+            ("状态", self.status_label),
             ("拼音", self.pinyin_label),
             ("释义", self.definition_label),
             ("来源", self.source_label),
         )
 
-    def set_status(self, status: WordStatus) -> None:
+    @property
+    def status(self) -> WordStatus:
+        return self._status
+
+    def set_status(self, status: WordStatus, word: str | None = None) -> None:
         if status is WordStatus.READY:
             raise ValueError("READY 状态只能通过 set_word_result 设置")
         self._status = status
         self._entry = None
+        if word is not None:
+            self._word = word
         self._refresh()
 
     def set_entry(self, entry: WordEntry) -> None:
         self._entry = entry
+        self._word = entry.word
         self._status = WordStatus.READY
         self._refresh()
 
     def clear(self) -> None:
         self._entry = None
+        self._word = ""
         self._status = WordStatus.WAITING
         self._refresh()
+
+    def set_char_view_expanded(self, expanded: bool) -> None:
+        self.char_view_button.setText("收起逐字" if expanded else "逐字查看")
 
     def text(self) -> str:
         if self._status is WordStatus.READY and self._entry is not None:
@@ -448,6 +467,7 @@ class WordResultCard(QGroupBox):
         entry = self._entry
         if self._status is WordStatus.READY and entry is not None:
             self.word_label.setText(entry.word)
+            self.status_label.clear()
             self.pinyin_label.setText(entry.pinyin)
             self.definition_label.setText("；".join(entry.definitions))
             source = _source_segment(
@@ -455,13 +475,20 @@ class WordResultCard(QGroupBox):
             )
             self.source_label.setText(source)
             for name, value in self._field_rows():
-                visible = bool(source) if name == "来源" else True
+                visible = name != "状态"
+                if name == "来源":
+                    visible = bool(source)
                 self.field_labels[name].setVisible(visible)
                 value.setVisible(visible)
             return
-        self.word_label.setText(_word_status_text(self._status))
+        self.word_label.setText(self._word or "等待文本")
+        self.status_label.setText(_word_status_text(self._status))
+        self.field_labels["词语"].show()
+        self.word_label.show()
+        self.field_labels["状态"].show()
+        self.status_label.show()
         for name, value in self._field_rows():
-            if name == "词语":
+            if name in ("词语", "状态"):
                 continue
             value.clear()
             self.field_labels[name].hide()
@@ -529,15 +556,25 @@ class ResultPanel(QWidget):
         self._replace_card(index)
         self.refresh_favorites()
 
-    def set_word_status(self, status: WordStatus) -> None:
+    def set_word_status(
+        self, status: WordStatus, word: str | None = None
+    ) -> None:
         if status is WordStatus.READY:
             raise ValueError("READY 状态只能通过 set_word_result 设置")
-        self.word_card.set_status(status)
+        self.word_card.set_status(status, word)
         self.word_card.show()
 
     def set_word_result(self, entry: WordEntry) -> None:
         self.word_card.set_entry(entry)
         self.word_card.show()
+
+    @property
+    def word_status(self) -> WordStatus:
+        return self.word_card.status
+
+    def set_cards_visible(self, visible: bool) -> None:
+        for card in self._cards:
+            card.setVisible(visible)
 
     def clear_word(self) -> None:
         self.word_card.clear()

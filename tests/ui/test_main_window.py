@@ -2288,7 +2288,7 @@ def test_empty_group_shows_waiting_word_card_without_query(qtbot):
         ],
     )
 
-    assert window.result_panel.word_card.text() == "等待组字"
+    assert window.result_panel.word_card.text() == "等待文本"
     assert not window.result_panel.word_card.isHidden()
     assert window._word_worker is None
     assert dictionary.calls == []

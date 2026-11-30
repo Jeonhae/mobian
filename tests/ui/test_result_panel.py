@@ -35,6 +35,17 @@ def make_item(char="龘", source=None):
     return LookupItem(entry=entry, error=None, source_png=b"img", source=source)
 
 
+def make_word_entry(word, pinyin="p", meaning="释义"):
+    return WordEntry(
+        word=word,
+        pinyin=pinyin,
+        definitions=(meaning,),
+        source="汉语拼音辞典",
+        source_version="2021",
+        source_license="MIT",
+    )
+
+
 def set_ready(panel, items, favorite_chars=None):
     panel.set_group_states(
         [
@@ -1027,7 +1038,7 @@ def test_word_card_states(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     panel.set_word_status(WordStatus.WAITING)
-    assert panel.word_card.text() == "等待组字"
+    assert panel.word_card.text() == "等待文本"
     panel.set_word_status(WordStatus.PENDING)
     assert panel.word_card.text() == "更新中"
     panel.set_word_status(WordStatus.NOT_FOUND)
@@ -1041,7 +1052,36 @@ def test_word_card_is_initially_hidden(qtbot):
     qtbot.addWidget(panel)
     assert panel.word_card.isHidden()
     assert panel.word_card.title() == "词语结果"
-    assert panel.word_card.text() == "等待组字"
+    assert panel.word_card.text() == "等待文本"
+
+
+def test_word_card_not_found_shows_recognized_word(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_status(WordStatus.NOT_FOUND, "四川")
+    assert panel.word_card.word_label.text() == "四川"
+    assert panel.word_card.status_label.text() == "词语未收录"
+
+
+def test_word_card_has_char_view_button(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(make_word_entry("四川"))
+    assert panel.word_card.char_view_button.text() == "逐字查看"
+    with qtbot.waitSignal(
+        panel.word_card.charViewRequested, timeout=1000
+    ):
+        panel.word_card.char_view_button.click()
+
+
+def test_word_card_char_view_button_toggles_label(qtbot):
+    panel = ResultPanel()
+    qtbot.addWidget(panel)
+    panel.set_word_result(make_word_entry("四川"))
+    panel.word_card.set_char_view_expanded(True)
+    assert panel.word_card.char_view_button.text() == "收起逐字"
+    panel.word_card.set_char_view_expanded(False)
+    assert panel.word_card.char_view_button.text() == "逐字查看"
 
 
 def test_word_card_is_inside_scroll_container_above_group_cards(qtbot):
@@ -1114,8 +1154,8 @@ def test_clear_word_hides_card_and_resets_content(qtbot):
 
     card = panel.word_card
     assert card.isHidden()
-    assert card.text() == "等待组字"
-    assert card.word_label.text() == "等待组字"
+    assert card.text() == "等待文本"
+    assert card.word_label.text() == "等待文本"
     assert card.pinyin_label.text() == ""
     assert card.definition_label.text() == ""
     assert card.source_label.text() == ""
@@ -1137,7 +1177,8 @@ def test_ready_to_pending_clears_and_hides_word_details(qtbot):
 
     card = panel.word_card
     assert card.text() == "更新中"
-    assert card.word_label.text() == "更新中"
+    assert card.word_label.text() == "动脉"
+    assert card.status_label.text() == "更新中"
     assert card.pinyin_label.text() == ""
     assert card.definition_label.text() == ""
     assert card.source_label.text() == ""
@@ -1178,9 +1219,10 @@ def test_word_card_field_labels_keep_insertion_order(qtbot):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     card = panel.word_card
-    assert list(card.field_labels) == ["词语", "拼音", "释义", "来源"]
+    assert list(card.field_labels) == ["词语", "状态", "拼音", "释义", "来源"]
     assert [label.text() for label in card.field_labels.values()] == [
         "词语",
+        "状态",
         "拼音",
         "释义",
         "来源",
@@ -1195,11 +1237,15 @@ def test_word_card_ready_shows_labeled_values(qtbot):
     )
     card = panel.word_card
     assert card.word_label.text() == "动脉"
+    assert card.status_label.text() == ""
     assert card.pinyin_label.text() == "dòng mài"
     assert card.definition_label.text() == "血管。"
     assert card.source_label.text() == "汉语拼音辞典 2021（MIT）"
-    for label in card.field_labels.values():
-        assert not label.isHidden()
+    assert not card.field_labels["词语"].isHidden()
+    assert card.field_labels["状态"].isHidden()
+    assert card.status_label.isHidden()
+    for name in ("拼音", "释义", "来源"):
+        assert not card.field_labels[name].isHidden()
     assert not card.pinyin_label.isHidden()
     assert not card.definition_label.isHidden()
     assert not card.source_label.isHidden()
@@ -1213,6 +1259,7 @@ def test_word_card_rows_place_label_before_value(qtbot):
     assert layout is not None
     rows = (
         ("词语", card.word_label),
+        ("状态", card.status_label),
         ("拼音", card.pinyin_label),
         ("释义", card.definition_label),
         ("来源", card.source_label),
@@ -1258,13 +1305,13 @@ def test_word_card_source_value_has_no_duplicate_label_prefix(qtbot):
 @pytest.mark.parametrize(
     ("status", "text"),
     [
-        (WordStatus.WAITING, "等待组字"),
+        (WordStatus.WAITING, "等待文本"),
         (WordStatus.PENDING, "更新中"),
         (WordStatus.NOT_FOUND, "词语未收录"),
         (WordStatus.ERROR, "词语查询失败"),
     ],
 )
-def test_word_card_non_ready_shows_only_word_status_row(qtbot, status, text):
+def test_word_card_non_ready_shows_word_and_status_row(qtbot, status, text):
     panel = ResultPanel()
     qtbot.addWidget(panel)
     panel.set_word_result(
@@ -1275,9 +1322,12 @@ def test_word_card_non_ready_shows_only_word_status_row(qtbot, status, text):
 
     card = panel.word_card
     assert card.text() == text
-    assert card.word_label.text() == text
+    assert card.word_label.text() == "动脉"
+    assert card.status_label.text() == text
     assert not card.field_labels["词语"].isHidden()
     assert not card.word_label.isHidden()
+    assert not card.field_labels["状态"].isHidden()
+    assert not card.status_label.isHidden()
     for name in ("拼音", "释义", "来源"):
         assert card.field_labels[name].isHidden()
     assert card.pinyin_label.isHidden()
