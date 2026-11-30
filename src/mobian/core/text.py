@@ -5,10 +5,12 @@ from mobian.core.word_keys import normalize_word_key
 
 
 def unique_text_candidates(
-    texts: Sequence[str], max_candidates: int = 3
+    texts: Sequence[object], max_candidates: int = 3
 ) -> list[str]:
     result: list[str] = []
     seen: set[str] = set()
+    if max_candidates <= 0:
+        return result
     for text in texts:
         if not isinstance(text, str):
             continue

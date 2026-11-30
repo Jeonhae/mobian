@@ -9,7 +9,7 @@ def test_text_candidate_strips_text():
 
 
 def test_text_candidate_rejects_blank_text():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="text candidate cannot be empty"):
         TextCandidate("   ")
 
 
@@ -32,3 +32,20 @@ def test_unique_text_candidates_caps_results():
 
 def test_fallback_chars_skips_space_and_punctuation_and_dedupes():
     assert fallback_chars("一 心，一意。") == ["一", "心", "意"]
+
+
+def test_unique_text_candidates_zero_cap_returns_empty():
+    assert unique_text_candidates(["甲", "乙"], max_candidates=0) == []
+
+
+def test_unique_text_candidates_skips_non_strings():
+    assert unique_text_candidates([None, 1, "四川"]) == ["四川"]
+
+
+def test_unique_text_candidates_empty_input_returns_empty():
+    assert unique_text_candidates([]) == []
+
+
+def test_fallback_chars_empty_or_punctuation_returns_empty():
+    assert fallback_chars("") == []
+    assert fallback_chars(" ，。！") == []
