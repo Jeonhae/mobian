@@ -107,7 +107,7 @@ TextCandidate:
 - 从每个 `InkRecognitionResult.get_text_candidates()` 保留完整字符串，不做单字过滤。
 - 去掉首尾空白；用 `normalize_word_key` 去重；规范化后为空的候选丢弃。
 - 最多返回 3 个候选。
-- 多个 `InkRecognitionResult` 时，按 result 顺序拼接各自 top-1 文本，形成一个整体文本并记录日志；当前单行画布预期只有一个 result。
+- 多个 `InkRecognitionResult` 时，按 result 顺序拼接各自 top-1 文本，形成一个整体文本并记录日志；拼接结果标记为歧义（confidence 0.6），当前单行画布预期只有一个 result。
 - 不改变现有 `recognize()`；单字模式继续走单字候选路径。
 
 ### 2. 整体候选面板
@@ -231,7 +231,7 @@ Ink 返回零个整体候选
 ## Risks / Trade-offs
 
 - **词语库覆盖不足** → “逐字查看”回退；文档明确这是回退而不是词语库替代。
-- **整幅识别返回多个 result** → 按顺序拼接 top-1 并记录日志；当前单行画布预期只有一个 result。
+- **整幅识别返回多个 result** → 按顺序拼接 top-1、记录日志并标记为歧义（confidence 0.6）；当前单行画布预期只有一个 result。
 - **删除切分代码 diff 较大** → 在同一 change 中删除代码、测试和规格，避免两套路径并存。
 - **文本候选模型波及 UI/服务** → 使用独立 `TextCandidate`，单字路径不改类型；通过适配层接入候选面板。
 - **逐字回退没有逐字裁剪图** → 使用整幅画布作为 source PNG；结果卡不展示 source PNG，收藏 TSV 也不存储图片。
