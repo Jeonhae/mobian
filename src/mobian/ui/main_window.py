@@ -575,23 +575,8 @@ class MainWindow(QMainWindow):
         self.candidate_panel.set_state(
             CandidatePanelState.FAILED, message or None
         )
-        if self._query_mode == RecognitionMode.MULTI:
-            self._reset_multi_result()
-        else:
-            self._group_generations = []
-            self._group_candidate_warnings = []
-            self._group_recognition_warnings = []
-            self._group_empty = []
-            self._word_generation += 1
-            self._cancel_word_worker()
-            self._current_chars.clear()
-            self.result_panel.set_group_states([])
-            self.result_panel.clear_word()
-        if self._query_mode == RecognitionMode.MULTI:
-            self.statusBar().showMessage(display_message)
-            return
+        self._reset_multi_result()
         self.statusBar().showMessage(display_message)
-        self._show_failure("识别失败", display_message)
 
     def _group_label(self, index: int) -> str:
         if self._query_mode == RecognitionMode.MULTI:
@@ -683,9 +668,6 @@ class MainWindow(QMainWindow):
             except ModelOutputError:
                 continue
         return favorite_chars, None
-
-    def _show_failure(self, title: str, message: str) -> None:
-        QMessageBox.warning(self, title, message)
 
     def _on_favorite(self, index: int, row: dict[str, str]) -> None:
         try:
