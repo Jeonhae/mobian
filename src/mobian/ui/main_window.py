@@ -30,7 +30,6 @@ from mobian.services.lookup_service import (
     LookupItem,
     LookupService,
     TextRecognitionResult,
-    TooManySegmentsError,
 )
 from mobian.services.notebook_service import NotebookService
 from mobian.ui.candidate_panel import (
@@ -720,10 +719,6 @@ class MainWindow(QMainWindow):
             and self._query_mode == RecognitionMode.MULTI
         ):
             self.statusBar().showMessage(display_message)
-            return
-        if isinstance(error, TooManySegmentsError):
-            self.statusBar().showMessage(display_message)
-            self._show_failure("切分过碎", display_message)
             return
         self.statusBar().showMessage(display_message)
         self._show_failure("识别失败", display_message)

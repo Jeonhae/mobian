@@ -3,7 +3,6 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
 
 from mobian.core.dictionary import (
     AuthoritativeDictionary,
@@ -22,7 +21,6 @@ from mobian.core.recognition import (
     RecognitionMode,
     RecognitionPlan,
 )
-from mobian.infra.image_renderer import StrokeSegmentationResult, segment_strokes
 from mobian.infra.timing import log_timing
 from mobian.infra.windows_ink import LocalHandwritingRecognizer
 from mobian.services.notebook_service import LocalCacheUnavailable
@@ -65,39 +63,18 @@ class TextRecognitionResult:
     warning: str | None = None
 
 
-class TooManySegmentsError(UserFacingError):
-    def __init__(self, segments: list[bytes]) -> None:
-        self.segments = segments
-        self.count = len(segments)
-        super().__init__(f"切分得到 {self.count} 段，可能过于零碎")
-
-
-class StrokeSegmenter(Protocol):
-    def __call__(
-        self,
-        strokes: Sequence[Stroke],
-        size: tuple[int, int],
-        *,
-        max_segments: int,
-    ) -> StrokeSegmentationResult: ...
-
-
 class LookupService:
     def __init__(
         self,
         *,
         now: Callable[[], datetime] | None = None,
-        max_segments: int = 12,
         local_lookup: Callable[[str], dict[str, str] | None] = lambda _: None,
         local_recognizer: LocalHandwritingRecognizer | None = None,
-        stroke_segmenter: StrokeSegmenter = segment_strokes,
         dictionary: AuthoritativeDictionary | None = None,
     ) -> None:
         self.now = now
-        self.max_segments = max_segments
         self.local_lookup = local_lookup
         self.local_recognizer = local_recognizer
-        self.stroke_segmenter = stroke_segmenter
         self.dictionary = dictionary
 
     def _local_recognize(
@@ -161,36 +138,14 @@ class LookupService:
         mode: RecognitionMode,
         png: bytes,
         strokes: Sequence[Stroke] | None,
-        canvas_size: tuple[int, int] | None,
+        canvas_size: tuple[int, int] | None = None,
     ) -> RecognitionPlan | None:
-        if mode == RecognitionMode.SINGLE:
-            if self.local_recognizer is None or not strokes:
-                return None
-            group = RecognitionGroup(tuple(strokes), png)
-            return RecognitionPlan(mode, (group,), auto_select=False)
-        elif mode == RecognitionMode.MULTI:
-            if self.local_recognizer is None or not strokes or canvas_size is None:
-                return None
-            try:
-                result = self.stroke_segmenter(
-                    strokes, canvas_size, max_segments=self.max_segments
-                )
-            except Exception as exc:
-                _LOGGER.warning("多字本地切分失败：%s", exc)
-                return None
-            if result.excessive or len(result.segments) > self.max_segments:
-                raise TooManySegmentsError(
-                    [segment.png for segment in result.segments]
-                )
-            if not result.segments:
-                return None
-            groups = tuple(
-                RecognitionGroup(segment.strokes, segment.png)
-                for segment in result.segments
-            )
-            return RecognitionPlan(mode, groups, auto_select=True)
-        else:
+        if mode is not RecognitionMode.SINGLE:
             raise ValueError(mode)
+        if self.local_recognizer is None or not strokes:
+            return None
+        group = RecognitionGroup(tuple(strokes), png)
+        return RecognitionPlan(mode, (group,), auto_select=False)
 
     def recognize_plan(self, plan: RecognitionPlan) -> list[GroupCandidates]:
         results: list[GroupCandidates] = []
@@ -204,35 +159,6 @@ class LookupService:
                 )
             )
         return results
-
-    def lookup_multi(
-        self,
-        png: bytes,
-        strokes: Sequence[Stroke] | None = None,
-        canvas_size: tuple[int, int] | None = None,
-    ) -> list[LookupItem]:
-        plan = self.build_recognition_plan(
-            RecognitionMode.MULTI, png, strokes, canvas_size
-        )
-        if plan is None:
-            raise LocalMultiRecognitionError()
-        groups = self.recognize_plan(plan)
-        for result in groups:
-            if result.candidates:
-                continue
-            if result.warning:
-                _LOGGER.warning("多字本地识别失败：%s", result.warning)
-            raise LocalMultiRecognitionError()
-        items: list[LookupItem] = []
-        for result in groups:
-            top = result.candidates[0]
-            candidate_warning = (
-                MULTI_CANDIDATE_WARNING if len(result.candidates) > 1 else None
-            )
-            item = self.lookup_confirmed(top.char, result.group.source_png)
-            item.warning = self._combine_warnings(item.warning, candidate_warning)
-            items.append(item)
-        return items
 
     def _lookup_authoritative(self, char: str) -> DictionaryEntry | None:
         if self.dictionary is None:

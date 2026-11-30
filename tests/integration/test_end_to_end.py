@@ -2,16 +2,11 @@ import gzip
 import json
 from pathlib import Path
 
-import pytest
 from PySide6.QtCore import QPoint, Qt
 
 from mobian.core.dictionary import DictionaryEntry, DictionaryRegistry
-from mobian.core.errors import LocalDictionaryMiss, LocalMultiRecognitionError
+from mobian.core.errors import LocalDictionaryMiss
 from mobian.core.models import TSV_HEADER, Candidate
-from mobian.infra.image_renderer import (
-    StrokeSegment,
-    StrokeSegmentationResult,
-)
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.infra.unihan import UnihanDictionary
 from mobian.infra.windows_ink import LocalRecognizerUnavailable
@@ -48,25 +43,6 @@ def _show_ready_window(window, items, *, mode=None, chars=None):
     _show_ready(window.result_panel, items, mode)
     window.result_panel.set_favorite_chars(window._favorite_chars)
     window._refresh_status()
-
-
-def _show_multi_ready_window(window, chars):
-    from mobian.core.models import RareCharEntry, Reading
-    from mobian.core.recognition import RecognitionMode
-    from mobian.services.lookup_service import LookupItem
-
-    items = [
-        LookupItem(
-            entry=RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t"),
-            error=None,
-            source_png=b"png",
-            source="local-dictionary",
-            confirmed_char=char,
-        )
-        for char in chars
-    ]
-    _show_ready_window(window, items, mode=RecognitionMode.MULTI, chars=chars)
-    window._refresh_word()
 
 
 def _write_word_data(path: Path, entries: dict[str, dict[str, object]]) -> None:
@@ -212,68 +188,6 @@ def test_windows_ink_unavailable_stays_local():
 
     assert result.candidates == []
     assert result.warning == "未安装中文手写语言包"
-
-
-def test_multi_prefers_local_ink_top_candidate():
-    segments = [
-        StrokeSegment(([(10.0, 10.0, 0.5)],), b"png-1"),
-        StrokeSegment(([(120.0, 10.0, 0.5)],), b"png-2"),
-    ]
-
-    class FakeInk:
-        def __init__(self):
-            self.calls: list[list] = []
-            self.results = [
-                [
-                    Candidate("甲", 1.0, source="local"),
-                    Candidate("由", 0.6, source="local"),
-                ],
-                [Candidate("乙", 1.0, source="local")],
-            ]
-
-        def recognize(self, strokes, *, max_candidates=3):
-            self.calls.append(list(strokes))
-            return self.results.pop(0)
-
-    ink = FakeInk()
-    rows = {char: {"字": char, "拼音": "x", "现代义项": "义"} for char in ("甲", "乙")}
-    lookup = LookupService(
-        local_lookup=rows.get,
-        local_recognizer=ink,
-        stroke_segmenter=lambda strokes, size, *, max_segments=12: StrokeSegmentationResult(
-            segments, excessive=False
-        ),
-    )
-
-    items = lookup.lookup_multi(b"full-png", [[(1.0, 1.0, 0.5)]], (200, 100))
-
-    assert [item.confirmed_char for item in items] == ["甲", "乙"]
-    assert [item.source for item in items] == ["local", "local"]
-    assert [item.source_png for item in items] == [b"png-1", b"png-2"]
-    assert items[0].warning and "本地识别有多个候选" in items[0].warning
-    assert items[1].warning is None
-    assert ink.calls == [[[(10.0, 10.0, 0.5)]], [[(120.0, 10.0, 0.5)]]]
-
-
-def test_multi_raises_local_error_when_ink_unavailable():
-    lookup = LookupService(
-        local_lookup=lambda char: (_ for _ in ()).throw(
-            AssertionError("local lookup must not run when Ink is unavailable")
-        ),
-        local_recognizer=FakeLocal(
-            error=LocalRecognizerUnavailable("未安装中文手写语言包")
-        ),
-        stroke_segmenter=lambda strokes, size, *, max_segments=12: StrokeSegmentationResult(
-            [
-                StrokeSegment(([(10.0, 10.0, 0.5)],), b"png-1"),
-                StrokeSegment(([(120.0, 10.0, 0.5)],), b"png-2"),
-            ],
-            excessive=False,
-        ),
-    )
-
-    with pytest.raises(LocalMultiRecognitionError):
-        lookup.lookup_multi(b"full-png", [[(1.0, 1.0, 0.5)]], (200, 100))
 
 
 def test_lookup_then_save_then_update_dedupes(tmp_path: Path):
@@ -506,6 +420,30 @@ class _FavoriteWindowLookup:
     pass
 
 
+class _WholeTextService:
+    def __init__(self, text):
+        self.text = text
+        self.lookup_chars = []
+
+    def recognize_text(self, strokes):
+        from mobian.core.models import TextCandidate
+        from mobian.services.lookup_service import TextRecognitionResult
+
+        return TextRecognitionResult((TextCandidate(self.text, 1.0),))
+
+    def lookup_confirmed(self, char, source_png=None):
+        from mobian.core.models import RareCharEntry, Reading
+        from mobian.services.lookup_service import LookupItem
+
+        return LookupItem(
+            entry=RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t"),
+            error=None,
+            source_png=source_png,
+            source="local-dictionary",
+            confirmed_char=char,
+        )
+
+
 def test_favorite_star_persists_across_requery_with_real_notebook(qtbot, tmp_path: Path):
     from mobian.core.models import RareCharEntry, Reading
     from mobian.services.lookup_service import LookupItem
@@ -543,41 +481,22 @@ def test_favorite_star_persists_across_requery_with_real_notebook(qtbot, tmp_pat
     assert [row["字"] for row in notebook.list_rows()] == ["龘"]
 
 
-def test_grouped_multi_query_streams_results_by_group(qtbot, tmp_path: Path):
+def test_whole_text_query_shows_text_candidates(qtbot, tmp_path: Path):
+    from mobian.core.models import TextCandidate
+    from mobian.services.lookup_service import TextRecognitionResult
     from mobian.ui.main_window import MainWindow
 
-    segments = [
-        StrokeSegment(([(10.0, 10.0, 0.5)],), b"png-1"),
-        StrokeSegment(([(120.0, 10.0, 0.5)],), b"png-2"),
-    ]
-
-    class FakeInk:
+    class WholeTextLookup:
         def __init__(self):
-            self.calls: list[list] = []
-            self.results = [
-                [
-                    Candidate("甲", 1.0, source="local"),
-                    Candidate("由", 0.6, source="local"),
-                ],
-                [Candidate("乙", 1.0, source="local")],
-            ]
+            self.strokes: list | None = None
 
-        def recognize(self, strokes, *, max_candidates=3):
-            self.calls.append(list(strokes))
-            return self.results.pop(0)
+        def recognize_text(self, strokes):
+            self.strokes = list(strokes or [])
+            return TextRecognitionResult(
+                (TextCandidate("四川", 1.0), TextCandidate("罒川", 0.6))
+            )
 
-    ink = FakeInk()
-    rows = {
-        char: {"字": char, "拼音": "x", "现代义项": "义"}
-        for char in ("甲", "乙")
-    }
-    lookup = LookupService(
-        local_lookup=rows.get,
-        local_recognizer=ink,
-        stroke_segmenter=lambda strokes, size, *, max_segments=12: StrokeSegmentationResult(
-            segments, excessive=False
-        ),
-    )
+    lookup = WholeTextLookup()
     notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
     window = MainWindow(_FavoriteWindowSettings(), lookup, notebook)
     qtbot.addWidget(window)
@@ -590,24 +509,20 @@ def test_grouped_multi_query_streams_results_by_group(qtbot, tmp_path: Path):
     window.mode_multi.setChecked(True)
     window.query_button.click()
 
-    qtbot.waitUntil(lambda: window.candidate_panel.group_count == 2, timeout=3000)
     qtbot.waitUntil(
-        lambda: window.result_panel.item_at(0) is not None
-        and window.result_panel.item_at(1) is not None,
-        timeout=3000,
+        lambda: window.candidate_panel.text_group is not None, timeout=3000
     )
-    assert [
-        window.result_panel.item_at(index).confirmed_char for index in (0, 1)
-    ] == ["甲", "乙"]
-    assert [
-        window.result_panel.item_at(index).source_png for index in (0, 1)
-    ] == [b"png-1", b"png-2"]
-    assert [
-        widget.label.text() for widget in window.candidate_panel.group_widgets
-    ] == ["第 1 字", "第 2 字"]
+    text_group = window.candidate_panel.text_group
+    assert text_group is not None
+    assert [button.text() for button in text_group.candidate_buttons] == [
+        "四川",
+        "罒川",
+    ]
+    assert lookup.strokes is not None
+    assert len(lookup.strokes) == 1
 
 
-def test_word_card_ready_from_two_groups_with_real_word_data(qtbot, tmp_path: Path):
+def test_word_card_ready_from_two_char_text_with_real_word_data(qtbot, tmp_path: Path):
     from mobian.ui.main_window import MainWindow
 
     word_data = tmp_path / "word.json.gz"
@@ -621,14 +536,19 @@ def test_word_card_ready_from_two_groups_with_real_word_data(qtbot, tmp_path: Pa
     notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
     window = MainWindow(
         _FavoriteWindowSettings(),
-        _FavoriteWindowLookup(),
+        _WholeTextService("动脉"),
         notebook,
         word_dictionary=WordDictionary(data_path=word_data),
     )
     qtbot.addWidget(window)
     window.show()
+    window.canvas.resize(200, 200)
+    qtbot.mousePress(window.canvas, Qt.LeftButton, pos=QPoint(10, 10))
+    qtbot.mouseMove(window.canvas, pos=QPoint(30, 30))
+    qtbot.mouseRelease(window.canvas, Qt.LeftButton, pos=QPoint(30, 30))
 
-    _show_multi_ready_window(window, ["动", "脉"])
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
 
     qtbot.waitUntil(
         lambda: window.result_panel.word_card.word_label.text() == "动脉",
@@ -639,13 +559,21 @@ def test_word_card_ready_from_two_groups_with_real_word_data(qtbot, tmp_path: Pa
     assert "血管" in card.definition_label.text()
     assert "汉语拼音辞典" in card.source_label.text()
     assert not card.isHidden()
+
+    window.result_panel.word_card.char_view_button.click()
+    qtbot.waitUntil(
+        lambda: all(
+            window.result_panel.item_at(index) is not None for index in (0, 1)
+        ),
+        timeout=3000,
+    )
     assert [window.result_panel.item_at(index).confirmed_char for index in (0, 1)] == [
         "动",
         "脉",
     ]
 
 
-def test_word_card_not_found_keeps_both_group_cards(qtbot, tmp_path: Path):
+def test_word_card_not_found_keeps_char_cards(qtbot, tmp_path: Path):
     from mobian.ui.main_window import MainWindow
 
     word_data = tmp_path / "word.json.gz"
@@ -656,20 +584,31 @@ def test_word_card_not_found_keeps_both_group_cards(qtbot, tmp_path: Path):
     notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
     window = MainWindow(
         _FavoriteWindowSettings(),
-        _FavoriteWindowLookup(),
+        _WholeTextService("动物"),
         notebook,
         word_dictionary=WordDictionary(data_path=word_data),
     )
     qtbot.addWidget(window)
     window.show()
+    window.canvas.resize(200, 200)
+    qtbot.mousePress(window.canvas, Qt.LeftButton, pos=QPoint(10, 10))
+    qtbot.mouseMove(window.canvas, pos=QPoint(30, 30))
+    qtbot.mouseRelease(window.canvas, Qt.LeftButton, pos=QPoint(30, 30))
 
-    _show_multi_ready_window(window, ["动", "物"])
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
 
     qtbot.waitUntil(
         lambda: window.result_panel.word_card.text() == "词语未收录",
         timeout=3000,
     )
-    assert len(window.result_panel._cards) == 2
+    window.result_panel.word_card.char_view_button.click()
+    qtbot.waitUntil(
+        lambda: all(
+            window.result_panel.item_at(index) is not None for index in (0, 1)
+        ),
+        timeout=3000,
+    )
     assert [window.result_panel.item_at(index).confirmed_char for index in (0, 1)] == [
         "动",
         "物",
@@ -677,7 +616,7 @@ def test_word_card_not_found_keeps_both_group_cards(qtbot, tmp_path: Path):
     assert not window.result_panel.word_card.isHidden()
 
 
-def test_changing_group_recomposes_word_and_ignores_stale_result(qtbot, tmp_path: Path):
+def test_changing_char_view_recomposes_word_and_ignores_stale_result(qtbot, tmp_path: Path):
     from mobian.ui.main_window import MainWindow
 
     word_data = tmp_path / "word.json.gz"
@@ -692,27 +631,36 @@ def test_changing_group_recomposes_word_and_ignores_stale_result(qtbot, tmp_path
     notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
     window = MainWindow(
         _FavoriteWindowSettings(),
-        _FavoriteWindowLookup(),
+        _WholeTextService("动脉"),
         notebook,
         word_dictionary=dictionary,
     )
     qtbot.addWidget(window)
     window.show()
+    window.canvas.resize(200, 200)
+    qtbot.mousePress(window.canvas, Qt.LeftButton, pos=QPoint(10, 10))
+    qtbot.mouseMove(window.canvas, pos=QPoint(30, 30))
+    qtbot.mouseRelease(window.canvas, Qt.LeftButton, pos=QPoint(30, 30))
 
-    _show_multi_ready_window(window, ["动", "脉"])
+    window.mode_multi.setChecked(True)
+    window.query_button.click()
+
     qtbot.waitUntil(
         lambda: window.result_panel.word_card.word_label.text() == "动脉",
         timeout=3000,
+    )
+    window.result_panel.word_card.char_view_button.click()
+    qtbot.waitUntil(
+        lambda: len(window._current_chars) == 2, timeout=3000
     )
     stale_generation = window._word_generation
     stale_entry = dictionary.lookup("动脉")
     assert stale_entry is not None
 
-    window._current_chars[0] = "静"
-    window._refresh_word()
+    window._apply_multi_text("静脉")
 
     qtbot.waitUntil(
-        lambda: window.result_panel.word_card.word_label.text() == "静脉",
+        lambda: window.result_panel.word_card.pinyin_label.text() == "jìng mài",
         timeout=3000,
     )
     window._on_word_result(stale_generation, stale_entry)

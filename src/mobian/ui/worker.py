@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import QObject, Signal
 
-from mobian.core.errors import LocalMultiRecognitionError, map_exception
+from mobian.core.errors import map_exception
 from mobian.core.models import RecognitionResult, Stroke
 from mobian.core.recognition import GroupCandidates, RecognitionGroup, RecognitionMode
 from mobian.infra.timing import log_timing
@@ -67,15 +67,10 @@ class LookupWorker(QObject):
             else:
                 if self.service is None:
                     raise RuntimeError("LookupWorker 需要 LookupService")
-                if self.mode == "multi":
-                    items = self.service.lookup_multi(
-                        self.png, self.strokes, self.canvas_size
-                    )
-                else:
-                    raise RuntimeError(
-                        "LookupWorker 单字查询需要显式 job，"
-                        "识别请使用 RecognitionWorker"
-                    )
+                raise RuntimeError(
+                    "LookupWorker 单字查询需要显式 job，"
+                    "识别请使用 RecognitionWorker"
+                )
             if not self._cancelled:
                 self.itemsReady.emit(items)
         except Exception as exc:
@@ -148,8 +143,6 @@ class GroupRecognitionWorker(QObject):
             )
             groups: list[GroupCandidates]
             if plan is None:
-                if self.mode == RecognitionMode.MULTI:
-                    raise LocalMultiRecognitionError()
                 groups = [
                     GroupCandidates(
                         RecognitionGroup(tuple(self.strokes or ()), self.png),

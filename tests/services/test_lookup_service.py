@@ -1,32 +1,21 @@
-import io
 import logging
-from datetime import datetime, timezone
 
 import pytest
-from PIL import Image
 
 from mobian.core.dictionary import DictionaryEntry
 from mobian.core.errors import (
     LocalDictionaryMiss,
     LocalMultiRecognitionError,
-    UserFacingError,
 )
 from mobian.core.models import Candidate, RareCharEntry, Reading, TextCandidate
 from mobian.core.recognition import (
-    GroupCandidates,
     RecognitionGroup,
     RecognitionMode,
     RecognitionPlan,
 )
-from mobian.infra.image_renderer import (
-    StrokeSegment,
-    StrokeSegmentationError,
-    StrokeSegmentationResult,
-    segment_strokes,
-)
 from mobian.infra.unihan import UnihanDataError
 from mobian.infra.windows_ink import LocalRecognizerUnavailable
-from mobian.services.lookup_service import LookupItem, LookupService, TooManySegmentsError
+from mobian.services.lookup_service import LookupItem, LookupService
 from mobian.services.notebook_service import LocalCacheUnavailable
 
 
@@ -54,14 +43,6 @@ def jue_entry():
     )
 
 
-def fixed_now():
-    return datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc)
-
-
-def _size(png):
-    return Image.open(io.BytesIO(png)).size
-
-
 def test_lookup_service_constructs_without_model_client():
     service = LookupService(local_recognizer=FakeLocal([local_candidate("甲")]))
     assert service is not None
@@ -73,7 +54,6 @@ def test_lookup_service_has_no_model_entry_points():
         "client",
         "recognize_with_model",
         "_model_recognize",
-        "lookup_multi_with_model",
         "lookup_segments",
         "prepare",
     ):
@@ -85,24 +65,6 @@ def test_recognize_single_stays_local_and_never_calls_model():
     service = LookupService(local_recognizer=local)
     result = service.recognize_single(b"raw", [[(1.0, 1.0, 0.5)]])
     assert [c.char for c in result.candidates] == ["甲", "乙"]
-
-
-def test_lookup_multi_raises_when_too_many_segments_without_model():
-    service = LookupService(
-        now=fixed_now,
-        local_recognizer=FakeInk([]),
-        stroke_segmenter=FakeSegmenter(
-            [
-                StrokeSegment(([(10, 10, 0.5)],), b"a"),
-                StrokeSegment(([(100, 10, 0.5)],), b"b"),
-            ],
-            excessive=True,
-        ),
-    )
-    with pytest.raises(TooManySegmentsError) as exc:
-        service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-    assert exc.value.count == 2
-    assert exc.value.segments == [b"a", b"b"]
 
 
 def test_lookup_item_display_row_supports_entry_and_local_row():
@@ -354,294 +316,6 @@ def test_recognize_local_warns_when_unavailable():
     assert result.warning == "未安装中文手写语言包"
 
 
-class FakeSegmenter:
-    def __init__(self, segments, excessive=False):
-        self.result = StrokeSegmentationResult(segments, excessive)
-        self.max_segments = None
-
-    def __call__(self, strokes, size, *, max_segments=12):
-        self.max_segments = max_segments
-        return self.result
-
-
-class FakeInk:
-    def __init__(self, results):
-        self.results = iter(results)
-        self.calls = []
-
-    def recognize(self, strokes, *, max_candidates=3):
-        self.calls.append(list(strokes))
-        return next(self.results)
-
-
-def test_multi_prefers_local_top_candidate_without_vlm():
-    segments = [
-        StrokeSegment(([(10, 10, 0.5)],), b"png-1"),
-        StrokeSegment(([(100, 10, 0.5)],), b"png-2"),
-    ]
-    ink = FakeInk(
-        [
-            [Candidate("甲", 1.0, source="local"), Candidate("由", 0.6, source="local")],
-            [Candidate("乙", 1.0, source="local")],
-        ]
-    )
-    service = LookupService(
-        local_recognizer=ink,
-        stroke_segmenter=FakeSegmenter(segments),
-        local_lookup=lambda char: {"字": char, "拼音": "x", "现代义项": "义"},
-    )
-    items = service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-    assert [item.confirmed_char for item in items] == ["甲", "乙"]
-    assert items[0].warning
-    assert "本地识别有多个候选" in items[0].warning
-    assert not items[1].warning
-    assert items[0].source_png == b"png-1"
-    assert items[1].source_png == b"png-2"
-    assert len(ink.calls) == 2
-    assert ink.calls[0] == [[(10, 10, 0.5)]]
-    assert ink.calls[1] == [[(100, 10, 0.5)]]
-
-
-def test_multi_dictionary_hits_are_local_without_explanation_model():
-    segments = [
-        StrokeSegment(([(10, 10, 0.5)],), b"png-1"),
-        StrokeSegment(([(100, 10, 0.5)],), b"png-2"),
-    ]
-    ink = FakeInk(
-        [[Candidate("甲", 1.0, source="local")], [Candidate("乙", 1.0, source="local")]]
-    )
-
-    class CharDictionary:
-        def __init__(self):
-            self.calls = []
-
-        def lookup(self, char):
-            self.calls.append(char)
-            return DictionaryEntry(
-                char, ("jiǎ" if char == "甲" else "yǐ",), ("义",), source_version="test"
-            )
-
-    dictionary = CharDictionary()
-    service = LookupService(
-        local_recognizer=ink,
-        stroke_segmenter=FakeSegmenter(segments),
-        dictionary=dictionary,
-    )
-    items = service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-    assert [item.source for item in items] == ["local-dictionary", "local-dictionary"]
-    assert all(item.ok() for item in items)
-    assert [item.confirmed_char for item in items] == ["甲", "乙"]
-    assert [item.source_png for item in items] == [b"png-1", b"png-2"]
-    assert dictionary.calls == ["甲", "乙"]
-
-
-def test_multi_passes_segment_png_to_lookup_confirmed(monkeypatch):
-    segments = [
-        StrokeSegment(([(10, 10, 0.5)],), b"png-1"),
-        StrokeSegment(([(100, 10, 0.5)],), b"png-2"),
-    ]
-    ink = FakeInk([[Candidate("甲", 1.0)], [Candidate("乙", 1.0)]])
-    calls = []
-
-    def fake_lookup(char, source_png=None):
-        calls.append((char, source_png))
-        return LookupItem(
-            entry=None,
-            error=None,
-            source_png=source_png,
-            source="local",
-            row={"字": char},
-            confirmed_char=char,
-        )
-
-    service = LookupService(
-        local_recognizer=ink,
-        stroke_segmenter=FakeSegmenter(segments),
-    )
-    monkeypatch.setattr(service, "lookup_confirmed", fake_lookup)
-    items = service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-    assert calls == [("甲", b"png-1"), ("乙", b"png-2")]
-    assert [item.confirmed_char for item in items] == ["甲", "乙"]
-
-
-def test_multi_empty_local_candidates_raise_without_model():
-    segments = [
-        StrokeSegment(([(10, 10, 0.5)],), b"png-1"),
-        StrokeSegment(([(100, 10, 0.5)],), b"png-2"),
-    ]
-    ink = FakeInk([[Candidate("甲", 1.0)], []])
-    confirmed = []
-
-    def local_lookup(char):
-        confirmed.append(char)
-        return {"字": char, "拼音": "x", "现代义项": "义"}
-
-    service = LookupService(
-        local_recognizer=ink,
-        stroke_segmenter=FakeSegmenter(segments),
-        local_lookup=local_lookup,
-    )
-    with pytest.raises(LocalMultiRecognitionError):
-        service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-    assert confirmed == []
-
-
-def test_multi_local_exception_raises_without_model():
-    segments = [StrokeSegment(([(10, 10, 0.5)],), b"png-1")]
-
-    class BrokenInk:
-        def recognize(self, strokes, *, max_candidates=3):
-            raise UserFacingError("ink broke")
-
-    service = LookupService(
-        local_recognizer=BrokenInk(),
-        stroke_segmenter=FakeSegmenter(segments),
-        local_lookup=lambda char: (_ for _ in ()).throw(AssertionError("local called")),
-    )
-    with pytest.raises(LocalMultiRecognitionError):
-        service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-
-
-def test_multi_stroke_segmentation_error_raises_without_model():
-    class BrokenSegmenter:
-        def __call__(self, strokes, size, *, max_segments):
-            raise StrokeSegmentationError("bad grouping")
-
-    service = LookupService(
-        local_recognizer=FakeInk([]),
-        stroke_segmenter=BrokenSegmenter(),
-    )
-    with pytest.raises(LocalMultiRecognitionError):
-        service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-
-
-def test_multi_without_local_recognizer_raises_without_model():
-    service = LookupService(stroke_segmenter=FakeSegmenter([]))
-    with pytest.raises(LocalMultiRecognitionError):
-        service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-
-
-def test_multi_without_strokes_or_size_raises_without_model():
-    service = LookupService(
-        local_recognizer=FakeInk([[Candidate("甲", 1.0)]]),
-        stroke_segmenter=FakeSegmenter([]),
-        local_lookup=lambda char: (_ for _ in ()).throw(AssertionError("local called")),
-    )
-    with pytest.raises(LocalMultiRecognitionError):
-        service.lookup_multi(b"png", None, (200, 100))
-    with pytest.raises(LocalMultiRecognitionError):
-        service.lookup_multi(b"png", [[(1, 1, 0.5)]], None)
-
-
-def test_multi_excessive_stroke_segments_raise():
-    segments = [
-        StrokeSegment(([(10, 10, 0.5)],), b"a"),
-        StrokeSegment(([(100, 10, 0.5)],), b"b"),
-    ]
-    service = LookupService(
-        local_recognizer=FakeInk([]),
-        stroke_segmenter=FakeSegmenter(segments, excessive=True),
-    )
-    with pytest.raises(TooManySegmentsError) as exc:
-        service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-    assert exc.value.count == len(segments)
-    assert exc.value.segments == [b"a", b"b"]
-
-
-def test_multi_passes_max_segments_to_stroke_segmenter():
-    segmenter = FakeSegmenter(
-        [StrokeSegment(([(10, 10, 0.5)],), b"png-1")],
-    )
-    ink = FakeInk([[Candidate("甲", 1.0)]])
-    service = LookupService(
-        local_recognizer=ink,
-        stroke_segmenter=segmenter,
-        local_lookup=lambda char: {"字": char, "拼音": "x", "现代义项": "义"},
-        max_segments=7,
-    )
-    service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-    assert segmenter.max_segments == 7
-
-
-def test_multi_stroke_segmentation_error_logs_reason(caplog):
-    class BrokenSegmenter:
-        def __call__(self, strokes, size, *, max_segments):
-            raise StrokeSegmentationError("bad grouping")
-
-    service = LookupService(
-        local_recognizer=FakeInk([]),
-        stroke_segmenter=BrokenSegmenter(),
-    )
-    with caplog.at_level(logging.WARNING, logger="mobian.lookup"):
-        with pytest.raises(LocalMultiRecognitionError):
-            service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-    assert "多字本地切分失败" in caplog.text
-    assert "bad grouping" in caplog.text
-
-
-def test_multi_local_recognition_error_logs_reason(caplog):
-    segments = [StrokeSegment(([(10, 10, 0.5)],), b"png-1")]
-
-    class BrokenInk:
-        def recognize(self, strokes, *, max_candidates=3):
-            raise UserFacingError("ink broke")
-
-    service = LookupService(
-        local_recognizer=BrokenInk(),
-        stroke_segmenter=FakeSegmenter(segments),
-    )
-    with caplog.at_level(logging.WARNING, logger="mobian.lookup"):
-        with pytest.raises(LocalMultiRecognitionError):
-            service.lookup_multi(b"png", [[(1, 1, 0.5)]], (200, 100))
-    assert "多字本地识别失败" in caplog.text
-    assert "ink broke" in caplog.text
-
-
-def test_multi_wide_canvas_centered_local_uses_content_cropped_segments():
-    strokes = [
-        [(800, 100, 0.5), (840, 100, 0.5)],
-        [(860, 100, 0.5), (900, 100, 0.5)],
-    ]
-    ink = FakeInk(
-        [
-            [Candidate("甲", 1.0, source="local")],
-            [Candidate("乙", 1.0, source="local")],
-        ]
-    )
-    rows = {char: {"字": char, "拼音": "x", "现代义项": "义"} for char in ("甲", "乙")}
-    service = LookupService(
-        local_recognizer=ink,
-        local_lookup=rows.get,
-        stroke_segmenter=segment_strokes,
-    )
-
-    items = service.lookup_multi(b"full", strokes, (2000, 300))
-
-    assert [item.confirmed_char for item in items] == ["甲", "乙"]
-    assert [item.source for item in items] == ["local", "local"]
-    assert len(items) == 2
-    for item in items:
-        assert item.source_png is not None
-        assert _size(item.source_png)[0] < 300
-    assert ink.calls == [
-        [[(800, 100, 0.5), (840, 100, 0.5)]],
-        [[(860, 100, 0.5), (900, 100, 0.5)]],
-    ]
-
-
-def test_multi_no_ink_raises_without_calling_model():
-    blank = Image.new("RGB", (2000, 300), "white")
-    buffer = io.BytesIO()
-    blank.save(buffer, format="PNG")
-    service = LookupService(
-        local_recognizer=FakeInk([]),
-        local_lookup=lambda char: {"字": char, "拼音": "x", "现代义项": "义"},
-    )
-
-    with pytest.raises(LocalMultiRecognitionError):
-        service.lookup_multi(buffer.getvalue(), [], (2000, 300))
-
-
 class SequenceLocal:
     def __init__(self, results):
         self.results = iter(results)
@@ -697,144 +371,19 @@ def test_build_recognition_plan_rejects_unknown_mode():
         )
 
 
-def test_multi_plan_uses_segmenter_groups_and_auto_select():
-    segments = [
-        StrokeSegment(([(10, 10, 0.5)],), b"seg-1"),
-        StrokeSegment(([(100, 10, 0.5)],), b"seg-2"),
-    ]
-    segmenter = FakeSegmenter(segments)
-    service = LookupService(
-        local_recognizer=FakeInk([]),
-        stroke_segmenter=segmenter,
-        max_segments=9,
-    )
-    plan = service.build_recognition_plan(
-        RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
-    )
-    assert plan is not None
-    assert plan.mode is RecognitionMode.MULTI
-    assert [group.source_png for group in plan.groups] == [b"seg-1", b"seg-2"]
-    assert [group.strokes for group in plan.groups] == [
-        ([(10, 10, 0.5)],),
-        ([(100, 10, 0.5)],),
-    ]
-    assert plan.auto_select is True
-    assert segmenter.max_segments == 9
-
-
-def test_multi_plan_returns_none_without_local_strokes_or_size():
-    service = LookupService(
-        local_recognizer=FakeInk([]),
-        stroke_segmenter=FakeSegmenter([]),
-    )
-    assert (
-        service.build_recognition_plan(
-            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
-        )
-        is None
-    )
-    assert (
-        service.build_recognition_plan(RecognitionMode.MULTI, b"png", None, (200, 100))
-        is None
-    )
-    assert (
-        service.build_recognition_plan(
-            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], None
-        )
-        is None
-    )
-    no_local = LookupService(stroke_segmenter=FakeSegmenter([]))
-    assert (
-        no_local.build_recognition_plan(
-            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
-        )
-        is None
-    )
-
-
-def test_multi_plan_returns_none_when_segmenter_has_no_groups():
-    service = LookupService(
-        local_recognizer=FakeInk([]),
-        stroke_segmenter=FakeSegmenter([]),
-    )
-    assert (
-        service.build_recognition_plan(
-            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
-        )
-        is None
-    )
-
-
-def test_multi_plan_returns_none_when_segmenter_raises(caplog):
-    class BrokenSegmenter:
-        def __call__(self, strokes, size, *, max_segments):
-            raise StrokeSegmentationError("bad grouping")
-
-    service = LookupService(
-        local_recognizer=FakeInk([]),
-        stroke_segmenter=BrokenSegmenter(),
-    )
-    with caplog.at_level(logging.WARNING, logger="mobian.lookup"):
-        plan = service.build_recognition_plan(
-            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
-        )
-    assert plan is None
-    assert "多字本地切分失败" in caplog.text
-    assert "bad grouping" in caplog.text
-
-
-def test_multi_plan_excessive_segments_raise():
-    segments = [
-        StrokeSegment(([(10, 10, 0.5)],), b"a"),
-        StrokeSegment(([(100, 10, 0.5)],), b"b"),
-    ]
-    service = LookupService(
-        local_recognizer=FakeInk([]),
-        stroke_segmenter=FakeSegmenter(segments, excessive=True),
-    )
-    with pytest.raises(TooManySegmentsError) as exc:
-        service.build_recognition_plan(
-            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
-        )
-    assert exc.value.count == len(segments)
-    assert exc.value.segments == [b"a", b"b"]
-
-
-def test_multi_plan_too_many_segments_raise():
-    segments = [
-        StrokeSegment(([(index, 10, 0.5)],), bytes([index])) for index in range(3)
-    ]
-    service = LookupService(
-        local_recognizer=FakeInk([]),
-        stroke_segmenter=FakeSegmenter(segments),
-        max_segments=2,
-    )
-    with pytest.raises(TooManySegmentsError) as exc:
-        service.build_recognition_plan(
-            RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
-        )
-    assert exc.value.count == 3
-
-
 def test_recognize_plan_preserves_candidate_and_group_order():
-    segments = [
-        StrokeSegment(([(10, 10, 0.5)],), b"seg-1"),
-        StrokeSegment(([(100, 10, 0.5)],), b"seg-2"),
-    ]
+    groups = (
+        RecognitionGroup(([(10, 10, 0.5)],), b"seg-1"),
+        RecognitionGroup(([(100, 10, 0.5)],), b"seg-2"),
+    )
+    plan = RecognitionPlan(RecognitionMode.MULTI, groups, auto_select=True)
     local = SequenceLocal(
         [
             [Candidate("甲", 1.0, source="local"), Candidate("由", 0.6, source="local")],
             [Candidate("乙", 1.0, source="local")],
         ]
     )
-    service = LookupService(
-        local_recognizer=local,
-        stroke_segmenter=FakeSegmenter(segments),
-    )
-    plan = service.build_recognition_plan(
-        RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
-    )
-    assert plan is not None
+    service = LookupService(local_recognizer=local)
     results = service.recognize_plan(plan)
     assert [candidate.char for candidate in results[0].candidates] == ["甲", "由"]
     assert [candidate.char for candidate in results[1].candidates] == ["乙"]
@@ -845,106 +394,18 @@ def test_recognize_plan_preserves_candidate_and_group_order():
 
 
 def test_recognize_plan_preserves_empty_candidates_and_local_warning():
-    segments = [
-        StrokeSegment(([(10, 10, 0.5)],), b"seg-1"),
-        StrokeSegment(([(100, 10, 0.5)],), b"seg-2"),
-    ]
+    groups = (
+        RecognitionGroup(([(10, 10, 0.5)],), b"seg-1"),
+        RecognitionGroup(([(100, 10, 0.5)],), b"seg-2"),
+    )
+    plan = RecognitionPlan(RecognitionMode.MULTI, groups, auto_select=True)
     local = SequenceLocal([[], LocalRecognizerUnavailable("未安装中文手写语言包")])
-    service = LookupService(
-        local_recognizer=local,
-        stroke_segmenter=FakeSegmenter(segments),
-    )
-    plan = service.build_recognition_plan(
-        RecognitionMode.MULTI, b"png", [[(1, 1, 0.5)]], (200, 100)
-    )
-    assert plan is not None
+    service = LookupService(local_recognizer=local)
     results = service.recognize_plan(plan)
     assert results[0].candidates == ()
     assert results[0].warning is None
     assert results[1].candidates == ()
     assert results[1].warning == "未安装中文手写语言包"
-
-
-def test_multi_adapter_uses_recognition_plan_groups_in_order(monkeypatch):
-    service = LookupService()
-    groups = (
-        RecognitionGroup(([(10, 10, 0.5)],), b"png-1"),
-        RecognitionGroup(([(100, 10, 0.5)],), b"png-2"),
-    )
-    plan = RecognitionPlan(RecognitionMode.MULTI, groups, auto_select=True)
-    build_calls = []
-
-    def fake_build(mode, png, strokes, canvas_size):
-        build_calls.append((mode, png, strokes, canvas_size))
-        return plan
-
-    results = [
-        GroupCandidates(
-            groups[0],
-            (
-                Candidate("甲", 1.0, source="local"),
-                Candidate("由", 0.6, source="local"),
-            ),
-        ),
-        GroupCandidates(groups[1], (Candidate("乙", 1.0, source="local"),)),
-    ]
-
-    def fake_recognize(recognition_plan):
-        assert recognition_plan is plan
-        return results
-
-    lookups = []
-
-    def fake_lookup(char, source_png=None):
-        lookups.append((char, source_png))
-        return LookupItem(
-            entry=None,
-            error=None,
-            source_png=source_png,
-            source="local",
-            row={"字": char},
-            confirmed_char=char,
-        )
-
-    monkeypatch.setattr(service, "build_recognition_plan", fake_build)
-    monkeypatch.setattr(service, "recognize_plan", fake_recognize)
-    monkeypatch.setattr(service, "lookup_confirmed", fake_lookup)
-    strokes = [[(1, 1, 0.5)]]
-
-    items = service.lookup_multi(b"full", strokes, (200, 100))
-
-    assert build_calls == [(RecognitionMode.MULTI, b"full", strokes, (200, 100))]
-    assert lookups == [("甲", b"png-1"), ("乙", b"png-2")]
-    assert [item.confirmed_char for item in items] == ["甲", "乙"]
-    assert items[0].source_png == b"png-1"
-    assert items[1].source_png == b"png-2"
-    assert items[0].warning and "本地识别有多个候选" in items[0].warning
-    assert items[1].warning is None
-
-
-def test_multi_adapter_empty_group_raises_without_partial_lookups(monkeypatch):
-    service = LookupService()
-    groups = (
-        RecognitionGroup(([(10, 10, 0.5)],), b"png-1"),
-        RecognitionGroup(([(100, 10, 0.5)],), b"png-2"),
-    )
-    plan = RecognitionPlan(RecognitionMode.MULTI, groups, auto_select=True)
-    results = [
-        GroupCandidates(groups[0], (Candidate("甲", 1.0, source="local"),)),
-        GroupCandidates(groups[1], (), warning="本地手写识别失败"),
-    ]
-    monkeypatch.setattr(service, "build_recognition_plan", lambda *args: plan)
-    monkeypatch.setattr(service, "recognize_plan", lambda recognition_plan: results)
-    monkeypatch.setattr(
-        service,
-        "lookup_confirmed",
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            AssertionError("lookup_confirmed must not run on partial results")
-        ),
-    )
-
-    with pytest.raises(LocalMultiRecognitionError):
-        service.lookup_multi(b"full", [[(1, 1, 0.5)]], (200, 100))
 
 
 class FakeTextInk:
