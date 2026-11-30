@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from mobian.core.errors import LocalMultiRecognitionError
 from mobian.core.models import Stroke, TextCandidate
 from mobian.core.recognition import GroupCandidates, RecognitionMode
+from mobian.core.text import fallback_chars
 from mobian.core.validation import ModelOutputError, normalize_char
 from mobian.infra.timing import log_timing
 from mobian.infra.tsv_repository import TSVRepository
@@ -131,6 +132,9 @@ class MainWindow(QMainWindow):
         self.result_panel.favoriteRequested.connect(self._on_favorite)
         self.result_panel.unfavoriteRequested.connect(self._on_unfavorite)
         self.result_panel.retryRequested.connect(self._on_retry)
+        self.result_panel.word_card.charViewRequested.connect(
+            self._on_char_view_requested
+        )
         self.mode_single.toggled.connect(self._on_mode_toggled)
         self.mode_multi.toggled.connect(self._on_mode_toggled)
         self.notebook_view = NotebookView(notebook_service)
@@ -496,6 +500,30 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("词语查询失败，可逐字查看")
         else:
             self.statusBar().showMessage("准备就绪")
+
+    def _on_char_view_requested(self) -> None:
+        if not self._current_text or len(self._current_text) < 2:
+            return
+        self._char_view_expanded = not self._char_view_expanded
+        self.result_panel.word_card.set_char_view_expanded(
+            self._char_view_expanded
+        )
+        self.result_panel.set_cards_visible(self._char_view_expanded)
+        if not self._char_view_expanded:
+            self._refresh_multi_status()
+            return
+        if not self._char_view_loaded:
+            chars = fallback_chars(self._current_text)
+            if not chars:
+                self._char_view_expanded = False
+                self.result_panel.word_card.set_char_view_expanded(False)
+                self.result_panel.set_cards_visible(False)
+                self.statusBar().showMessage("没有可逐字查看的字")
+                return
+            self._fallback_chars = chars
+            self._char_view_loaded = True
+            self._start_char_lookups(chars)
+        self._refresh_multi_status()
 
     def _on_group_selected(self, index: int, char: str) -> None:
         if not 0 <= index < len(self._group_generations):

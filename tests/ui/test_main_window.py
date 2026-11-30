@@ -2893,3 +2893,108 @@ def test_multi_manual_input_requeries_word(qtbot):
     window.candidate_panel.text_group.manual_input.setText("重庆")
     window.candidate_panel.text_group.manual_button.click()
     qtbot.waitUntil(lambda: word_dictionary.calls == ["重庆"], timeout=2000)
+
+
+def test_char_view_expands_and_looks_up_unique_chars(qtbot):
+    service = FakeTextService(texts=["四川"])
+    word_dictionary = FakeWordDictionary({})
+    window = make_window(qtbot, service, word_dictionary=word_dictionary)
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.status_label.text() == "词语未收录",
+        timeout=2000,
+    )
+    window.result_panel.word_card.char_view_button.click()
+    qtbot.waitUntil(
+        lambda: len(window.result_panel._cards) == 2, timeout=2000
+    )
+    qtbot.waitUntil(
+        lambda: all(
+            window.result_panel.item_at(index) is not None
+            for index in range(2)
+        ),
+        timeout=2000,
+    )
+    assert service.lookup_chars == [
+        ("四", window._query_png),
+        ("川", window._query_png),
+    ]
+
+
+def test_char_view_skips_punctuation_and_dedupes(qtbot):
+    service = FakeTextService(texts=["一 心，一意"])
+    window = make_window(qtbot, service, word_dictionary=FakeWordDictionary({}))
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.status_label.text() == "词语未收录",
+        timeout=2000,
+    )
+    window.result_panel.word_card.char_view_button.click()
+    qtbot.waitUntil(
+        lambda: len(window.result_panel._cards) == 3, timeout=2000
+    )
+    qtbot.waitUntil(
+        lambda: all(
+            window.result_panel.item_at(index) is not None
+            for index in range(3)
+        ),
+        timeout=2000,
+    )
+    assert [
+        window.result_panel.item_at(index).confirmed_char
+        for index in range(3)
+    ] == ["一", "心", "意"]
+
+
+def test_char_view_toggles_card_visibility(qtbot):
+    service = FakeTextService(texts=["四川"])
+    window = make_window(qtbot, service, word_dictionary=FakeWordDictionary({}))
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.status_label.text() == "词语未收录",
+        timeout=2000,
+    )
+    button = window.result_panel.word_card.char_view_button
+    button.click()
+    qtbot.waitUntil(
+        lambda: len(window.result_panel._cards) == 2, timeout=2000
+    )
+    assert not any(card.isHidden() for card in window.result_panel._cards)
+    button.click()
+    assert all(card.isHidden() for card in window.result_panel._cards)
+
+
+def test_char_view_favorite_saves_char(qtbot):
+    service = FakeTextService(texts=["四川"])
+    notebook = FakeNotebook()
+    window = make_window(
+        qtbot,
+        service,
+        notebook,
+        word_dictionary=FakeWordDictionary({}),
+    )
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.status_label.text() == "词语未收录",
+        timeout=2000,
+    )
+    window.result_panel.word_card.char_view_button.click()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    card = window.result_panel._cards[0]
+    card.favorite_button.click()
+    assert notebook.saved is not None
+    assert notebook.saved[0]["字"] == "四"
