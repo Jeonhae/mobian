@@ -224,6 +224,51 @@ def test_candidate_panel_content_height_caps_and_scrolls(qtbot, tmp_path: Path):
     panel = window.candidate_panel
     scroll_bar = panel._scroll.verticalScrollBar()
     assert panel.sizeHint().height() > one_group_height
-    assert panel.sizeHint().height() == MAX_HEIGHT
+    assert panel.sizeHint().height() == MAX_HEIGHT == 260
     assert panel._scroll.height() == panel._max_content_height()
     assert scroll_bar.maximum() > 0
+
+
+def test_canvas_stays_fixed_while_candidates_expand(qtbot, tmp_path: Path):
+    window = _make_window(qtbot, IdleLookupService(), tmp_path)
+    assert window.canvas.height() == 400
+    assert window.canvas.minimumHeight() == 400
+    assert window.canvas.maximumHeight() == 400
+    assert window.minimumHeight() == 760
+
+    before = window.canvas.height()
+    groups = [
+        GroupCandidates(
+            RecognitionGroup((), b""),
+            (Candidate(chr(0x4E00 + index), 1.0),),
+        )
+        for index in range(12)
+    ]
+    window.candidate_panel.set_groups(groups, RecognitionMode.MULTI)
+    QApplication.processEvents()
+
+    assert window.candidate_panel.group_count == 12
+    assert window.candidate_panel._scroll.verticalScrollBar().maximum() > 0
+    assert window.canvas.height() == before == 400
+    assert window.canvas.minimumHeight() == 400
+    assert window.canvas.maximumHeight() == 400
+
+
+def test_candidate_panel_height_caps_at_260(qtbot, tmp_path: Path):
+    window = _make_window(qtbot, IdleLookupService(), tmp_path)
+    groups = [
+        GroupCandidates(
+            RecognitionGroup((), b""),
+            (Candidate(chr(0x4E00 + index), 1.0),),
+        )
+        for index in range(12)
+    ]
+    window.candidate_panel.set_groups(groups, RecognitionMode.MULTI)
+    QApplication.processEvents()
+
+    panel = window.candidate_panel
+    assert MAX_HEIGHT == 260
+    assert panel.sizeHint().height() == 260
+    assert panel.height() <= 260
+    assert panel.maximumHeight() == 260
+    assert panel._scroll.verticalScrollBar().maximum() > 0
