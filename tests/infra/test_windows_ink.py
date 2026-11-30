@@ -109,6 +109,13 @@ def test_recognize_text_single_result_with_alternatives_is_ambiguous():
     assert result[0].confidence == 0.6
 
 
+def test_recognize_text_max_candidates_does_not_hide_ambiguity():
+    recognizer = make_text_recognizer([FakeInkResult(["四川", "罒川"])])
+    result = recognizer.recognize_text(STROKES, max_candidates=1)
+    assert [candidate.text for candidate in result] == ["四川"]
+    assert result[0].confidence == 0.6
+
+
 def test_recognize_text_combines_multiple_results_by_top_text():
     recognizer = make_text_recognizer(
         [FakeInkResult(["四川", "罒川"]), FakeInkResult(["大学", "大宇"])]
@@ -131,7 +138,7 @@ def test_recognize_text_warns_when_joining_multiple_results(caplog):
         and record.name == "mobian.windows_ink"
     ]
     assert warnings
-    assert "joining" in warnings[0].getMessage()
+    assert "joined" in warnings[0].getMessage().lower()
 
 
 def test_recognize_text_empty_strokes_returns_empty():

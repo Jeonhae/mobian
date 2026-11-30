@@ -160,10 +160,6 @@ class WindowsInkRecognizer:
 
             texts: list[str] = []
             if len(results) > 1:
-                _LOGGER.warning(
-                    "Windows Ink returned %d results; joining top texts",
-                    len(results),
-                )
                 top_texts: list[str] = []
                 for result in results:
                     candidates = [
@@ -173,13 +169,22 @@ class WindowsInkRecognizer:
                     if candidates:
                         top_texts.append(candidates[0])
                 if top_texts:
+                    if len(top_texts) != len(results):
+                        _LOGGER.debug(
+                            "Skipped %d Ink result(s) with no text candidates",
+                            len(results) - len(top_texts),
+                        )
                     texts = ["".join(top_texts)]
+                    _LOGGER.warning(
+                        "Joined %d Ink results into one text", len(top_texts)
+                    )
             else:
                 for result in results:
                     texts.extend(str(text) for text in result.get_text_candidates())
 
-            unique = unique_text_candidates(texts, max_candidates)
-            ambiguous = len(results) > 1 or len(unique) > 1
+            all_unique = unique_text_candidates(texts, max(len(texts), 1))
+            ambiguous = len(results) > 1 or len(all_unique) > 1
+            unique = all_unique[:max_candidates] if max_candidates > 0 else []
             confidence = 0.6 if ambiguous else 1.0
             return [
                 TextCandidate(text, confidence, source="local")
