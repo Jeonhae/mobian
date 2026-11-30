@@ -207,7 +207,7 @@ class TextCandidateGroupWidget(QWidget):
         warning: str | None = None,
     ) -> None:
         self._clear_candidates()
-        for candidate in candidates:
+        for candidate in candidates[:MAX_CANDIDATES]:
             button = QPushButton(candidate.text)
             button.setToolTip(candidate.text)
             button.clicked.connect(

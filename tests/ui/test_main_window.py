@@ -23,6 +23,7 @@ from mobian.core.recognition import (
     RecognitionPlan,
 )
 from mobian.infra.tsv_repository import NotebookFormatError, TSVRepository
+from mobian.infra.windows_ink import LocalRecognitionError
 from mobian.infra.word_dictionary import WordEntry
 from mobian.services.lookup_service import (
     MULTI_CANDIDATE_WARNING,
@@ -144,6 +145,11 @@ class FakeTextService:
 class FailingTextService(FakeTextService):
     def recognize_text(self, strokes):
         raise LocalMultiRecognitionError()
+
+
+class InkFailingTextService(FakeTextService):
+    def recognize_text(self, strokes):
+        raise LocalRecognitionError("Windows Ink 识别失败")
 
 
 class FakeNotebook:
@@ -1988,3 +1994,23 @@ def test_char_view_works_when_word_hits(qtbot):
     )
     assert window.result_panel.word_card.status_label.isHidden()
     assert len(window.result_panel._cards) == 2
+
+
+def test_multi_ink_failure_has_no_modal(qtbot, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    window = make_window(qtbot, InkFailingTextService())
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.state is CandidatePanelState.FAILED,
+        timeout=2000,
+    )
+    assert calls == []
+    assert "Windows Ink 识别失败" in window.statusBar().currentMessage()

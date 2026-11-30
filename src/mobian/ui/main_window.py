@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mobian.core.errors import LocalMultiRecognitionError
 from mobian.core.models import Stroke, TextCandidate
 from mobian.core.recognition import GroupCandidates, RecognitionMode
 from mobian.core.text import fallback_chars
@@ -484,7 +483,8 @@ class MainWindow(QMainWindow):
             elif item.ok():
                 self.statusBar().showMessage(f"完成「{self._current_text}」")
             else:
-                self.statusBar().showMessage("查询失败")
+                message = getattr(item.error, "message", None) or "查询失败"
+                self.statusBar().showMessage(message)
             return
         status = self.result_panel.word_status
         if status is WordStatus.PENDING:
@@ -714,10 +714,7 @@ class MainWindow(QMainWindow):
             self._current_chars.clear()
             self.result_panel.set_group_states([], self._query_mode)
             self.result_panel.clear_word()
-        if (
-            isinstance(error, LocalMultiRecognitionError)
-            and self._query_mode == RecognitionMode.MULTI
-        ):
+        if self._query_mode == RecognitionMode.MULTI:
             self.statusBar().showMessage(display_message)
             return
         self.statusBar().showMessage(display_message)
