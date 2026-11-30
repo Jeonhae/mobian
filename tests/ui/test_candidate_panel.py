@@ -1,7 +1,7 @@
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from mobian.core.models import Candidate
+from mobian.core.models import Candidate, TextCandidate
 from mobian.core.recognition import (
     GroupCandidates,
     RecognitionGroup,
@@ -331,6 +331,57 @@ def test_panel_has_no_model_controls(qtbot):
     assert not hasattr(panel, "modelRequested")
     assert not hasattr(panel, "set_model_available")
     assert not hasattr(panel, "set_model_pending")
+
+
+def test_text_candidates_show_vertical_buttons_and_emit_selection(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_text_candidates(
+        [TextCandidate("四川"), TextCandidate("罒川")]
+    )
+    assert panel.state is CandidatePanelState.READY
+    assert panel.text_group is not None
+    assert [
+        button.text() for button in panel.text_group.candidate_buttons
+    ] == ["四川", "罒川"]
+    with qtbot.waitSignal(panel.textCandidateSelected, timeout=1000) as blocker:
+        panel.text_group.candidate_buttons[1].click()
+    assert blocker.args == ["罒川"]
+
+
+def test_text_manual_input_emits_whole_text(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_text_candidates([TextCandidate("四川")])
+    panel.text_group.manual_input.setText("重庆")
+    with qtbot.waitSignal(panel.textManualSubmitted, timeout=1000) as blocker:
+        panel.text_group.manual_button.click()
+    assert blocker.args == ["重庆"]
+
+
+def test_text_candidates_empty_shows_manual_input(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_text_candidates([])
+    assert panel.state is CandidatePanelState.READY
+    assert panel.text_group is not None
+    assert panel.text_group.candidate_buttons == []
+    assert panel.text_group.manual_input is not None
+    assert panel.text_group.empty_label.text() == "无本地候选，请手动输入"
+
+
+def test_text_candidates_respect_max_height(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_text_candidates(
+        [
+            TextCandidate("一" * 40),
+            TextCandidate("二" * 40),
+            TextCandidate("三" * 40),
+        ]
+    )
+    assert panel.sizeHint().height() <= MAX_HEIGHT
+    assert panel._scroll.height() <= MAX_HEIGHT
 
 
 def test_multi_code_point_manual_input_does_not_emit(qtbot):

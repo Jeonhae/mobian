@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mobian.core.models import Candidate
+from mobian.core.models import Candidate, TextCandidate
 from mobian.core.recognition import GroupCandidates, RecognitionGroup, RecognitionMode
 from mobian.core.validation import ModelOutputError, normalize_char
 
@@ -160,16 +160,107 @@ class CandidateGroupWidget(QWidget):
         self.manualSubmitted.emit(char)
 
 
+class TextCandidateGroupWidget(QWidget):
+    candidateSelected = Signal(str)
+    manualSubmitted = Signal(str)
+
+    def __init__(
+        self,
+        candidates: tuple[TextCandidate, ...] = (),
+        warning: str | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._busy = False
+        self.candidate_buttons: list[QPushButton] = []
+        self.manual_inputs: list[QLineEdit] = []
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.label = QLabel("整体候选")
+        layout.addWidget(self.label)
+
+        self._candidates_layout = QVBoxLayout()
+        layout.addLayout(self._candidates_layout)
+
+        self.empty_label = QLabel("")
+        self.empty_label.setWordWrap(True)
+        layout.addWidget(self.empty_label)
+
+        manual_row = QHBoxLayout()
+        manual_row.addWidget(QLabel("都不是，手动输入整个词："))
+        self.manual_input = QLineEdit()
+        self.manual_input.setPlaceholderText("输入一个词")
+        self.manual_input.returnPressed.connect(self._submit_manual)
+        self.manual_inputs.append(self.manual_input)
+        self.manual_button = QPushButton("查词")
+        self.manual_button.clicked.connect(self._submit_manual)
+        manual_row.addWidget(self.manual_input)
+        manual_row.addWidget(self.manual_button)
+        layout.addLayout(manual_row)
+
+        self.set_candidates(candidates, warning)
+
+    def set_candidates(
+        self,
+        candidates: tuple[TextCandidate, ...],
+        warning: str | None = None,
+    ) -> None:
+        self._clear_candidates()
+        for candidate in candidates:
+            button = QPushButton(candidate.text)
+            button.setToolTip(candidate.text)
+            button.clicked.connect(
+                lambda _checked=False, text=candidate.text: self.candidateSelected.emit(
+                    text
+                )
+            )
+            button.setEnabled(not self._busy)
+            self.candidate_buttons.append(button)
+            self._candidates_layout.addWidget(button)
+        self.empty_label.setText(
+            "" if self.candidate_buttons else (warning or EMPTY_CANDIDATES_NOTICE)
+        )
+
+    def set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        for button in self.candidate_buttons:
+            button.setEnabled(not busy)
+        self.manual_input.setEnabled(not busy)
+        self.manual_button.setEnabled(not busy)
+
+    def clear(self) -> None:
+        self._clear_candidates()
+        self.manual_input.clear()
+        self.empty_label.clear()
+
+    def _clear_candidates(self) -> None:
+        while self._candidates_layout.count():
+            item = self._candidates_layout.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.deleteLater()
+        self.candidate_buttons = []
+
+    def _submit_manual(self) -> None:
+        text = self.manual_input.text().strip()
+        if text:
+            self.manualSubmitted.emit(text)
+
+
 class CandidatePanel(QWidget):
     groupSelected = Signal(int, str)
     candidateSelected = Signal(str)
     manualSubmitted = Signal(int, str)
+    textCandidateSelected = Signal(str)
+    textManualSubmitted = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._busy = False
         self._state = CandidatePanelState.IDLE
         self.group_widgets: list[CandidateGroupWidget] = []
+        self._text_group: TextCandidateGroupWidget | None = None
 
         layout = QVBoxLayout(self)
         self._header = QLabel("识别候选")
@@ -210,32 +301,46 @@ class CandidatePanel(QWidget):
 
     @property
     def group_count(self) -> int:
-        return len(self.group_widgets)
+        return len(self.group_widgets) + (1 if self._text_group is not None else 0)
+
+    @property
+    def text_group(self) -> TextCandidateGroupWidget | None:
+        return self._text_group
 
     @property
     def candidate_buttons(self) -> list[QPushButton]:
-        return [
+        buttons = [
             button
             for group_widget in self.group_widgets
             for button in group_widget.candidate_buttons
         ]
+        if self._text_group is not None:
+            buttons.extend(self._text_group.candidate_buttons)
+        return buttons
 
     @property
     def manual_inputs(self) -> list[QLineEdit]:
-        return [
+        inputs = [
             manual_input
             for group_widget in self.group_widgets
             for manual_input in group_widget.manual_inputs
         ]
+        if self._text_group is not None:
+            inputs.extend(self._text_group.manual_inputs)
+        return inputs
 
     @property
     def manual_input(self) -> QLineEdit | None:
+        if self._text_group is not None:
+            return self._text_group.manual_input
         if not self.group_widgets:
             return None
         return self.group_widgets[0].manual_input
 
     @property
     def manual_button(self) -> QPushButton | None:
+        if self._text_group is not None:
+            return self._text_group.manual_button
         if not self.group_widgets:
             return None
         return self.group_widgets[0].manual_button
@@ -259,6 +364,7 @@ class CandidatePanel(QWidget):
         if not groups:
             self.set_state(CandidatePanelState.IDLE)
             return
+        self._clear_text_group()
         self._clear_groups()
         for index, group in enumerate(groups):
             self._append_group(
@@ -268,6 +374,22 @@ class CandidatePanel(QWidget):
                 mode,
                 index,
             )
+        self._groups_layout.addStretch(1)
+        self._state = CandidatePanelState.READY
+        self._refresh_geometry()
+
+    def set_text_candidates(
+        self,
+        candidates: list[TextCandidate],
+        warning: str | None = None,
+    ) -> None:
+        self._clear_text_group()
+        self._clear_groups()
+        self._text_group = TextCandidateGroupWidget(tuple(candidates), warning)
+        self._text_group.candidateSelected.connect(self.textCandidateSelected)
+        self._text_group.manualSubmitted.connect(self.textManualSubmitted)
+        self._text_group.set_busy(self._busy)
+        self._groups_layout.addWidget(self._text_group)
         self._groups_layout.addStretch(1)
         self._state = CandidatePanelState.READY
         self._refresh_geometry()
@@ -285,6 +407,7 @@ class CandidatePanel(QWidget):
                 f"Unsupported candidate panel state: {state!r}"
             ) from None
         self._busy = False
+        self._clear_text_group()
         self._clear_groups()
         self._state = state
         self._placeholder_label.setText(
@@ -300,6 +423,8 @@ class CandidatePanel(QWidget):
         self._busy = busy
         for group_widget in self.group_widgets:
             group_widget.set_busy(busy)
+        if self._text_group is not None:
+            self._text_group.set_busy(busy)
 
     def clear(self) -> None:
         self.set_state(CandidatePanelState.IDLE)
@@ -349,8 +474,13 @@ class CandidatePanel(QWidget):
             )
         height = margins.top() + margins.bottom()
         height += sum(widget.sizeHint().height() for widget in self.group_widgets)
-        if self.group_widgets:
-            height += spacing * (len(self.group_widgets) - 1)
+        if self._text_group is not None:
+            height += self._text_group.sizeHint().height()
+        widget_count = len(self.group_widgets) + (
+            1 if self._text_group is not None else 0
+        )
+        if widget_count:
+            height += spacing * (widget_count - 1)
         return max(0, height)
 
     def _refresh_geometry(self) -> None:
@@ -394,6 +524,13 @@ class CandidatePanel(QWidget):
             if widget is not None:
                 widget.deleteLater()
         self.group_widgets = []
+
+    def _clear_text_group(self) -> None:
+        if self._text_group is None:
+            return
+        self._groups_layout.removeWidget(self._text_group)
+        self._text_group.deleteLater()
+        self._text_group = None
 
     def _on_group_candidate(self, index: int, char: str) -> None:
         self.groupSelected.emit(index, char)
