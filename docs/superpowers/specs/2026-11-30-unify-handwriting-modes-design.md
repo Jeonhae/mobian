@@ -50,7 +50,7 @@ WindowsInkRecognizer.recognize_text
 自动采用 top-1
   |
   v
-visible_chars = fallback_chars(text)
+visible = visible_chars(text)
   |
   +-- 0 个 --> 状态栏“没有可查询的文字”
   |             清空旧结果，保留手动输入
@@ -82,7 +82,7 @@ WordLookupWorker      -> WordDictionary.lookup
 
 模块边界：
 
-- `core`：`TextCandidate`、`unique_text_candidates`、`fallback_chars`。
+- `core`：`TextCandidate`、`unique_text_candidates`、`visible_chars`、`fallback_chars`。
 - `infra`：`WindowsInkRecognizer.recognize_text`。
 - `services`：`LookupService.recognize_text`、`lookup_confirmed`、`relookup_*`。
 - `ui`：`TextRecognitionWorker`、`GroupLookupWorker`、`WordLookupWorker`、`CandidatePanel`、`ResultPanel`、`MainWindow`。
@@ -108,7 +108,7 @@ WindowsInkRecognizer.recognize()
 
 ### 2. 按可见字符数路由
 
-使用 `fallback_chars(text)` 计算可见字符：
+使用 `visible_chars(text)` 计算可见字符（保留重复字），`fallback_chars` 只用于“逐字查看”的去重：
 
 ```text
 0 个 -> 状态栏“没有可查询的文字”；清空旧结果；保留手动输入

@@ -4,7 +4,7 @@
 
 **Goal:** Remove the single/multi mode split, make whole-text recognition the only handwriting query flow, route by visible characters, and delete the single-only code path.
 
-**Architecture:** `MainWindow` always creates `TextRecognitionWorker`; the candidate panel becomes text-only; `fallback_chars(text)` decides 0/1/2+ visible characters; 1 character goes through `GroupLookupWorker`, 2+ through `WordLookupWorker`. `RecognitionMode`, group recognition workers, single recognition service methods, and the single `recognize()` path are removed.
+**Architecture:** `MainWindow` always creates `TextRecognitionWorker`; the candidate panel becomes text-only; `visible_chars(text)` decides 0/1/2+ visible characters; 1 character goes through `GroupLookupWorker`, 2+ through `WordLookupWorker`. `fallback_chars` remains only for the deduplicating “逐字查看” path. `RecognitionMode`, group recognition workers, single recognition service methods, and the single `recognize()` path are removed.
 
 **Tech Stack:** Python 3.12, PySide6, winrt Windows Ink, pytest + pytest-qt, ruff, mypy.
 
@@ -42,7 +42,9 @@ Delete after confirming no references:
 
 **Files:**
 - Modify: `src/mobian/ui/main_window.py`
+- Modify: `src/mobian/core/text.py`
 - Modify: `tests/ui/test_main_window.py`
+- Modify: `tests/core/test_text.py`
 
 - [ ] **Step 1: Write failing routing tests**
 
@@ -96,6 +98,19 @@ def test_multi_zero_visible_chars_does_not_query(qtbot):
     assert "没有可查询的文字" in window.statusBar().currentMessage()
 ```
 
+Add to `tests/core/test_text.py`:
+
+```python
+def test_visible_chars_keeps_repeated_characters():
+    assert visible_chars("哈 哈，") == ["哈", "哈"]
+
+
+def test_fallback_chars_still_dedupes():
+    assert fallback_chars("哈哈") == ["哈"]
+```
+
+Update the import in `tests/core/test_text.py` to include `visible_chars`.
+
 - [ ] **Step 2: Write failing 1-char warning test**
 
 ```python
@@ -133,7 +148,30 @@ uv run pytest tests/ui/test_main_window.py -q -k "punctuated or zero_visible or 
 
 Expected: routing tests fail because `_apply_multi_text` uses `len(text)`; warning test fails because the warning is not set.
 
-- [ ] **Step 4: Add visible-char state and routing**
+- [ ] **Step 4: Add visible-char helper and state**
+
+In `src/mobian/core/text.py`, add:
+
+```python
+def visible_chars(text: str) -> list[str]:
+    result: list[str] = []
+    for char in text:
+        if char.isspace() or unicodedata.category(char).startswith("P"):
+            continue
+        result.append(char)
+    return result
+
+
+def fallback_chars(text: str) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for char in visible_chars(text):
+        if char in seen:
+            continue
+        seen.add(char)
+        result.append(char)
+    return result
+```
 
 In `MainWindow.__init__`, add:
 
@@ -159,7 +197,7 @@ Replace `_apply_multi_text` with:
     ) -> None:
         self._reset_multi_result()
         self._current_text = text
-        visible = fallback_chars(text)
+        visible = visible_chars(text)
         self._visible_chars = visible
         self._single_candidate_warning = candidate_warning
 
@@ -185,7 +223,7 @@ In `_on_text_candidates_ready`, compute the 1-char warning before applying top-1
             return
 
         top = candidates[0].text
-        visible = fallback_chars(top)
+        visible = visible_chars(top)
         warning = (
             MULTI_CANDIDATE_WARNING
             if len(visible) == 1 and len(candidates) > 1
