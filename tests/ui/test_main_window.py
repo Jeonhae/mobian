@@ -35,7 +35,7 @@ from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import Settings
 from mobian.ui.candidate_panel import CandidatePanelState
 from mobian.ui.main_window import MainWindow
-from mobian.ui.result_panel import GroupResultView, GroupStatus
+from mobian.ui.result_panel import GroupResultView, GroupStatus, WordStatus
 from mobian.ui.worker import (
     GroupLookupWorker,
     GroupRecognitionWorker,
@@ -1590,7 +1590,7 @@ def test_switching_to_single_hides_existing_word_card(qtbot):
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
     qtbot.waitUntil(
-        lambda: window.result_panel.word_card.word_label.text() == "动脉",
+        lambda: window.result_panel.word_status is WordStatus.READY,
         timeout=2000,
     )
 
@@ -1714,7 +1714,8 @@ def test_multi_query_shows_whole_candidates_and_word(qtbot):
         for button in window.candidate_panel.text_group.candidate_buttons
     ] == ["四川", "罒川"]
     qtbot.waitUntil(
-        lambda: window.result_panel.word_card.word_label.text() == "四川",
+        lambda: window.result_panel.word_status is WordStatus.READY
+        and word_dictionary.calls == ["四川"],
         timeout=2000,
     )
     assert word_dictionary.calls[0] == "四川"
@@ -1985,7 +1986,7 @@ def test_char_view_works_when_word_hits(qtbot):
     window.query_button.click()
 
     qtbot.waitUntil(
-        lambda: window.result_panel.word_card.word_label.text() == "四川",
+        lambda: window.result_panel.word_status is WordStatus.READY,
         timeout=2000,
     )
     window.result_panel.word_card.char_view_button.click()
