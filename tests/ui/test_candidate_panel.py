@@ -384,6 +384,57 @@ def test_text_candidates_respect_max_height(qtbot):
     assert panel._scroll.height() <= MAX_HEIGHT
 
 
+def test_text_candidates_replace_without_accumulation(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_text_candidates([TextCandidate("四川")])
+    panel.set_text_candidates([TextCandidate("重庆")])
+    assert panel.text_group is not None
+    assert [b.text() for b in panel.text_group.candidate_buttons] == ["重庆"]
+    assert panel._groups_layout.count() == 2
+
+
+def test_text_and_group_modes_replace_each_other(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_text_candidates([TextCandidate("四川")])
+    panel.set_groups([group("甲", ["甲"])], RecognitionMode.SINGLE)
+    assert panel.text_group is None
+    assert panel.group_count == 1
+    panel.set_text_candidates([TextCandidate("重庆")])
+    assert panel.group_widgets == []
+    assert panel.text_group is not None
+
+
+def test_clear_and_state_drop_text_group(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_text_candidates([TextCandidate("四川")])
+    panel.clear()
+    assert panel.state is CandidatePanelState.IDLE
+    assert panel.text_group is None
+    assert panel.group_count == 0
+
+    panel.set_text_candidates([TextCandidate("四川")])
+    panel.set_state(CandidatePanelState.RECOGNIZING)
+    assert panel.text_group is None
+    assert panel.group_count == 0
+
+
+def test_set_busy_disables_text_controls(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_text_candidates([TextCandidate("四川")])
+    panel.set_busy(True)
+    assert all(not b.isEnabled() for b in panel.text_group.candidate_buttons)
+    assert not panel.text_group.manual_input.isEnabled()
+    assert not panel.text_group.manual_button.isEnabled()
+    panel.set_busy(False)
+    assert all(b.isEnabled() for b in panel.text_group.candidate_buttons)
+    assert panel.text_group.manual_input.isEnabled()
+    assert panel.text_group.manual_button.isEnabled()
+
+
 def test_multi_code_point_manual_input_does_not_emit(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)

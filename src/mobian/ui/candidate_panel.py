@@ -518,6 +518,9 @@ class CandidatePanel(QWidget):
         self._groups_layout.addWidget(group_widget)
 
     def _clear_groups(self) -> None:
+        # The text group lives in the same layout, so the drain below removes
+        # it too. Drop the reference first so it can never dangle.
+        self._text_group = None
         while self._groups_layout.count():
             item = self._groups_layout.takeAt(0)
             widget = item.widget() if item is not None else None
