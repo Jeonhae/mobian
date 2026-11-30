@@ -1096,6 +1096,20 @@ def test_edited_local_char_to_saved_char_fills_star(qtbot):
     assert window.result_panel._cards[0].favorite_button.text() == "★"
 
 
+def test_unified_notebook_read_failure_shows_warning(qtbot):
+    service = FakeTextService(texts=["甲"])
+    notebook = FakeNotebook(fail_on_list=True)
+    window = make_window(qtbot, service, notebook)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    assert "读取生词本失败" in window.statusBar().currentMessage()
+    assert window.result_panel._cards[0].favorite_button.text() == "☆"
+
+
 def test_set_group_result_preserves_favorite_state_without_saving(qtbot):
     notebook = FakeNotebook(rows=[{"字": "甲", "拼音": "jiǎ", "现代义项": "义"}])
     window = make_window(qtbot, notebook=notebook)

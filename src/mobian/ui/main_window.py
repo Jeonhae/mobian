@@ -81,6 +81,7 @@ class MainWindow(QMainWindow):
         self._current_text: str | None = None
         self._visible_chars: list[str] = []
         self._single_candidate_warning: str | None = None
+        self._favorite_warning: str | None = None
         self._char_view_expanded = False
         self._char_view_loaded = False
         self._group_workers: dict[int, GroupLookupWorker] = {}
@@ -182,6 +183,7 @@ class MainWindow(QMainWindow):
     def _on_clear(self) -> None:
         self._cancel_workers()
         self._reset_multi_result()
+        self._favorite_warning = None
         self.canvas.clear()
         self.candidate_panel.clear()
         self.result_panel.set_group_states([], RecognitionMode.MULTI)
@@ -224,6 +226,7 @@ class MainWindow(QMainWindow):
             return
         self._cancel_workers()
         token = self._query_token
+        self._favorite_warning = None
         self._query_png = png
         self._query_strokes = list(self.canvas.strokes)
         self.candidate_panel.set_state(CandidatePanelState.RECOGNIZING)
@@ -283,6 +286,7 @@ class MainWindow(QMainWindow):
         self._recognition_worker = None
         self.query_button.setEnabled(True)
         self._favorite_chars, favorite_warning = self._load_favorite_chars()
+        self._favorite_warning = favorite_warning
         self.result_panel.set_favorite_chars(self._favorite_chars)
         candidates: list[TextCandidate] = list(result.candidates)
         self.candidate_panel.set_text_candidates(candidates)
@@ -365,8 +369,11 @@ class MainWindow(QMainWindow):
         self._refresh_multi_status()
 
     def _refresh_multi_status(self) -> None:
-        if self._single_candidate_warning:
-            self.statusBar().showMessage(self._single_candidate_warning)
+        warning = _combine_warnings(
+            self._single_candidate_warning, self._favorite_warning
+        )
+        if warning:
+            self.statusBar().showMessage(warning)
             return
         if not self._current_text:
             self.statusBar().showMessage("本地无候选，请重新书写")
