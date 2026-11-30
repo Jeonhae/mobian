@@ -11,7 +11,7 @@ class LocalDictionaryMiss(UserFacingError):
 
 class LocalMultiRecognitionError(UserFacingError):
     def __init__(self) -> None:
-        super().__init__("本地识别失败，请重写或手动输入")
+        super().__init__("本地识别失败，请重写或重新查询")
 
 
 def map_exception(exc: Exception) -> UserFacingError:

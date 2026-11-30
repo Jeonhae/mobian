@@ -4,7 +4,7 @@ import unicodedata
 def normalize_word_key(word: str) -> str:
     """Return the lookup key for a complete word.
 
-    Multi-character mode joins the selected characters without separators, so
+    Multi-character text joins the selected characters without separators, so
     source words that contain punctuation or whitespace (for example
     ``一不做，二不休``) must be normalized before they can match. Only Unicode
     punctuation and whitespace are removed; Han, Latin, digits and other

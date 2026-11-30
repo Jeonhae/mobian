@@ -110,7 +110,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     warnings: list[str] = []
     if local_recognizer is None:
         warnings.append(
-            "Windows 手写识别不可用，本地识别不可用；可手动输入"
+            "Windows 手写识别不可用，本地识别不可用；请安装中文手写语言包后重启"
         )
     warnings.extend(dictionary_warnings)
     if dictionary is None:
