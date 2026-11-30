@@ -322,7 +322,7 @@ In `src/mobian/ui/main_window.py`:
 - Remove `QRadioButton` from imports.
 - Remove `mode_single`/`mode_multi` construction, signal connections, and mode row widgets.
 - Remove `_on_mode_toggled`.
-- Keep `_query_mode = RecognitionMode.MULTI` temporarily; remove the radio-driven assignments. Task 5 will remove `_query_mode` after failure/status handling is unified.
+- Keep `_query_mode = RecognitionMode.MULTI` temporarily; remove the radio-driven assignments. Task 6 will remove `_query_mode` after failure/status handling is unified.
 - In `_on_query`, remove the mode computation and always use `TextRecognitionWorker`:
 
 ```python
@@ -624,7 +624,7 @@ git commit -m "refactor: remove mode and numbering from result cards"
 - Modify: `src/mobian/ui/main_window.py`
 - Modify: `tests/ui/test_main_window.py`
 
-- [ ] **Step 1: Write failing failure tests**
+- [ ] **Step 1: Write unified failure test**
 
 Add to `tests/ui/test_main_window.py`:
 
@@ -653,15 +653,17 @@ def test_unified_ink_failure_has_no_modal(qtbot, monkeypatch):
     )
     assert calls == []
     assert "Windows Ink 识别失败" in window.statusBar().currentMessage()
+    assert window.query_button.isEnabled()
+    assert window.candidate_panel.manual_inputs == []
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [ ] **Step 2: Run test to confirm the unified contract**
 
 ```powershell
 uv run pytest tests/ui/test_main_window.py -q -k "unified_ink_failure"
 ```
 
-Expected: FAIL if `_on_recognition_failed` still opens a modal.
+Expected: PASS. The `SINGLE` modal branch is already unreachable because `_query_mode` is fixed to `MULTI`; this test documents the unified failure contract rather than reproducing a live modal.
 
 - [ ] **Step 3: Simplify `_on_recognition_failed`**
 

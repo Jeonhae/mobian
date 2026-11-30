@@ -1779,25 +1779,6 @@ def test_char_view_works_when_word_hits(qtbot):
     assert len(window.result_panel._cards) == 2
 
 
-def test_multi_ink_failure_has_no_modal(qtbot, monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        QMessageBox,
-        "warning",
-        lambda *args, **kwargs: calls.append((args, kwargs)),
-    )
-    window = make_window(qtbot, InkFailingTextService())
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
-
-    qtbot.waitUntil(
-        lambda: window.candidate_panel.state is CandidatePanelState.FAILED,
-        timeout=2000,
-    )
-    assert calls == []
-    assert "Windows Ink 识别失败" in window.statusBar().currentMessage()
-
-
 def test_unified_ink_failure_has_no_modal(qtbot, monkeypatch):
     calls = []
     monkeypatch.setattr(
@@ -1815,3 +1796,5 @@ def test_unified_ink_failure_has_no_modal(qtbot, monkeypatch):
     )
     assert calls == []
     assert "Windows Ink 识别失败" in window.statusBar().currentMessage()
+    assert window.query_button.isEnabled()
+    assert window.candidate_panel.manual_inputs == []
