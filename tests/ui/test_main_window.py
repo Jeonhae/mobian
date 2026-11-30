@@ -2998,3 +2998,61 @@ def test_char_view_favorite_saves_char(qtbot):
     card.favorite_button.click()
     assert notebook.saved is not None
     assert notebook.saved[0]["字"] == "四"
+
+
+def test_char_view_no_chars_resets_toggle(qtbot):
+    service = FakeTextService(texts=["，，"])
+    window = make_window(qtbot, service, word_dictionary=FakeWordDictionary({}))
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.status_label.text() == "词语未收录",
+        timeout=2000,
+    )
+    window.result_panel.word_card.char_view_button.click()
+    assert window.result_panel.word_card.char_view_button.text() == "逐字查看"
+    assert service.lookup_chars == []
+    assert window.statusBar().currentMessage() == "没有可逐字查看的字"
+
+
+def test_char_view_reexpand_does_not_refetch(qtbot):
+    service = FakeTextService(texts=["四川"])
+    window = make_window(qtbot, service, word_dictionary=FakeWordDictionary({}))
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.status_label.text() == "词语未收录",
+        timeout=2000,
+    )
+    button = window.result_panel.word_card.char_view_button
+    button.click()
+    qtbot.waitUntil(
+        lambda: len(service.lookup_chars) == 2, timeout=2000
+    )
+    button.click()
+    button.click()
+    assert len(service.lookup_chars) == 2
+
+
+def test_char_view_works_when_word_hits(qtbot):
+    service = FakeTextService(texts=["四川"])
+    word_dictionary = FakeWordDictionary({"四川": make_word_entry("四川")})
+    window = make_window(qtbot, service, word_dictionary=word_dictionary)
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "四川",
+        timeout=2000,
+    )
+    window.result_panel.word_card.char_view_button.click()
+    qtbot.waitUntil(
+        lambda: len(service.lookup_chars) == 2, timeout=2000
+    )
+    assert window.result_panel.word_card.status_label.isHidden()
+    assert len(window.result_panel._cards) == 2

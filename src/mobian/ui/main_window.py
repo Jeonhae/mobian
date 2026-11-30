@@ -85,7 +85,6 @@ class MainWindow(QMainWindow):
             GroupRecognitionWorker | TextRecognitionWorker | None
         ) = None
         self._current_text: str | None = None
-        self._fallback_chars: list[str] = []
         self._char_view_expanded = False
         self._char_view_loaded = False
         self._group_workers: dict[int, GroupLookupWorker] = {}
@@ -368,7 +367,6 @@ class MainWindow(QMainWindow):
 
     def _reset_multi_result(self) -> None:
         self._current_text = None
-        self._fallback_chars = []
         self._char_view_expanded = False
         self._char_view_loaded = False
         self._group_generations = []
@@ -502,6 +500,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("准备就绪")
 
     def _on_char_view_requested(self) -> None:
+        if self._query_mode is not RecognitionMode.MULTI:
+            return
         if not self._current_text or len(self._current_text) < 2:
             return
         self._char_view_expanded = not self._char_view_expanded
@@ -520,7 +520,6 @@ class MainWindow(QMainWindow):
                 self.result_panel.set_cards_visible(False)
                 self.statusBar().showMessage("没有可逐字查看的字")
                 return
-            self._fallback_chars = chars
             self._char_view_loaded = True
             self._start_char_lookups(chars)
         self._refresh_multi_status()
