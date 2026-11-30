@@ -83,6 +83,8 @@ class MainWindow(QMainWindow):
             GroupRecognitionWorker | TextRecognitionWorker | None
         ) = None
         self._current_text: str | None = None
+        self._visible_chars: list[str] = []
+        self._single_candidate_warning: str | None = None
         self._char_view_expanded = False
         self._char_view_loaded = False
         self._group_workers: dict[int, GroupLookupWorker] = {}
@@ -365,6 +367,8 @@ class MainWindow(QMainWindow):
 
     def _reset_multi_result(self) -> None:
         self._current_text = None
+        self._visible_chars = []
+        self._single_candidate_warning = None
         self._char_view_expanded = False
         self._char_view_loaded = False
         self._group_generations = []
@@ -402,7 +406,15 @@ class MainWindow(QMainWindow):
             self._reset_multi_result()
             self.statusBar().showMessage("无本地候选，请手动输入")
             return
-        self._apply_multi_text(candidates[0].text)
+
+        top = candidates[0].text
+        visible = fallback_chars(top)
+        warning = (
+            MULTI_CANDIDATE_WARNING
+            if len(visible) == 1 and len(candidates) > 1
+            else None
+        )
+        self._apply_multi_text(top, warning)
         if favorite_warning:
             self.statusBar().showMessage(favorite_warning)
 
@@ -416,12 +428,24 @@ class MainWindow(QMainWindow):
             return
         self._apply_multi_text(text)
 
-    def _apply_multi_text(self, text: str) -> None:
+    def _apply_multi_text(
+        self,
+        text: str,
+        candidate_warning: str | None = None,
+    ) -> None:
         self._reset_multi_result()
         self._current_text = text
+        visible = fallback_chars(text)
+        self._visible_chars = visible
+        self._single_candidate_warning = candidate_warning
 
-        if len(text) == 1:
-            self._start_char_lookups([text])
+        if not visible:
+            self.result_panel.set_group_states([], RecognitionMode.MULTI)
+            self.result_panel.clear_word()
+            self.statusBar().showMessage("没有可查询的文字")
+            return
+        if len(visible) == 1:
+            self._start_char_lookups([visible[0]])
         else:
             self._start_word_lookup(text)
 
@@ -460,8 +484,14 @@ class MainWindow(QMainWindow):
         self._refresh_multi_status()
 
     def _refresh_multi_status(self) -> None:
+        if self._single_candidate_warning:
+            self.statusBar().showMessage(self._single_candidate_warning)
+            return
         if not self._current_text:
             self.statusBar().showMessage("本地无候选，请重新书写")
+            return
+        if not self._visible_chars:
+            self.statusBar().showMessage("没有可查询的文字")
             return
         if self._char_view_expanded and self._group_generations:
             total = len(self._group_generations)
@@ -476,12 +506,12 @@ class MainWindow(QMainWindow):
             else:
                 self.statusBar().showMessage(f"完成 {ready} 个字")
             return
-        if len(self._current_text) == 1:
+        if len(self._visible_chars) == 1:
             item = self.result_panel.item_at(0)
             if item is None:
                 self.statusBar().showMessage("查询中…")
             elif item.ok():
-                self.statusBar().showMessage(f"完成「{self._current_text}」")
+                self.statusBar().showMessage(f"完成「{self._visible_chars[0]}」")
             else:
                 message = getattr(item.error, "message", None) or "查询失败"
                 self.statusBar().showMessage(message)

@@ -1786,6 +1786,79 @@ def test_multi_one_character_shows_single_result(qtbot):
     assert window.result_panel.item_at(0).confirmed_char == "四"
 
 
+def test_multi_punctuated_single_char_routes_to_char(qtbot):
+    service = FakeTextService(texts=["四，"])
+    window = make_window(qtbot, service)
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    assert window.result_panel.item_at(0).confirmed_char == "四"
+    assert window.result_panel.word_card.isHidden()
+    assert service.lookup_chars[0][0] == "四"
+
+
+def test_multi_punctuated_word_routes_to_word(qtbot):
+    service = FakeTextService(texts=["四川，"])
+    dictionary = FakeWordDictionary(
+        {"四川，": make_word_entry("四川")}
+    )
+    window = make_window(qtbot, service, word_dictionary=dictionary)
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_status is WordStatus.READY,
+        timeout=2000,
+    )
+    assert window.result_panel.word_card.word_label.text() == "四川"
+
+
+def test_multi_zero_visible_chars_does_not_query(qtbot):
+    service = FakeTextService(texts=["，，"])
+    window = make_window(qtbot, service, word_dictionary=FakeWordDictionary({}))
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.text_group is not None, timeout=2000
+    )
+    assert service.lookup_chars == []
+    assert window.result_panel.word_card.isHidden()
+    assert "没有可查询的文字" in window.statusBar().currentMessage()
+
+
+def test_one_char_multiple_candidates_warning_persists(qtbot):
+    service = FakeTextService(texts=["四", "匹"])
+    window = make_window(qtbot, service)
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: "本地识别有多个候选" in window.statusBar().currentMessage(),
+        timeout=2000,
+    )
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    assert "本地识别有多个候选" in window.statusBar().currentMessage()
+    assert "本地识别有多个候选" not in (
+        window.result_panel.item_at(0).warning or ""
+    )
+
+    window.candidate_panel.text_group.candidate_buttons[1].click()
+    qtbot.waitUntil(
+        lambda: "本地识别有多个候选" not in window.statusBar().currentMessage(),
+        timeout=2000,
+    )
+
+
 def test_multi_empty_candidates_show_manual_input(qtbot):
     service = FakeTextService(texts=[])
     window = make_window(qtbot, service)
@@ -1940,19 +2013,13 @@ def test_char_view_favorite_saves_char(qtbot):
 
 
 def test_char_view_no_chars_resets_toggle(qtbot):
-    service = FakeTextService(texts=["，，"])
-    window = make_window(qtbot, service, word_dictionary=FakeWordDictionary({}))
-    window.mode_multi.setChecked(True)
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
+    window = make_window(qtbot)
+    window._query_mode = RecognitionMode.MULTI
+    window._current_text = "，，"
+    window.result_panel.word_card.set_char_view_expanded(False)
+    window._on_char_view_requested()
 
-    qtbot.waitUntil(
-        lambda: window.result_panel.word_card.status_label.text() == "词语未收录",
-        timeout=2000,
-    )
-    window.result_panel.word_card.char_view_button.click()
     assert window.result_panel.word_card.char_view_button.text() == "逐字查看"
-    assert service.lookup_chars == []
     assert window.statusBar().currentMessage() == "没有可逐字查看的字"
 
 
