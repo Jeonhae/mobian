@@ -380,7 +380,20 @@ def test_window_uses_tall_default_with_minimum_height(qtbot):
     window = make_window(qtbot)
 
     assert window.minimumHeight() == 760
+    assert window.width() == 900
     assert window.height() == 800
+
+
+def test_canvas_height_stays_400_after_window_resize(qtbot):
+    window = make_window(qtbot)
+
+    window.resize(1200, 1000)
+    QApplication.processEvents()
+    assert window.canvas.height() == 400
+
+    window.resize(900, 760)
+    QApplication.processEvents()
+    assert window.canvas.height() == 400
 
 
 def test_expanding_candidate_groups_keep_canvas_height(qtbot):
