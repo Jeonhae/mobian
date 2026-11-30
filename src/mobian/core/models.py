@@ -31,6 +31,20 @@ class Candidate:
 
 
 @dataclass
+class TextCandidate:
+    text: str
+    confidence: float = 1.0
+    evidence: str = ""
+    source: str = "local"
+
+    def __post_init__(self) -> None:
+        normalized = self.text.strip()
+        if not normalized:
+            raise ValueError("text candidate cannot be empty")
+        self.text = normalized
+
+
+@dataclass
 class RecognitionResult:
     candidates: list[Candidate] = field(default_factory=list)
     warning: str | None = None
