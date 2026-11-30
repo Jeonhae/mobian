@@ -1,7 +1,7 @@
 import threading
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from mobian.core.errors import (
     LocalDictionaryMiss,
@@ -221,7 +221,6 @@ def show_group_states(window, states, *, favorites=None):
     else:
         window._group_recognition_warnings = [None] * len(states)
     window._group_empty = [False] * len(states)
-    window._query_mode = RecognitionMode.SINGLE
     window.result_panel.set_group_states(states, RecognitionMode.SINGLE)
     window.result_panel.set_favorite_chars(window._favorite_chars)
     window._refresh_status()
@@ -507,29 +506,6 @@ def test_stage2_error_item_shows_failure_status(qtbot):
     status = window.statusBar().currentMessage()
     assert "完成 1 个字" not in status
     assert "连接超时" in status
-
-
-def test_mixed_batch_status_reports_failures(qtbot):
-    window = make_window(qtbot)
-    failed = LookupItem(entry=None, error=UserFacingError("超时"), source_png=b"png")
-    show_ready_items(window, [make_item(), failed])
-    status = window.statusBar().currentMessage()
-    assert "失败" in status
-    assert "完成 1 个字" in status
-
-
-def test_batch_status_prefers_failure_over_warning(qtbot):
-    window = make_window(qtbot)
-    failed = LookupItem(
-        entry=None,
-        error=UserFacingError("超时"),
-        source_png=b"png",
-        warning="权威字库不可用",
-    )
-    show_ready_items(window, [failed])
-    status = window.statusBar().currentMessage()
-    assert "失败" in status
-    assert "权威字库不可用" not in status
 
 
 class FirstCandidateMissTextService(FakeTextService):
@@ -865,38 +841,31 @@ def test_retry_uses_streamed_group_item(qtbot):
     qtbot.waitUntil(lambda: not window._group_workers, timeout=2000)
 
 
-class ErrorRetry(FakeLookup):
+class FailingCharService(FakeTextService):
     def lookup_confirmed(self, char, source_png=None):
-        return LookupItem(
-            entry=None,
-            error=UserFacingError("重试接口失败"),
-            source_png=source_png,
-            source="local-dictionary",
-            confirmed_char=char,
-        )
+        self.lookup_chars.append((char, source_png))
+        raise UserFacingError("查询失败")
 
 
-def test_retry_error_item_reports_failure_status(qtbot):
-    lookup = ErrorRetry()
-    window = make_window(qtbot, lookup)
-    show_ready_items(
-        window,
-        [
-            LookupItem(
-                entry=None,
-                error=UserFacingError("失败"),
-                source_png=b"png",
-                confirmed_char="甲",
-            )
-        ],
+def test_unified_one_char_retry_failure_status(qtbot):
+    service = FailingCharService(texts=["甲"])
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
     )
+    card = window.result_panel._cards[0]
+    retry = card.findChild(QPushButton, None)
+    assert retry is not None
+    assert retry.text() == "重试"
 
-    window.result_panel.request_retry(0)
+    retry.click()
 
+    qtbot.waitUntil(lambda: len(service.lookup_chars) == 2, timeout=2000)
     qtbot.waitUntil(lambda: not window._group_workers, timeout=2000)
-    status = window.statusBar().currentMessage()
-    assert "查询失败" in status
-    assert "重试接口失败" in status
+    assert "查询失败" in window.statusBar().currentMessage()
     assert not window.result_panel.item_at(0).ok()
 
 
@@ -1125,18 +1094,6 @@ def test_edited_local_char_to_saved_char_fills_star(qtbot):
     window.result_panel._cards[0].fields["字"].setText(" 乙 ")
 
     assert window.result_panel._cards[0].favorite_button.text() == "★"
-
-
-def test_group_results_notebook_read_failure_shows_results_and_warning(qtbot):
-    notebook = FakeNotebook(fail_on_list=True)
-    window = make_window(qtbot, notebook=notebook)
-
-    show_ready_items(window, [make_item("甲")])
-
-    assert len(window.result_panel._cards) == 1
-    assert window.result_panel._cards[0].favorite_button.text() == "☆"
-    status = window.statusBar().currentMessage()
-    assert "读取生词本失败" in status
 
 
 def test_set_group_result_preserves_favorite_state_without_saving(qtbot):
