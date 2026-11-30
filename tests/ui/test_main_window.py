@@ -1,6 +1,6 @@
 import threading
 
-from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mobian.core.errors import (
@@ -26,7 +26,6 @@ from mobian.infra.tsv_repository import NotebookFormatError, TSVRepository
 from mobian.infra.windows_ink import LocalRecognitionError
 from mobian.infra.word_dictionary import WordEntry
 from mobian.services.lookup_service import (
-    MULTI_CANDIDATE_WARNING,
     LookupItem,
     LookupService,
     TextRecognitionResult,
@@ -41,6 +40,7 @@ from mobian.ui.worker import (
     GroupRecognitionWorker,
     LookupWorker,
     RecognitionWorker,
+    TextRecognitionWorker,
     WordLookupWorker,
 )
 
@@ -221,6 +221,7 @@ def show_group_states(window, states, *, favorites=None):
     else:
         window._group_recognition_warnings = [None] * len(states)
     window._group_empty = [False] * len(states)
+    window._query_mode = RecognitionMode.SINGLE
     window.result_panel.set_group_states(states, RecognitionMode.SINGLE)
     window.result_panel.set_favorite_chars(window._favorite_chars)
     window._refresh_status()
@@ -297,6 +298,20 @@ def test_empty_canvas_shows_message_and_does_not_query(qtbot):
     assert lookup.calls == 0
 
 
+def test_no_mode_radios_and_text_worker_is_used(qtbot):
+    service = FakeTextService()
+    window = make_window(qtbot, service)
+    assert not hasattr(window, "mode_single")
+    assert not hasattr(window, "mode_multi")
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.text_group is not None, timeout=2000
+    )
+    assert service.text_calls == 1
+
+
 def test_candidate_panel_visible_idle_at_startup(qtbot):
     window = make_window(qtbot)
 
@@ -351,73 +366,14 @@ def test_expanding_candidate_groups_keep_canvas_height(qtbot):
     assert window.canvas.height() == before == 400
 
 
-def test_single_query_auto_looks_up_first_candidate(qtbot):
-    lookup = FakeLookup()
-    window = make_window(qtbot, lookup)
-    draw_stroke(qtbot, window.canvas)
-    window.mode_single.setChecked(True)
-    window.query_button.click()
-    qtbot.waitUntil(
-        lambda: len(window.candidate_panel.candidate_buttons) == 2, timeout=2000
-    )
-    qtbot.waitUntil(lambda: lookup.confirmed_chars == ["龘"], timeout=2000)
-    qtbot.waitUntil(
-        lambda: window.result_panel.item_at(0) is not None, timeout=2000
-    )
-    assert window.result_panel.item_at(0).entry.char == "龘"
-    assert window.candidate_panel.group_count == 1
-    assert window.candidate_panel.group_widgets[0].label.text() == ""
-
-
-def test_single_query_passes_strokes(qtbot):
-    lookup = FakeLookup()
-    window = make_window(qtbot, lookup)
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
-    qtbot.waitUntil(lambda: lookup.recognize_strokes is not None, timeout=2000)
-    assert lookup.recognize_strokes
-
-
-def test_single_local_candidates_do_not_auto_start_model(qtbot):
-    lookup = FakeLookup()
-    window = make_window(qtbot, lookup)
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
-    qtbot.waitUntil(
-        lambda: len(window.candidate_panel.candidate_buttons) == 2, timeout=2000
-    )
-    wait_idle(qtbot, window)
-    status = window.statusBar().currentMessage()
-    assert "等待模型补充" not in status
-    assert "模型识别中" not in status
-
-
-def test_recognition_warning_shows_in_status(qtbot):
-    class WarningLookup(FakeLookup):
-        def recognize_local(self, strokes=None):
-            return RecognitionResult(
-                [Candidate("龘", 1.0, source="local")],
-                warning="本地手写识别失败",
-            )
-
-    window = make_window(qtbot, WarningLookup())
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
-    qtbot.waitUntil(
-        lambda: "本地手写识别失败" in window.statusBar().currentMessage(),
-        timeout=2000,
-    )
-
-
 def test_clear_cancels_active_recognition_and_group_workers(qtbot):
     window = make_window(qtbot)
-    recognition = GroupRecognitionWorker(FakeLookup(), RecognitionMode.MULTI, b"png")
+    recognition = TextRecognitionWorker(FakeTextService(), [])
     group_worker = GroupLookupWorker(FakeLookup(), 0, "甲", b"png")
     window._recognition_worker = recognition
     window._group_workers = {0: group_worker}
     window._group_generations = [1]
     window._query_png = b"png"
-    window._query_mode = RecognitionMode.MULTI
 
     window._on_clear()
 
@@ -426,32 +382,10 @@ def test_clear_cancels_active_recognition_and_group_workers(qtbot):
     assert window._recognition_worker is None
     assert window._group_workers == {}
     assert window._query_png is None
-    assert window._query_mode == RecognitionMode.SINGLE
+    assert window._query_mode == RecognitionMode.MULTI
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert window.candidate_panel.placeholder_text == "书写后显示本地候选"
-
-
-def test_failed_query_with_modal_warning_reenables_button(qtbot):
-    class FailingLookup(FakeLookup):
-        def recognize_local(self, strokes=None):
-            raise UserFacingError("没有识别到字")
-
-    window = make_window(qtbot, FailingLookup())
-    draw_stroke(qtbot, window.canvas)
-    window.mode_single.setChecked(True)
-
-    def close_modal():
-        modal = QApplication.activeModalWidget()
-        if modal is not None:
-            modal.close()
-        else:
-            QTimer.singleShot(20, close_modal)
-
-    QTimer.singleShot(20, close_modal)
-    window.query_button.click()
-    qtbot.waitUntil(lambda: window.query_button.isEnabled(), timeout=3000)
-    assert window._recognition_worker is None
 
 
 def test_worker_cancel_sets_flag(qtbot):
@@ -460,65 +394,49 @@ def test_worker_cancel_sets_flag(qtbot):
     assert worker._cancelled is True
 
 
-def _candidates(window):
-    return window.candidate_panel.candidate_buttons
-
-
-def test_single_query_auto_looks_up_only_first_candidate(qtbot):
-    lookup = FakeLookup()
-    window = make_window(qtbot, lookup)
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
-    qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
-    wait_idle(qtbot, window)
-    assert lookup.confirmed_chars == ["龘"]
-    assert window.result_panel.item_at(0).confirmed_char == "龘"
-
-
-def test_selecting_other_candidate_replaces_group_result(qtbot):
-    lookup = FakeLookup()
-    window = make_window(qtbot, lookup)
+def test_text_candidate_selection_replaces_result(qtbot):
+    service = FakeTextService(texts=["甲", "乙"])
+    window = make_window(qtbot, service)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
     qtbot.waitUntil(
-        lambda: len(_candidates(window)) == 2
-        and lookup.confirmed_chars == ["龘"],
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(0).confirmed_char == "甲",
         timeout=2000,
     )
-    _candidates(window)[1].click()
+    buttons = window.candidate_panel.text_group.candidate_buttons
+    qtbot.waitUntil(lambda: len(buttons) == 2, timeout=2000)
+    buttons[1].click()
     qtbot.waitUntil(
-        lambda: lookup.confirmed_chars == ["龘", "龖"]
-        and window.result_panel.item_at(0) is not None
-        and window.result_panel.item_at(0).confirmed_char == "龖",
+        lambda: window.result_panel.item_at(0) is not None
+        and window.result_panel.item_at(0).confirmed_char == "乙",
         timeout=2000,
     )
 
 
-def test_single_candidate_warning_cleared_on_selection(qtbot):
-    window = make_window(qtbot, FakeLookup())
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
-
-    qtbot.waitUntil(
-        lambda: window.result_panel.item_at(0) is not None, timeout=2000
-    )
-    assert MULTI_CANDIDATE_WARNING in (window.result_panel.item_at(0).warning or "")
-
-    window.candidate_panel.group_widgets[0].candidate_buttons[1].click()
-    qtbot.waitUntil(
-        lambda: (item := window.result_panel.item_at(0)) is not None
-        and MULTI_CANDIDATE_WARNING not in (item.warning or ""),
-        timeout=2000,
-    )
+class LocalRowTextService(FakeTextService):
+    def lookup_confirmed(self, char, source_png=None):
+        self.lookup_chars.append((char, source_png))
+        return LookupItem(
+            entry=None,
+            error=None,
+            source_png=source_png,
+            source="local",
+            row=dict(LOCAL_ROW),
+            confirmed_char=char,
+        )
 
 
 def test_local_result_shows_source(qtbot):
-    window = make_window(qtbot)
+    service = LocalRowTextService(texts=[])
+    window = make_window(qtbot, service)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
-    qtbot.waitUntil(lambda: len(_candidates(window)) == 2, timeout=2000)
-    window.candidate_panel.manual_input.setText("甲")
-    window.candidate_panel.manual_button.click()
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.text_group is not None, timeout=2000
+    )
+    window.candidate_panel.text_group.manual_input.setText("甲")
+    window.candidate_panel.text_group.manual_button.click()
     qtbot.waitUntil(
         lambda: window.result_panel.item_at(0) is not None
         and window.result_panel.item_at(0).confirmed_char == "甲",
@@ -529,18 +447,23 @@ def test_local_result_shows_source(qtbot):
 
 
 def test_stage2_error_retry_uses_confirmed_char(qtbot):
-    class FailingConfirm(FakeLookup):
+    class FailingConfirm(FakeTextService):
         def __init__(self):
-            super().__init__()
+            super().__init__(texts=["甲"])
             self.fail_next = True
+            self.confirmed_chars = []
 
         def lookup_confirmed(self, char, source_png=None):
+            self.confirmed_chars.append(char)
             if self.fail_next:
                 self.fail_next = False
-                self.confirmed_chars.append(char)
-                return LookupItem(entry=None, error=UserFacingError("释义失败"),
-                                  source_png=source_png, source="local-dictionary",
-                                  confirmed_char=char)
+                return LookupItem(
+                    entry=None,
+                    error=UserFacingError("释义失败"),
+                    source_png=source_png,
+                    source="local-dictionary",
+                    confirmed_char=char,
+                )
             return super().lookup_confirmed(char, source_png)
 
     lookup = FailingConfirm()
@@ -553,22 +476,27 @@ def test_stage2_error_retry_uses_confirmed_char(qtbot):
         timeout=2000,
     )
     window.result_panel.request_retry(0)
-    qtbot.waitUntil(lambda: lookup.confirmed_chars == ["龘", "龘"], timeout=2000)
+    qtbot.waitUntil(lambda: lookup.confirmed_chars == ["甲", "甲"], timeout=2000)
     qtbot.waitUntil(
         lambda: window.result_panel.item_at(0) is not None
         and window.result_panel.item_at(0).ok(),
         timeout=2000,
     )
-    assert lookup.lookup_calls == 0
 
 
 def test_stage2_error_item_shows_failure_status(qtbot):
-    class FailingConfirm(FakeLookup):
+    class FailingConfirm(FakeTextService):
+        def __init__(self):
+            super().__init__(texts=["甲"])
+
         def lookup_confirmed(self, char, source_png=None):
-            self.confirmed_chars.append(char)
-            return LookupItem(entry=None, error=UserFacingError("连接超时"),
-                              source_png=source_png, source="local-dictionary",
-                              confirmed_char=char)
+            return LookupItem(
+                entry=None,
+                error=UserFacingError("连接超时"),
+                source_png=source_png,
+                source="local-dictionary",
+                confirmed_char=char,
+            )
 
     window = make_window(qtbot, FailingConfirm())
     draw_stroke(qtbot, window.canvas)
@@ -578,7 +506,7 @@ def test_stage2_error_item_shows_failure_status(qtbot):
     )
     status = window.statusBar().currentMessage()
     assert "完成 1 个字" not in status
-    assert "失败" in status
+    assert "连接超时" in status
 
 
 def test_mixed_batch_status_reports_failures(qtbot):
@@ -604,29 +532,23 @@ def test_batch_status_prefers_failure_over_warning(qtbot):
     assert "权威字库不可用" not in status
 
 
-class FirstCandidateMissLookup(FakeLookup):
+class FirstCandidateMissTextService(FakeTextService):
+    def __init__(self):
+        super().__init__(texts=["甲", "乙"])
+
     def lookup_confirmed(self, char, source_png=None):
-        self.confirmed_chars.append(char)
-        if char == "龘":
-            return LookupItem(
-                entry=None,
-                error=LocalDictionaryMiss(),
-                source_png=source_png,
-                source=None,
-                confirmed_char=char,
-            )
-        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+        self.lookup_chars.append((char, source_png))
         return LookupItem(
-            entry=entry,
-            error=None,
+            entry=None,
+            error=LocalDictionaryMiss(),
             source_png=source_png,
-            source="local-dictionary",
+            source=None,
             confirmed_char=char,
         )
 
 
 def test_first_candidate_miss_does_not_try_second_candidate(qtbot):
-    lookup = FirstCandidateMissLookup()
+    lookup = FirstCandidateMissTextService()
     window = make_window(qtbot, lookup)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
@@ -634,86 +556,25 @@ def test_first_candidate_miss_does_not_try_second_candidate(qtbot):
         lambda: window.result_panel.item_at(0) is not None, timeout=2000
     )
     wait_idle(qtbot, window)
-    assert len(_candidates(window)) == 2
-    assert lookup.confirmed_chars == ["龘"]
+    assert len(window.candidate_panel.text_group.candidate_buttons) == 2
+    assert [char for char, _ in lookup.lookup_chars] == ["甲"]
     item = window.result_panel.item_at(0)
     assert isinstance(item.error, LocalDictionaryMiss)
 
-
-def test_single_missing_recognizer_keeps_manual_input(qtbot):
-    service = LookupService(local_recognizer=None)
-    window = make_window(qtbot, service)
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
-    qtbot.waitUntil(lambda: window.candidate_panel.group_count == 1, timeout=2000)
-    assert _candidates(window) == []
-    assert window.result_panel._states[0].status is GroupStatus.EMPTY
-
-    window.candidate_panel.manual_input.setText("甲")
-    window.candidate_panel.manual_button.click()
-
-    qtbot.waitUntil(
-        lambda: window.result_panel.item_at(0) is not None, timeout=2000
-    )
-    assert window.result_panel.item_at(0).confirmed_char == "甲"
-
-
-class GatedSingleService(SinglePlanFake):
+class GatedTextService(FakeTextService):
     def __init__(self):
-        self.lookup_calls = 0
-        self.lookup_chars = []
+        super().__init__(texts=["甲"])
         self.started = threading.Event()
         self.release = threading.Event()
 
-    def recognize_local(self, strokes=None):
-        return RecognitionResult([Candidate("甲", 1.0, source="local")])
-
-    def lookup_confirmed(self, char, source_png=None):
-        self.lookup_calls += 1
-        self.lookup_chars.append(char)
+    def recognize_text(self, strokes):
         self.started.set()
         self.release.wait(2.0)
-        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
-        return LookupItem(
-            entry=entry,
-            error=None,
-            source_png=source_png,
-            confirmed_char=char,
-        )
-
-
-class GatedRecognitionService(SinglePlanFake):
-    def __init__(self):
-        self.started = threading.Event()
-        self.release = threading.Event()
-
-    def recognize_local(self, strokes=None):
-        return RecognitionResult([Candidate("甲", 1.0, source="local")])
-
-    def recognize_plan(self, plan):
-        self.started.set()
-        self.release.wait(2.0)
-        return super().recognize_plan(plan)
-
-
-def test_single_pending_group_is_unnumbered_before_auto_result(qtbot):
-    service = GatedSingleService()
-    window = make_window(qtbot, service)
-    draw_stroke(qtbot, window.canvas)
-    window.mode_single.setChecked(True)
-    window.query_button.click()
-    qtbot.waitUntil(lambda: service.started.is_set(), timeout=2000)
-    assert window.result_panel._states[0].status is GroupStatus.PENDING
-    assert window.result_panel._cards[0].placeholder_text() == "更新中"
-    service.release.set()
-    qtbot.waitUntil(
-        lambda: window.result_panel.item_at(0) is not None, timeout=2000
-    )
-    assert window.result_panel.item_at(0).confirmed_char == "甲"
+        return super().recognize_text(strokes)
 
 
 def test_query_keeps_candidate_panel_visible_while_recognizing(qtbot):
-    service = GatedRecognitionService()
+    service = GatedTextService()
     window = make_window(qtbot, service)
     draw_stroke(qtbot, window.canvas)
 
@@ -729,16 +590,12 @@ def test_query_keeps_candidate_panel_visible_while_recognizing(qtbot):
     qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
 
 
-def test_recognition_failure_keeps_candidate_panel_visible_and_failed(
-    qtbot, monkeypatch
-):
-    capture_warnings(monkeypatch)
-
-    class FailingLookup(FakeLookup):
-        def recognize_local(self, strokes=None):
+def test_recognition_failure_keeps_candidate_panel_visible_and_failed(qtbot):
+    class FailingText(FakeTextService):
+        def recognize_text(self, strokes):
             raise UserFacingError("没有识别到字")
 
-    window = make_window(qtbot, FailingLookup())
+    window = make_window(qtbot, FailingText())
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
     qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
@@ -754,11 +611,11 @@ def test_recognition_failure_with_empty_message_uses_default_placeholder(
 ):
     warnings = capture_warnings(monkeypatch)
 
-    class EmptyMessageLookup(FakeLookup):
-        def recognize_local(self, strokes=None):
+    class EmptyMessageText(FakeTextService):
+        def recognize_text(self, strokes):
             raise UserFacingError("")
 
-    window = make_window(qtbot, EmptyMessageLookup())
+    window = make_window(qtbot, EmptyMessageText())
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
     qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
@@ -773,15 +630,16 @@ def test_recognition_failure_with_empty_message_uses_default_placeholder(
         window.statusBar().currentMessage()
         == "识别失败，请重写或改用其他模式"
     )
-    assert warnings and warnings[0][1] == "识别失败"
-    assert warnings[0][2] == "识别失败，请重写或改用其他模式"
+    assert warnings == []
 
 
 def test_clear_keeps_candidate_panel_visible_and_idle(qtbot):
-    window = make_window(qtbot, FakeLookup())
+    window = make_window(qtbot, FakeTextService())
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
-    qtbot.waitUntil(lambda: window.candidate_panel.group_count == 1, timeout=2000)
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.text_group is not None, timeout=2000
+    )
 
     window._on_clear()
 
@@ -790,88 +648,6 @@ def test_clear_keeps_candidate_panel_visible_and_idle(qtbot):
     assert window.candidate_panel.placeholder_text == "书写后显示本地候选"
     assert window.candidate_panel.group_count == 0
     assert window.statusBar().currentMessage() == "准备就绪"
-
-
-def test_mode_switch_cancels_gated_recognition_and_ignores_stale_groups(qtbot):
-    service = GatedRecognitionService()
-    window = make_window(qtbot, service)
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
-    assert service.started.wait(1.0)
-    worker = window._recognition_worker
-    old_token = window._query_token
-    assert worker is not None
-
-    window.mode_multi.setChecked(True)
-
-    assert worker._cancelled is True
-    assert window._recognition_worker is None
-    assert window.query_button.isEnabled()
-    assert window.candidate_panel.isVisible()
-    assert window.candidate_panel.state is CandidatePanelState.IDLE
-
-    service.release.set()
-    worker.wait(2.0)
-    qtbot.wait(50)
-    assert window.candidate_panel.group_count == 0
-    assert window.candidate_panel.state is CandidatePanelState.IDLE
-
-    stale_groups = [
-        GroupCandidates(
-            RecognitionGroup((), b"old"), (Candidate("甲", 1.0),)
-        )
-    ]
-    window._on_groups_ready(worker, old_token, stale_groups)
-
-    assert window.candidate_panel.group_count == 0
-    assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.result_panel.item_at(0) is None
-
-
-def test_mode_switch_clears_single_candidates(qtbot):
-    window = make_window(qtbot, FakeLookup())
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
-    qtbot.waitUntil(lambda: window.candidate_panel.group_count == 1, timeout=2000)
-    assert window.candidate_panel.candidate_buttons
-
-    window.mode_multi.setChecked(True)
-
-    assert window.candidate_panel.isVisible()
-    assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.candidate_panel.group_count == 0
-    assert window.statusBar().currentMessage() == "准备就绪"
-
-
-def test_mode_switch_clears_result_cards_and_word(qtbot):
-    dictionary = FakeWordDictionary({"动脉": make_word_entry("动脉")})
-    window = make_window(qtbot, FakeLookup(), word_dictionary=dictionary)
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
-    qtbot.waitUntil(
-        lambda: window.result_panel.item_at(0) is not None, timeout=2000
-    )
-    assert window.result_panel._items
-
-    window.mode_multi.setChecked(True)
-
-    assert window.result_panel._items == []
-    assert window.result_panel._cards == []
-    assert window.result_panel._states == []
-    assert window.result_panel.word_card.isHidden()
-    assert window.statusBar().currentMessage() == "准备就绪"
-
-
-def test_group_selection_ignored_when_no_group_widgets(qtbot):
-    window = make_window(qtbot)
-    window._group_generations = [0]
-    window._group_candidate_warnings = [MULTI_CANDIDATE_WARNING]
-    window.candidate_panel.clear()
-
-    window._on_group_selected(0, "甲")
-
-    assert not window._group_workers
-    assert window._group_candidate_warnings == [MULTI_CANDIDATE_WARNING]
 
 
 def test_rebuild_lookup_stays_local(qtbot):
@@ -1209,6 +985,20 @@ def test_favorite_handler_accepts_non_bmp_char(qtbot):
 
     assert notebook.saved[0]["字"] == "𠀀"
     assert window.result_panel._cards[0].favorite_button.text() == "★"
+
+
+def test_unified_one_char_favorite_saves(qtbot):
+    service = FakeTextService(texts=["甲"])
+    notebook = FakeNotebook()
+    window = make_window(qtbot, service, notebook)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    window.result_panel._cards[0].favorite_button.click()
+    assert notebook.saved is not None
+    assert notebook.saved[0]["字"] == "甲"
 
 
 def test_saved_char_shows_filled_star_and_unsaved_shows_hollow(qtbot):
@@ -1564,116 +1354,6 @@ def test_group_lookup_worker_reports_indexed_failure(qtbot):
     assert failures[0][1].message == "释义失败"
 
 
-def test_single_mode_does_not_show_word_card(qtbot):
-    dictionary = FakeWordDictionary()
-    window = make_window(qtbot, word_dictionary=dictionary)
-    draw_stroke(qtbot, window.canvas)
-    window.mode_single.setChecked(True)
-
-    window.query_button.click()
-
-    qtbot.waitUntil(
-        lambda: window.result_panel.item_at(0) is not None, timeout=2000
-    )
-    assert window.result_panel.word_card.isHidden()
-    assert dictionary.calls == []
-
-
-def test_switching_to_single_hides_existing_word_card(qtbot):
-    dictionary = FakeWordDictionary({"动脉": make_word_entry("动脉")})
-    window = make_window(
-        qtbot,
-        FakeTextService(texts=["动脉"]),
-        word_dictionary=dictionary,
-    )
-    window.mode_multi.setChecked(True)
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
-    qtbot.waitUntil(
-        lambda: window.result_panel.word_status is WordStatus.READY,
-        timeout=2000,
-    )
-
-    window.mode_single.setChecked(True)
-
-    assert window.result_panel.word_card.isHidden()
-    assert window._word_worker is None
-    assert window.candidate_panel.isVisible()
-    assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.candidate_panel.group_count == 0
-    assert window.result_panel._cards == []
-
-
-def test_single_mode_candidate_and_manual_submit_do_not_lookup_word(qtbot):
-    dictionary = FakeWordDictionary({"龘": make_word_entry("龘")})
-    window = make_window(qtbot, FakeLookup(), word_dictionary=dictionary)
-    draw_stroke(qtbot, window.canvas)
-    window.query_button.click()
-    qtbot.waitUntil(
-        lambda: len(window.candidate_panel.candidate_buttons) == 2,
-        timeout=2000,
-    )
-
-    window.candidate_panel.candidate_buttons[1].click()
-    qtbot.waitUntil(
-        lambda: window.result_panel.item_at(0) is not None
-        and window.result_panel.item_at(0).confirmed_char == "龖",
-        timeout=2000,
-    )
-
-    window.candidate_panel.manual_input.setText("甲")
-    window.candidate_panel.manual_button.click()
-    qtbot.waitUntil(
-        lambda: window.result_panel.item_at(0) is not None
-        and window.result_panel.item_at(0).confirmed_char == "甲",
-        timeout=2000,
-    )
-    wait_idle(qtbot, window)
-
-    assert window.result_panel.word_card.isHidden()
-    assert window._word_worker is None
-    assert dictionary.calls == []
-
-
-def test_single_mode_ignores_old_groups_and_keeps_word_card_hidden(qtbot):
-    dictionary = FakeWordDictionary({"动脉": make_word_entry("动脉")})
-    window = MainWindow(
-        FakeSettings(),
-        FakeLookup(),
-        FakeNotebook(),
-        word_dictionary=dictionary,
-    )
-    qtbot.addWidget(window)
-    window.show()
-    window.mode_multi.setChecked(True)
-    window._query_mode = RecognitionMode.MULTI
-    pending = GroupRecognitionWorker(FakeLookup(), RecognitionMode.MULTI, b"png")
-    window._recognition_worker = pending
-    old_token = window._query_token
-    window.mode_single.setChecked(True)
-
-    window._on_groups_ready(
-        pending,
-        old_token,
-        [
-            GroupCandidates(
-                RecognitionGroup((), b"one"), (Candidate("动", 1.0),)
-            ),
-            GroupCandidates(
-                RecognitionGroup((), b"two"), (Candidate("脉", 1.0),)
-            ),
-        ],
-    )
-
-    assert window._current_chars == []
-    assert window.candidate_panel.group_count == 0
-    assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.result_panel.word_card.isHidden()
-    assert window._word_worker is None
-    qtbot.wait(100)
-    assert dictionary.calls == []
-
-
 def test_word_lookup_worker_emits_generation_and_entry(qtbot):
     entry = make_word_entry("动脉")
     dictionary = FakeWordDictionary({"动脉": entry})
@@ -1702,7 +1382,6 @@ def test_multi_query_shows_whole_candidates_and_word(qtbot):
     service = FakeTextService()
     word_dictionary = FakeWordDictionary({"四川": make_word_entry("四川")})
     window = make_window(qtbot, service, word_dictionary=word_dictionary)
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1731,7 +1410,6 @@ def test_multi_recognition_failure_has_no_modal(qtbot, monkeypatch):
         lambda *args, **kwargs: calls.append((args, kwargs)),
     )
     window = make_window(qtbot, FailingTextService())
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1744,7 +1422,6 @@ def test_multi_recognition_failure_has_no_modal(qtbot, monkeypatch):
 
 def test_multi_word_dictionary_missing_shows_error(qtbot):
     window = make_window(qtbot, FakeTextService(texts=["四川"]))
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1761,7 +1438,6 @@ def test_multi_word_dictionary_failure_shows_error(qtbot):
         FakeTextService(texts=["四川"]),
         word_dictionary=FailingWordDictionary(),
     )
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1775,7 +1451,6 @@ def test_multi_word_dictionary_failure_shows_error(qtbot):
 def test_multi_one_character_shows_single_result(qtbot):
     service = FakeTextService(texts=["四"])
     window = make_window(qtbot, service)
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1789,7 +1464,6 @@ def test_multi_one_character_shows_single_result(qtbot):
 def test_multi_punctuated_single_char_routes_to_char(qtbot):
     service = FakeTextService(texts=["四，"])
     window = make_window(qtbot, service)
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1807,7 +1481,6 @@ def test_multi_punctuated_word_routes_to_word(qtbot):
         {"四川，": make_word_entry("四川")}
     )
     window = make_window(qtbot, service, word_dictionary=dictionary)
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1821,7 +1494,6 @@ def test_multi_punctuated_word_routes_to_word(qtbot):
 def test_multi_zero_visible_chars_does_not_query(qtbot):
     service = FakeTextService(texts=["，，"])
     window = make_window(qtbot, service, word_dictionary=FakeWordDictionary({}))
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1837,7 +1509,6 @@ def test_repeated_char_text_routes_to_word(qtbot):
     service = FakeTextService(texts=["哈哈"])
     dictionary = FakeWordDictionary({"哈哈": make_word_entry("哈哈")})
     window = make_window(qtbot, service, word_dictionary=dictionary)
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1851,7 +1522,6 @@ def test_repeated_char_text_routes_to_word(qtbot):
 def test_one_char_multiple_candidates_warning_persists(qtbot):
     service = FakeTextService(texts=["四", "匹"])
     window = make_window(qtbot, service)
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1877,7 +1547,6 @@ def test_one_char_multiple_candidates_warning_persists(qtbot):
 def test_multi_empty_candidates_show_manual_input(qtbot):
     service = FakeTextService(texts=[])
     window = make_window(qtbot, service)
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1897,7 +1566,6 @@ def test_multi_candidate_switch_requeries_word(qtbot):
         }
     )
     window = make_window(qtbot, service, word_dictionary=word_dictionary)
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1910,7 +1578,6 @@ def test_multi_manual_input_requeries_word(qtbot):
     service = FakeTextService(texts=[])
     word_dictionary = FakeWordDictionary({"重庆": make_word_entry("重庆")})
     window = make_window(qtbot, service, word_dictionary=word_dictionary)
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1926,7 +1593,6 @@ def test_char_view_expands_and_looks_up_unique_chars(qtbot):
     service = FakeTextService(texts=["四川"])
     word_dictionary = FakeWordDictionary({})
     window = make_window(qtbot, service, word_dictionary=word_dictionary)
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1954,7 +1620,6 @@ def test_char_view_expands_and_looks_up_unique_chars(qtbot):
 def test_char_view_skips_punctuation_and_dedupes(qtbot):
     service = FakeTextService(texts=["一 心，一意"])
     window = make_window(qtbot, service, word_dictionary=FakeWordDictionary({}))
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -1982,7 +1647,6 @@ def test_char_view_skips_punctuation_and_dedupes(qtbot):
 def test_char_view_toggles_card_visibility(qtbot):
     service = FakeTextService(texts=["四川"])
     window = make_window(qtbot, service, word_dictionary=FakeWordDictionary({}))
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -2009,7 +1673,6 @@ def test_char_view_favorite_saves_char(qtbot):
         notebook,
         word_dictionary=FakeWordDictionary({}),
     )
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -2029,7 +1692,6 @@ def test_char_view_favorite_saves_char(qtbot):
 
 def test_char_view_no_chars_resets_toggle(qtbot):
     window = make_window(qtbot)
-    window._query_mode = RecognitionMode.MULTI
     window._current_text = "，，"
     window.result_panel.word_card.set_char_view_expanded(False)
     window._on_char_view_requested()
@@ -2041,7 +1703,6 @@ def test_char_view_no_chars_resets_toggle(qtbot):
 def test_char_view_reexpand_does_not_refetch(qtbot):
     service = FakeTextService(texts=["四川"])
     window = make_window(qtbot, service, word_dictionary=FakeWordDictionary({}))
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -2063,7 +1724,6 @@ def test_char_view_works_when_word_hits(qtbot):
     service = FakeTextService(texts=["四川"])
     word_dictionary = FakeWordDictionary({"四川": make_word_entry("四川")})
     window = make_window(qtbot, service, word_dictionary=word_dictionary)
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
@@ -2087,7 +1747,6 @@ def test_multi_ink_failure_has_no_modal(qtbot, monkeypatch):
         lambda *args, **kwargs: calls.append((args, kwargs)),
     )
     window = make_window(qtbot, InkFailingTextService())
-    window.mode_multi.setChecked(True)
     draw_stroke(qtbot, window.canvas)
     window.query_button.click()
 
