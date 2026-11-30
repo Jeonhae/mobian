@@ -783,6 +783,7 @@ Use the scan from Step 1. Delete tests that import or use removed symbols:
 - `tests/core/test_models.py`: `Candidate`/`RecognitionResult` tests if models are deleted.
 - `tests/core/test_recognition.py`: delete.
 - `tests/integration/test_end_to_end.py`: remove single/group path tests; keep unified text/word/char/favorite tests.
+- `tests/integration/test_candidate_panel_lifecycle.py`: remove `mode_multi`/`_on_groups_ready`/group-mode assumptions; rewrite lifecycle coverage against the text-only panel and unified flow.
 
 Do not add skips; delete obsolete tests or rewrite them against the unified flow.
 
