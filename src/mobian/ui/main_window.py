@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QRadioButton,
+    QSizePolicy,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -89,9 +90,15 @@ class MainWindow(QMainWindow):
         self._query_mode = RecognitionMode.SINGLE
         self._favorite_chars: set[str] = set()
         self.setWindowTitle("mobian 生僻字查询")
-        self.resize(900, 700)
+        self.setMinimumHeight(760)
+        self.resize(900, 800)
 
         self.canvas = Canvas()
+        self.canvas.setFixedHeight(400)
+        canvas_policy = self.canvas.sizePolicy()
+        canvas_policy.setVerticalPolicy(QSizePolicy.Policy.Fixed)
+        canvas_policy.setHorizontalPolicy(QSizePolicy.Policy.Expanding)
+        self.canvas.setSizePolicy(canvas_policy)
         self.mode_single = QRadioButton("单字")
         self.mode_multi = QRadioButton("多字")
         self.mode_single.setChecked(True)
@@ -123,9 +130,10 @@ class MainWindow(QMainWindow):
 
         left = QWidget()
         left_layout = QVBoxLayout(left)
-        left_layout.addWidget(self.canvas, 3)
+        left_layout.addWidget(self.canvas)
         left_layout.addLayout(mode_row)
         left_layout.addWidget(self.candidate_panel)
+        left_layout.addStretch(1)
 
         tabs = QTabWidget()
         tabs.addTab(self.result_panel, "查询结果")

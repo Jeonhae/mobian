@@ -176,6 +176,12 @@ def make_window(qtbot, lookup=None, notebook=None, *, word_dictionary=None):
     return window
 
 
+def group(char, *others, png=b""):
+    recognition_group = RecognitionGroup((), png)
+    candidates = tuple(Candidate(value, 1.0) for value in (char, *others))
+    return GroupCandidates(recognition_group, candidates)
+
+
 class FakeGroupService:
     def __init__(self):
         self.plan_args = None
@@ -360,6 +366,38 @@ def test_candidate_panel_visible_idle_at_startup(qtbot):
     assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert window.candidate_panel.placeholder_text == "书写后显示本地候选"
     assert window.candidate_panel.manual_inputs == []
+
+
+def test_canvas_has_fixed_height(qtbot):
+    window = make_window(qtbot)
+
+    assert window.canvas.height() == 400
+    assert window.canvas.minimumHeight() == 400
+    assert window.canvas.maximumHeight() == 400
+
+
+def test_window_uses_tall_default_with_minimum_height(qtbot):
+    window = make_window(qtbot)
+
+    assert window.minimumHeight() == 760
+    assert window.height() == 800
+
+
+def test_expanding_candidate_groups_keep_canvas_height(qtbot):
+    window = make_window(qtbot)
+    before = window.canvas.height()
+
+    window.candidate_panel.set_groups(
+        [
+            group(chr(0x4E00 + index), chr(0x4E01 + index))
+            for index in range(6)
+        ],
+        RecognitionMode.MULTI,
+    )
+    QApplication.processEvents()
+
+    assert window.candidate_panel.group_count == 6
+    assert window.canvas.height() == before == 400
 
 
 def test_single_query_auto_looks_up_first_candidate(qtbot):
