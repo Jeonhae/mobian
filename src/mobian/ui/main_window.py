@@ -304,8 +304,6 @@ class MainWindow(QMainWindow):
             else None
         )
         self._apply_multi_text(top, warning)
-        if favorite_warning:
-            self.statusBar().showMessage(favorite_warning)
 
     def _on_text_candidate_selected(self, text: str) -> None:
         self._apply_multi_text(text)
@@ -327,7 +325,7 @@ class MainWindow(QMainWindow):
         if not visible:
             self.result_panel.set_group_states([], RecognitionMode.MULTI)
             self.result_panel.clear_word()
-            self.statusBar().showMessage("没有可查询的文字")
+            self._refresh_multi_status()
             return
         if len(visible) == 1:
             self._start_char_lookups([visible[0]])
@@ -369,18 +367,16 @@ class MainWindow(QMainWindow):
         self._refresh_multi_status()
 
     def _refresh_multi_status(self) -> None:
-        warning = _combine_warnings(
-            self._single_candidate_warning, self._favorite_warning
-        )
-        if warning:
-            self.statusBar().showMessage(warning)
-            return
+        message = self._multi_status_message()
+        self.statusBar().showMessage(self._with_favorite_warning(message))
+
+    def _multi_status_message(self) -> str:
+        if self._single_candidate_warning:
+            return self._single_candidate_warning
         if not self._current_text:
-            self.statusBar().showMessage("本地无候选，请重新书写")
-            return
+            return "本地无候选，请重新书写"
         if not self._visible_chars:
-            self.statusBar().showMessage("没有可查询的文字")
-            return
+            return "没有可查询的文字"
         if self._char_view_expanded and self._group_generations:
             total = len(self._group_generations)
             items = [self.result_panel.item_at(index) for index in range(total)]
@@ -388,33 +384,36 @@ class MainWindow(QMainWindow):
             failures = sum(1 for item in items if item is not None and not item.ok())
             pending = total - ready - failures
             if pending:
-                self.statusBar().showMessage(f"逐字查询中… {ready}/{total}")
-            elif failures:
-                self.statusBar().showMessage(f"完成 {ready} 个字，{failures} 个失败")
-            else:
-                self.statusBar().showMessage(f"完成 {ready} 个字")
-            return
+                return f"逐字查询中… {ready}/{total}"
+            if failures:
+                return f"完成 {ready} 个字，{failures} 个失败"
+            return f"完成 {ready} 个字"
         if len(self._visible_chars) == 1:
             item = self.result_panel.item_at(0)
             if item is None:
-                self.statusBar().showMessage("查询中…")
-            elif item.ok():
-                self.statusBar().showMessage(f"完成「{self._visible_chars[0]}」")
-            else:
-                message = getattr(item.error, "message", None) or "查询失败"
-                self.statusBar().showMessage(message)
-            return
+                return "查询中…"
+            if item.ok():
+                return f"完成「{self._visible_chars[0]}」"
+            return getattr(item.error, "message", None) or "查询失败"
         status = self.result_panel.word_status
         if status is WordStatus.PENDING:
-            self.statusBar().showMessage("查询词语…")
-        elif status is WordStatus.READY:
-            self.statusBar().showMessage(f"完成「{self._current_text}」")
-        elif status is WordStatus.NOT_FOUND:
-            self.statusBar().showMessage("词语未收录，可逐字查看")
-        elif status is WordStatus.ERROR:
-            self.statusBar().showMessage("词语查询失败，可逐字查看")
-        else:
-            self.statusBar().showMessage("准备就绪")
+            return "查询词语…"
+        if status is WordStatus.READY:
+            return f"完成「{self._current_text}」"
+        if status is WordStatus.NOT_FOUND:
+            return "词语未收录，可逐字查看"
+        if status is WordStatus.ERROR:
+            return "词语查询失败，可逐字查看"
+        return "准备就绪"
+
+    def _with_favorite_warning(self, message: str) -> str:
+        if not self._favorite_warning:
+            return message
+        if self._favorite_warning in message:
+            return message
+        if message:
+            return f"{message}；{self._favorite_warning}"
+        return self._favorite_warning
 
     def _on_char_view_requested(self) -> None:
         if not self._current_text or len(self._current_text) < 2:
