@@ -1,6 +1,6 @@
 # Unify Handwriting Modes Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Remove the single/multi mode split, make whole-text recognition the only handwriting query flow, route by visible characters, and delete the single-only code path.
 
@@ -46,7 +46,7 @@ Delete after confirming no references:
 - Modify: `tests/ui/test_main_window.py`
 - Modify: `tests/core/test_text.py`
 
-- [ ] **Step 1: Write failing routing tests**
+- [x] **Step 1: Write failing routing tests**
 
 Add to `tests/ui/test_main_window.py`:
 
@@ -111,7 +111,7 @@ def test_fallback_chars_still_dedupes():
 
 Update the import in `tests/core/test_text.py` to include `visible_chars`.
 
-- [ ] **Step 2: Write failing 1-char warning test**
+- [x] **Step 2: Write failing 1-char warning test**
 
 ```python
 def test_one_char_multiple_candidates_warning_persists(qtbot):
@@ -140,7 +140,7 @@ def test_one_char_multiple_candidates_warning_persists(qtbot):
     )
 ```
 
-- [ ] **Step 3: Run tests to verify they fail**
+- [x] **Step 3: Run tests to verify they fail**
 
 ```powershell
 uv run pytest tests/ui/test_main_window.py -q -k "punctuated or zero_visible or warning_persists"
@@ -148,7 +148,7 @@ uv run pytest tests/ui/test_main_window.py -q -k "punctuated or zero_visible or 
 
 Expected: routing tests fail because `_apply_multi_text` uses `len(text)`; warning test fails because the warning is not set.
 
-- [ ] **Step 4: Add visible-char helper and state**
+- [x] **Step 4: Add visible-char helper and state**
 
 In `src/mobian/core/text.py`, add:
 
@@ -265,7 +265,7 @@ For the 1-char completion branch, use the visible char:
             return
 ```
 
-- [ ] **Step 5: Run tests to verify they pass**
+- [x] **Step 5: Run tests to verify they pass**
 
 ```powershell
 uv run pytest tests/ui/test_main_window.py -q -k "punctuated or zero_visible or warning_persists"
@@ -273,7 +273,7 @@ uv run pytest tests/ui/test_main_window.py -q -k "punctuated or zero_visible or 
 
 Expected: 4 passed.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add src/mobian/ui/main_window.py tests/ui/test_main_window.py
@@ -288,7 +288,7 @@ git commit -m "feat: route unified text by visible characters"
 - Modify: `src/mobian/ui/main_window.py`
 - Modify: `tests/ui/test_main_window.py`
 
-- [ ] **Step 1: Write failing mode-removal tests**
+- [x] **Step 1: Write failing mode-removal tests**
 
 Add to `tests/ui/test_main_window.py`:
 
@@ -307,7 +307,7 @@ def test_no_mode_radios_and_text_worker_is_used(qtbot):
     assert service.text_calls == 1
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 ```powershell
 uv run pytest tests/ui/test_main_window.py -q -k "no_mode_radios"
@@ -315,7 +315,7 @@ uv run pytest tests/ui/test_main_window.py -q -k "no_mode_radios"
 
 Expected: FAIL because mode radios still exist.
 
-- [ ] **Step 3: Remove mode UI and branch**
+- [x] **Step 3: Remove mode UI and branch**
 
 In `src/mobian/ui/main_window.py`:
 
@@ -381,7 +381,7 @@ In `src/mobian/ui/main_window.py`:
 - In `closeEvent`, remove `GroupRecognitionWorker` from the worker union.
 - Remove the now-unused `GroupRecognitionWorker` import.
 
-- [ ] **Step 4: Rewrite/delete tests that reference removed modes**
+- [x] **Step 4: Rewrite/delete tests that reference removed modes**
 
 Use:
 
@@ -409,7 +409,7 @@ def test_unified_one_char_favorite_saves(qtbot):
     assert notebook.saved[0]["字"] == "甲"
 ```
 
-- [ ] **Step 5: Run the focused tests**
+- [x] **Step 5: Run the focused tests**
 
 ```powershell
 uv run pytest tests/ui/test_main_window.py -q
@@ -417,7 +417,7 @@ uv run pytest tests/ui/test_main_window.py -q
 
 Expected: all remaining tests pass. The old single-mode tests are deleted or rewritten.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add src/mobian/ui/main_window.py tests/ui/test_main_window.py
@@ -432,7 +432,7 @@ git commit -m "refactor: remove handwriting mode selection"
 - Modify: `src/mobian/ui/candidate_panel.py`
 - Modify: `tests/ui/test_candidate_panel.py`
 
-- [ ] **Step 1: Write failing panel tests**
+- [x] **Step 1: Write failing panel tests**
 
 Add to `tests/ui/test_candidate_panel.py`:
 
@@ -459,7 +459,7 @@ def test_panel_has_no_group_mode_api(qtbot):
     assert not hasattr(panel, "groupSelected")
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 ```powershell
 uv run pytest tests/ui/test_candidate_panel.py -q -k "placeholder_mentions or neutral_copy or no_group_mode"
@@ -467,7 +467,7 @@ uv run pytest tests/ui/test_candidate_panel.py -q -k "placeholder_mentions or ne
 
 Expected: FAIL with old placeholder/copy and group APIs.
 
-- [ ] **Step 3: Remove the group widget and mode API**
+- [x] **Step 3: Remove the group widget and mode API**
 
 In `src/mobian/ui/candidate_panel.py`:
 
@@ -505,7 +505,7 @@ In `src/mobian/ui/candidate_panel.py`:
   Use `_clear_content()` in `set_text_candidates` and `set_state`.
 - `_content_height` only counts `self._text_group`.
 
-- [ ] **Step 4: Update/delete group tests**
+- [x] **Step 4: Update/delete group tests**
 
 Use:
 
@@ -517,7 +517,7 @@ rg -n "CandidateGroupWidget|set_groups|group_widgets|groupSelected|candidateSele
 - Keep and update text candidate tests, empty-state, height, lifecycle, and busy tests.
 - Replace `set_groups(...)` calls in remaining tests with `set_text_candidates([TextCandidate(...)])`.
 
-- [ ] **Step 5: Run panel tests**
+- [x] **Step 5: Run panel tests**
 
 ```powershell
 uv run pytest tests/ui/test_candidate_panel.py -q
@@ -525,7 +525,7 @@ uv run pytest tests/ui/test_candidate_panel.py -q
 
 Expected: all remaining tests pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add src/mobian/ui/candidate_panel.py tests/ui/test_candidate_panel.py
@@ -541,7 +541,7 @@ git commit -m "refactor: make candidate panel text-only"
 - Modify: `src/mobian/ui/main_window.py`
 - Modify: `tests/ui/test_result_panel.py`
 
-- [ ] **Step 1: Write failing result-panel tests**
+- [x] **Step 1: Write failing result-panel tests**
 
 Add to `tests/ui/test_result_panel.py`:
 
@@ -556,7 +556,7 @@ def test_char_states_are_unnumbered(qtbot):
     assert "第 1 字" not in panel._cards[0]._text
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 ```powershell
 uv run pytest tests/ui/test_result_panel.py -q -k "char_states_are_unnumbered"
@@ -564,7 +564,7 @@ uv run pytest tests/ui/test_result_panel.py -q -k "char_states_are_unnumbered"
 
 Expected: FAIL if mode/`_numbered` still exists.
 
-- [ ] **Step 3: Remove mode parameter and numbering**
+- [x] **Step 3: Remove mode parameter and numbering**
 
 In `src/mobian/ui/result_panel.py`:
 
@@ -591,7 +591,7 @@ In `src/mobian/ui/result_panel.py`:
   - `set_group_states([...], RecognitionMode.SINGLE)` -> `set_group_states([...])`.
   - Remove `RecognitionMode` import where no longer used.
 
-- [ ] **Step 4: Update result-panel tests**
+- [x] **Step 4: Update result-panel tests**
 
 Use:
 
@@ -601,7 +601,7 @@ rg -n "set_group_states|RecognitionMode|numbered|第 1 字" tests/ui/test_result
 
 Remove mode arguments and numbered expectations. Delete tests that only assert “第 N 字” numbering.
 
-- [ ] **Step 5: Run focused tests**
+- [x] **Step 5: Run focused tests**
 
 ```powershell
 uv run pytest tests/ui/test_result_panel.py tests/ui/test_main_window.py -q
@@ -609,7 +609,7 @@ uv run pytest tests/ui/test_result_panel.py tests/ui/test_main_window.py -q
 
 Expected: all remaining tests pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add src/mobian/ui/result_panel.py src/mobian/ui/main_window.py tests/ui/test_result_panel.py tests/ui/test_main_window.py
@@ -624,7 +624,7 @@ git commit -m "refactor: remove mode and numbering from result cards"
 - Modify: `src/mobian/ui/main_window.py`
 - Modify: `tests/ui/test_main_window.py`
 
-- [ ] **Step 1: Write unified failure test**
+- [x] **Step 1: Write unified failure test**
 
 Add to `tests/ui/test_main_window.py`:
 
@@ -657,7 +657,7 @@ def test_unified_ink_failure_has_no_modal(qtbot, monkeypatch):
     assert window.candidate_panel.manual_inputs == []
 ```
 
-- [ ] **Step 2: Run test to confirm the unified contract**
+- [x] **Step 2: Run test to confirm the unified contract**
 
 ```powershell
 uv run pytest tests/ui/test_main_window.py -q -k "unified_ink_failure"
@@ -665,7 +665,7 @@ uv run pytest tests/ui/test_main_window.py -q -k "unified_ink_failure"
 
 Expected: PASS. The `SINGLE` modal branch is already unreachable because `_query_mode` is fixed to `MULTI`; this test documents the unified failure contract rather than reproducing a live modal.
 
-- [ ] **Step 3: Simplify `_on_recognition_failed`**
+- [x] **Step 3: Simplify `_on_recognition_failed`**
 
 Replace the mode branches with:
 
@@ -691,7 +691,7 @@ Replace the mode branches with:
 
 Remove `_show_failure` if no longer used. `QMessageBox` remains for favorite/unfavorite errors.
 
-- [ ] **Step 4: Run focused tests**
+- [x] **Step 4: Run focused tests**
 
 ```powershell
 uv run pytest tests/ui/test_main_window.py -q
@@ -699,7 +699,7 @@ uv run pytest tests/ui/test_main_window.py -q
 
 Expected: all remaining tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
 git add src/mobian/ui/main_window.py tests/ui/test_main_window.py
@@ -718,7 +718,7 @@ git commit -m "refactor: unify recognition failure handling"
 - Delete: `src/mobian/core/recognition.py`
 - Modify/delete: tests listed below
 
-- [ ] **Step 1: Find every remaining reference**
+- [x] **Step 1: Find every remaining reference**
 
 ```powershell
 rg -n "RecognitionMode|GroupCandidates|RecognitionGroup|RecognitionPlan|GroupRecognitionWorker|RecognitionWorker|LookupWorker|recognize_single|recognize_local|build_recognition_plan|recognize_plan|_candidates_from_texts|\brecognize\(" src tests --glob "!**/__pycache__/**"
@@ -726,7 +726,7 @@ rg -n "RecognitionMode|GroupCandidates|RecognitionGroup|RecognitionPlan|GroupRec
 
 Use the output to drive the deletions below.
 
-- [ ] **Step 2: Remove single-only workers**
+- [x] **Step 2: Remove single-only workers**
 
 In `src/mobian/ui/worker.py`:
 
@@ -735,7 +735,7 @@ In `src/mobian/ui/worker.py`:
 - Keep `TextRecognitionWorker`, `GroupLookupWorker`, `WordLookupWorker`.
 - Keep `map_exception`, `LookupService`, `LookupItem`, `WordDictionary`, `Stroke`.
 
-- [ ] **Step 3: Remove now-unused single/group state from MainWindow**
+- [x] **Step 3: Remove now-unused single/group state from MainWindow**
 
 After the single/group flow is gone, simplify `MainWindow`:
 
@@ -746,7 +746,7 @@ After the single/group flow is gone, simplify `MainWindow`:
 - Simplify `_ensure_group_slot` to append only `_group_generations` if the other arrays are removed.
 - Remove the `_refresh_word` path and its `WordStatus.WAITING` branch; the unified word lookup only uses `_start_word_lookup`.
 
-- [ ] **Step 4: Remove single-only service methods**
+- [x] **Step 4: Remove single-only service methods**
 
 In `src/mobian/services/lookup_service.py`:
 
@@ -755,7 +755,7 @@ In `src/mobian/services/lookup_service.py`:
 - Keep `recognize_text`, `TextRecognitionResult`, `lookup_confirmed`, `relookup_item`, `relookup`, and dictionary helpers.
 - Rename `MULTI_CANDIDATE_WARNING` to `MULTIPLE_CANDIDATES_WARNING` and update `MainWindow` imports.
 
-- [ ] **Step 5: Remove single recognizer method**
+- [x] **Step 5: Remove single recognizer method**
 
 In `src/mobian/infra/windows_ink.py`:
 
@@ -764,7 +764,7 @@ In `src/mobian/infra/windows_ink.py`:
 - Keep `_build_ink_container`, `recognize_text`, `_recognize_async`.
 - `LocalHandwritingRecognizer` keeps only `recognize_text` (rename to `LocalTextRecognizer` only if all references are updated; otherwise keep the name).
 
-- [ ] **Step 6: Remove unused core models**
+- [x] **Step 6: Remove unused core models**
 
 Check references:
 
@@ -774,7 +774,7 @@ rg -n "\bCandidate\b|\bRecognitionResult\b" src tests --glob "!**/__pycache__/**
 
 If no production/test references remain, remove `Candidate` and `RecognitionResult` from `src/mobian/core/models.py`. Delete `src/mobian/core/recognition.py` and `tests/core/test_recognition.py`.
 
-- [ ] **Step 7: Delete/rewrite tests**
+- [x] **Step 7: Delete/rewrite tests**
 
 Use the scan from Step 1. Delete tests that import or use removed symbols:
 
@@ -789,7 +789,7 @@ Use the scan from Step 1. Delete tests that import or use removed symbols:
 
 Do not add skips; delete obsolete tests or rewrite them against the unified flow.
 
-- [ ] **Step 8: Verify no dead references**
+- [x] **Step 8: Verify no dead references**
 
 ```powershell
 rg -n "RecognitionMode|GroupCandidates|RecognitionGroup|RecognitionPlan|GroupRecognitionWorker|RecognitionWorker|LookupWorker|recognize_single|recognize_local|build_recognition_plan|recognize_plan|_candidates_from_texts" src tests --glob "!**/__pycache__/**"
@@ -797,7 +797,7 @@ rg -n "RecognitionMode|GroupCandidates|RecognitionGroup|RecognitionPlan|GroupRec
 
 Expected: no output.
 
-- [ ] **Step 9: Run affected and full tests**
+- [x] **Step 9: Run affected and full tests**
 
 ```powershell
 uv run pytest tests/ui tests/services tests/infra tests/integration -q
@@ -808,7 +808,7 @@ uv run mypy src
 
 Expected: all pass.
 
-- [ ] **Step 10: Commit**
+- [x] **Step 10: Commit**
 
 ```powershell
 git add src/mobian/ui/worker.py src/mobian/services/lookup_service.py src/mobian/infra/windows_ink.py src/mobian/core/models.py tests
@@ -826,7 +826,7 @@ git commit -m "refactor: remove single-mode handwriting path"
 - Modify: `openspec/specs/local-handwriting-recognition/spec.md` purpose
 - Modify: `openspec/specs/word-lookup/spec.md` purpose
 
-- [ ] **Step 1: Update README**
+- [x] **Step 1: Update README**
 
 Replace the mode-based description with:
 
@@ -836,7 +836,7 @@ Replace the mode-based description with:
 
 Remove all text that says the user must choose 单字/多字 mode. Update the “手写识别” bullets to the unified flow.
 
-- [ ] **Step 2: Update main spec purposes**
+- [x] **Step 2: Update main spec purposes**
 
 Edit the three main spec files directly:
 
@@ -844,7 +844,7 @@ Edit the three main spec files directly:
 - `local-handwriting-recognition`: purpose describes whole-text local recognition, not “为单字查询”.
 - `word-lookup`: purpose describes words formed from 2+ visible characters, not “各组选中的字”.
 
-- [ ] **Step 3: Validate OpenSpec**
+- [x] **Step 3: Validate OpenSpec**
 
 ```powershell
 openspec validate --all --strict
@@ -852,7 +852,7 @@ openspec validate --all --strict
 
 Expected: all specs valid.
 
-- [ ] **Step 4: Run full gates**
+- [x] **Step 4: Run full gates**
 
 ```powershell
 uv run pytest -q
@@ -863,7 +863,7 @@ git diff --check
 
 Expected: all pass.
 
-- [ ] **Step 5: Build and smoke**
+- [x] **Step 5: Build and smoke**
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1
@@ -888,14 +888,14 @@ Remove-Item -LiteralPath "mobian.spec" -ErrorAction SilentlyContinue
 
 Expected: `smoke_exit=0`, `artifact=True`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add README.md openspec/specs/handwriting-input/spec.md openspec/specs/local-handwriting-recognition/spec.md openspec/specs/word-lookup/spec.md
 git commit -m "docs: document unified handwriting flow"
 ```
 
-- [ ] **Step 7: Manual verification**
+- [x] **Step 7: Manual verification**
 
 If a tablet is available:
 
