@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from mobian.core.errors import LocalMultiRecognitionError
-from mobian.core.models import Stroke
+from mobian.core.models import Stroke, TextCandidate
 from mobian.core.recognition import GroupCandidates, RecognitionMode
 from mobian.core.validation import ModelOutputError, normalize_char
 from mobian.infra.timing import log_timing
@@ -28,6 +28,7 @@ from mobian.services.lookup_service import (
     MULTI_CANDIDATE_WARNING,
     LookupItem,
     LookupService,
+    TextRecognitionResult,
     TooManySegmentsError,
 )
 from mobian.services.notebook_service import NotebookService
@@ -48,6 +49,7 @@ from mobian.ui.settings_dialog import SettingsDialog
 from mobian.ui.worker import (
     GroupLookupWorker,
     GroupRecognitionWorker,
+    TextRecognitionWorker,
     WordLookupWorker,
 )
 
@@ -78,7 +80,13 @@ class MainWindow(QMainWindow):
         self._word_generation = 0
         self._word_worker: WordLookupWorker | None = None
         self._current_chars: list[str | None] = []
-        self._recognition_worker: GroupRecognitionWorker | None = None
+        self._recognition_worker: (
+            GroupRecognitionWorker | TextRecognitionWorker | None
+        ) = None
+        self._current_text: str | None = None
+        self._fallback_chars: list[str] = []
+        self._char_view_expanded = False
+        self._char_view_loaded = False
         self._group_workers: dict[int, GroupLookupWorker] = {}
         self._group_generations: list[int] = []
         self._group_candidate_warnings: list[str | None] = []
@@ -112,6 +120,12 @@ class MainWindow(QMainWindow):
         self.candidate_panel = CandidatePanel()
         self.candidate_panel.groupSelected.connect(self._on_group_selected)
         self.candidate_panel.manualSubmitted.connect(self._on_group_selected)
+        self.candidate_panel.textCandidateSelected.connect(
+            self._on_text_candidate_selected
+        )
+        self.candidate_panel.textManualSubmitted.connect(
+            self._on_text_manual_submitted
+        )
 
         self.result_panel = ResultPanel()
         self.result_panel.favoriteRequested.connect(self._on_favorite)
@@ -163,6 +177,7 @@ class MainWindow(QMainWindow):
             else RecognitionMode.SINGLE
         )
         self._cancel_workers()
+        self._reset_multi_result()
         self.candidate_panel.clear()
         self.query_button.setEnabled(True)
         self.result_panel.set_group_states([], mode)
@@ -195,6 +210,7 @@ class MainWindow(QMainWindow):
 
     def _on_clear(self) -> None:
         self._cancel_workers()
+        self._reset_multi_result()
         self.canvas.clear()
         self.candidate_panel.clear()
         self.result_panel.set_group_states([], RecognitionMode.SINGLE)
@@ -251,18 +267,35 @@ class MainWindow(QMainWindow):
         self.result_panel.clear_word()
         self.statusBar().showMessage("识别中…")
 
-        worker = GroupRecognitionWorker(
-            self.lookup_service,
-            mode,
-            png,
-            strokes=self._query_strokes,
-            canvas_size=(self.canvas.width(), self.canvas.height()),
-        )
-        worker.groupsReady.connect(
-            lambda groups, w=worker, t=token: self._on_groups_ready(w, t, groups)
-        )
+        if mode == RecognitionMode.MULTI:
+            text_worker = TextRecognitionWorker(
+                self.lookup_service,
+                self._query_strokes,
+            )
+            text_worker.textCandidatesReady.connect(
+                lambda result, w=text_worker, t=token: self._on_text_candidates_ready(
+                    w, t, result
+                )
+            )
+            worker: GroupRecognitionWorker | TextRecognitionWorker = text_worker
+        else:
+            group_worker = GroupRecognitionWorker(
+                self.lookup_service,
+                mode,
+                png,
+                strokes=self._query_strokes,
+                canvas_size=(self.canvas.width(), self.canvas.height()),
+            )
+            group_worker.groupsReady.connect(
+                lambda groups, w=group_worker, t=token: self._on_groups_ready(
+                    w, t, groups
+                )
+            )
+            worker = group_worker
         worker.failed.connect(
-            lambda error, w=worker, t=token: self._on_recognition_failed(w, t, error)
+            lambda error, w=worker, t=token: self._on_recognition_failed(
+                w, t, error
+            )
         )
         worker.finished.connect(lambda w=worker: self._on_recognition_finished(w))
         self._recognition_worker = worker
@@ -328,6 +361,154 @@ class MainWindow(QMainWindow):
                     auto=True,
                 )
         self._refresh_word()
+
+    def _reset_multi_result(self) -> None:
+        self._current_text = None
+        self._fallback_chars = []
+        self._char_view_expanded = False
+        self._char_view_loaded = False
+        self._group_generations = []
+        self._group_candidate_warnings = []
+        self._group_recognition_warnings = []
+        self._group_empty = []
+        self._current_chars = []
+        self._word_generation += 1
+        self._cancel_word_worker()
+        for worker in self._group_workers.values():
+            worker.cancel()
+        self._group_workers.clear()
+        self.result_panel.set_group_states([], RecognitionMode.MULTI)
+        self.result_panel.clear_word()
+        self.result_panel.set_cards_visible(True)
+        self.result_panel.word_card.set_char_view_expanded(False)
+
+    def _on_text_candidates_ready(
+        self,
+        worker: TextRecognitionWorker,
+        token: int,
+        result: TextRecognitionResult,
+    ) -> None:
+        if token != self._query_token or worker is not self._recognition_worker:
+            return
+        self._recognition_worker = None
+        self.query_button.setEnabled(True)
+        self._reset_multi_result()
+        self._favorite_chars, favorite_warning = self._load_favorite_chars()
+        self.result_panel.set_favorite_chars(self._favorite_chars)
+        candidates: list[TextCandidate] = list(result.candidates)
+        self.candidate_panel.set_text_candidates(candidates)
+
+        if not result.candidates:
+            self.result_panel.set_group_states([], RecognitionMode.MULTI)
+            self.result_panel.clear_word()
+            self.statusBar().showMessage("无本地候选，请手动输入")
+            return
+        self._apply_multi_text(result.candidates[0].text)
+        if favorite_warning:
+            self.statusBar().showMessage(favorite_warning)
+
+    def _on_text_candidate_selected(self, text: str) -> None:
+        if self._query_mode != RecognitionMode.MULTI:
+            return
+        self._apply_multi_text(text)
+
+    def _on_text_manual_submitted(self, text: str) -> None:
+        if self._query_mode != RecognitionMode.MULTI:
+            return
+        self._apply_multi_text(text)
+
+    def _apply_multi_text(self, text: str) -> None:
+        self._current_text = text
+        self._fallback_chars = []
+        self._char_view_expanded = False
+        self._char_view_loaded = False
+        self._group_generations = []
+        self._group_candidate_warnings = []
+        self._group_recognition_warnings = []
+        self._group_empty = []
+        self._current_chars = []
+        self._word_generation += 1
+        self._cancel_word_worker()
+        for worker in self._group_workers.values():
+            worker.cancel()
+        self._group_workers.clear()
+        self.result_panel.set_group_states([], RecognitionMode.MULTI)
+        self.result_panel.clear_word()
+        self.result_panel.set_cards_visible(True)
+        self.result_panel.word_card.set_char_view_expanded(False)
+
+        if len(text) == 1:
+            self._start_char_lookups([text])
+        else:
+            self._start_word_lookup(text)
+
+    def _start_word_lookup(self, text: str) -> None:
+        self._word_generation += 1
+        generation = self._word_generation
+        self._cancel_word_worker()
+        if self.word_dictionary is None:
+            self.result_panel.set_word_status(WordStatus.ERROR, text)
+            self._refresh_multi_status()
+            return
+        self.result_panel.set_word_status(WordStatus.PENDING, text)
+        worker = WordLookupWorker(self.word_dictionary, generation, text)
+        worker.resultReady.connect(self._on_word_result)
+        worker.failed.connect(self._on_word_failed)
+        worker.finished.connect(lambda w=worker: self._on_word_finished(w))
+        self._word_worker = worker
+        worker.start()
+
+    def _start_char_lookups(self, chars: list[str]) -> None:
+        self._group_generations = [0] * len(chars)
+        self._group_candidate_warnings = [None] * len(chars)
+        self._group_recognition_warnings = [None] * len(chars)
+        self._group_empty = [False] * len(chars)
+        self._current_chars = list(chars)
+        self.result_panel.set_group_states(
+            [
+                GroupResultView(index, GroupStatus.PENDING)
+                for index in range(len(chars))
+            ],
+            RecognitionMode.SINGLE,
+        )
+        for index, char in enumerate(chars):
+            self._start_group_lookup(index, char, self._query_png, auto=True)
+        self._refresh_multi_status()
+
+    def _refresh_multi_status(self) -> None:
+        if not self._current_text:
+            self.statusBar().showMessage("本地无候选，请重新书写")
+            return
+        if self._char_view_expanded and self._group_generations:
+            total = len(self._group_generations)
+            ready = sum(
+                1
+                for index in range(total)
+                if self.result_panel.item_at(index) is not None
+            )
+            if ready < total:
+                self.statusBar().showMessage(f"逐字查询中… {ready}/{total}")
+            else:
+                self.statusBar().showMessage(f"完成 {ready} 个字")
+            return
+        if len(self._current_text) == 1:
+            item = self.result_panel.item_at(0)
+            if item is None:
+                self.statusBar().showMessage("查询中…")
+            else:
+                self.statusBar().showMessage(f"完成「{self._current_text}」")
+            return
+        status = self.result_panel.word_status
+        if status is WordStatus.PENDING:
+            self.statusBar().showMessage("查询词语…")
+        elif status is WordStatus.READY:
+            self.statusBar().showMessage(f"完成「{self._current_text}」")
+        elif status is WordStatus.NOT_FOUND:
+            self.statusBar().showMessage("词语未收录，可逐字查看")
+        elif status is WordStatus.ERROR:
+            self.statusBar().showMessage("词语查询失败，可逐字查看")
+        else:
+            self.statusBar().showMessage("准备就绪")
 
     def _on_group_selected(self, index: int, char: str) -> None:
         if not 0 <= index < len(self._group_generations):
@@ -433,6 +614,8 @@ class MainWindow(QMainWindow):
             del self._group_workers[index]
 
     def _refresh_word(self) -> None:
+        if self._query_mode == RecognitionMode.MULTI:
+            return
         if self.mode_single.isChecked() or self._query_mode != RecognitionMode.MULTI:
             self._word_generation += 1
             self._cancel_word_worker()
@@ -464,20 +647,28 @@ class MainWindow(QMainWindow):
         if generation != self._word_generation:
             return
         if entry is None:
-            self.result_panel.set_word_status(WordStatus.NOT_FOUND)
+            self.result_panel.set_word_status(
+                WordStatus.NOT_FOUND, self._current_text or ""
+            )
         else:
             self.result_panel.set_word_result(entry)
+        self._refresh_multi_status()
 
     def _on_word_failed(self, generation: int, error: object) -> None:
         if generation != self._word_generation:
             return
-        self.result_panel.set_word_status(WordStatus.ERROR)
+        self.result_panel.set_word_status(
+            WordStatus.ERROR, self._current_text or ""
+        )
+        self._refresh_multi_status()
 
     def _on_word_finished(self, worker: WordLookupWorker) -> None:
         if self._word_worker is worker:
             self._word_worker = None
 
-    def _on_recognition_finished(self, worker: GroupRecognitionWorker) -> None:
+    def _on_recognition_finished(
+        self, worker: GroupRecognitionWorker | TextRecognitionWorker
+    ) -> None:
         if worker is not self._recognition_worker:
             return
         self._recognition_worker = None
@@ -485,7 +676,7 @@ class MainWindow(QMainWindow):
 
     def _on_recognition_failed(
         self,
-        worker: GroupRecognitionWorker,
+        worker: GroupRecognitionWorker | TextRecognitionWorker,
         token: int,
         error: Any,
     ) -> None:
@@ -526,6 +717,9 @@ class MainWindow(QMainWindow):
         return ""
 
     def _refresh_status(self) -> None:
+        if self._query_mode == RecognitionMode.MULTI:
+            self._refresh_multi_status()
+            return
         total = len(self._group_generations)
         items = [self.result_panel.item_at(index) for index in range(total)]
         failures = [
@@ -673,7 +867,10 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         workers: list[
-            GroupLookupWorker | GroupRecognitionWorker | WordLookupWorker
+            GroupLookupWorker
+            | GroupRecognitionWorker
+            | TextRecognitionWorker
+            | WordLookupWorker
         ] = list(self._group_workers.values())
         if self._recognition_worker is not None:
             workers.append(self._recognition_worker)

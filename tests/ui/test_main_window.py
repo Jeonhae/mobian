@@ -15,6 +15,7 @@ from mobian.core.models import (
     RareCharEntry,
     Reading,
     RecognitionResult,
+    TextCandidate,
 )
 from mobian.core.recognition import (
     GroupCandidates,
@@ -29,6 +30,7 @@ from mobian.services.lookup_service import (
     MULTI_CANDIDATE_WARNING,
     LookupItem,
     LookupService,
+    TextRecognitionResult,
     TooManySegmentsError,
 )
 from mobian.services.notebook_service import NotebookService
@@ -116,6 +118,32 @@ class FakeLookup(SinglePlanFake):
     def relookup_item(self, char, source_png=None):
         self.relookup_calls.append(char)
         self.relookup_pngs.append(source_png)
+        entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
+        return LookupItem(
+            entry=entry,
+            error=None,
+            source_png=source_png,
+            source="local-dictionary",
+            confirmed_char=char,
+        )
+
+
+class FakeTextService:
+    def __init__(self, texts=("四川", "罒川")):
+        self.texts = list(texts)
+        self.text_calls = 0
+        self.text_strokes = None
+        self.lookup_chars = []
+
+    def recognize_text(self, strokes):
+        self.text_calls += 1
+        self.text_strokes = strokes
+        return TextRecognitionResult(
+            tuple(TextCandidate(text, 1.0) for text in self.texts)
+        )
+
+    def lookup_confirmed(self, char, source_png=None):
+        self.lookup_chars.append((char, source_png))
         entry = RareCharEntry(char, [Reading("x", [], ["义"])], updated_at="t")
         return LookupItem(
             entry=entry,
@@ -2776,3 +2804,74 @@ def test_word_lookup_worker_emits_generation_on_failure(qtbot):
 
     assert failures[0][0] == 4
     assert "词语库损坏" in failures[0][1].message
+
+
+def test_multi_query_shows_whole_candidates_and_word(qtbot):
+    service = FakeTextService()
+    word_dictionary = FakeWordDictionary({"四川": make_word_entry("四川")})
+    window = make_window(qtbot, service, word_dictionary=word_dictionary)
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.text_group is not None, timeout=2000
+    )
+    assert [
+        button.text()
+        for button in window.candidate_panel.text_group.candidate_buttons
+    ] == ["四川", "罒川"]
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_card.word_label.text() == "四川",
+        timeout=2000,
+    )
+    assert word_dictionary.calls[0] == "四川"
+    assert service.text_calls == 1
+    assert service.text_strokes == window._query_strokes
+
+
+def test_multi_one_character_shows_single_result(qtbot):
+    service = FakeTextService(texts=["四"])
+    window = make_window(qtbot, service)
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None, timeout=2000
+    )
+    assert window.result_panel.word_card.isHidden()
+    assert window.result_panel.item_at(0).confirmed_char == "四"
+
+
+def test_multi_empty_candidates_show_manual_input(qtbot):
+    service = FakeTextService(texts=[])
+    window = make_window(qtbot, service)
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.text_group is not None, timeout=2000
+    )
+    assert window.candidate_panel.text_group.manual_input is not None
+    assert window.result_panel.word_card.isHidden()
+
+
+def test_multi_candidate_switch_requeries_word(qtbot):
+    service = FakeTextService()
+    word_dictionary = FakeWordDictionary(
+        {
+            "四川": make_word_entry("四川"),
+            "罒川": make_word_entry("罒川"),
+        }
+    )
+    window = make_window(qtbot, service, word_dictionary=word_dictionary)
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(lambda: word_dictionary.calls == ["四川"], timeout=2000)
+    window.candidate_panel.text_group.candidate_buttons[1].click()
+    qtbot.waitUntil(lambda: word_dictionary.calls[-1] == "罒川", timeout=2000)
+
