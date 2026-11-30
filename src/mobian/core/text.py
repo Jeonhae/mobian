@@ -25,12 +25,19 @@ def unique_text_candidates(
     return result
 
 
-def fallback_chars(text: str) -> list[str]:
+def visible_chars(text: str) -> list[str]:
     result: list[str] = []
-    seen: set[str] = set()
     for char in text:
         if char.isspace() or unicodedata.category(char).startswith("P"):
             continue
+        result.append(char)
+    return result
+
+
+def fallback_chars(text: str) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for char in visible_chars(text):
         if char in seen:
             continue
         seen.add(char)

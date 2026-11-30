@@ -1833,6 +1833,21 @@ def test_multi_zero_visible_chars_does_not_query(qtbot):
     assert "没有可查询的文字" in window.statusBar().currentMessage()
 
 
+def test_repeated_char_text_routes_to_word(qtbot):
+    service = FakeTextService(texts=["哈哈"])
+    dictionary = FakeWordDictionary({"哈哈": make_word_entry("哈哈")})
+    window = make_window(qtbot, service, word_dictionary=dictionary)
+    window.mode_multi.setChecked(True)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_status is WordStatus.READY,
+        timeout=2000,
+    )
+    assert window.result_panel.word_card.word_label.text() == "哈哈"
+
+
 def test_one_char_multiple_candidates_warning_persists(qtbot):
     service = FakeTextService(texts=["四", "匹"])
     window = make_window(qtbot, service)

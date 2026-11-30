@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from mobian.core.models import Stroke, TextCandidate
 from mobian.core.recognition import GroupCandidates, RecognitionMode
-from mobian.core.text import fallback_chars
+from mobian.core.text import fallback_chars, visible_chars
 from mobian.core.validation import ModelOutputError, normalize_char
 from mobian.infra.timing import log_timing
 from mobian.infra.tsv_repository import TSVRepository
@@ -408,7 +408,7 @@ class MainWindow(QMainWindow):
             return
 
         top = candidates[0].text
-        visible = fallback_chars(top)
+        visible = visible_chars(top)
         warning = (
             MULTI_CANDIDATE_WARNING
             if len(visible) == 1 and len(candidates) > 1
@@ -435,7 +435,7 @@ class MainWindow(QMainWindow):
     ) -> None:
         self._reset_multi_result()
         self._current_text = text
-        visible = fallback_chars(text)
+        visible = visible_chars(text)
         self._visible_chars = visible
         self._single_candidate_warning = candidate_warning
 

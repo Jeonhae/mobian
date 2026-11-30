@@ -1,7 +1,7 @@
 import pytest
 
 from mobian.core.models import TextCandidate
-from mobian.core.text import fallback_chars, unique_text_candidates
+from mobian.core.text import fallback_chars, unique_text_candidates, visible_chars
 
 
 def test_text_candidate_strips_text():
@@ -32,6 +32,14 @@ def test_unique_text_candidates_caps_results():
 
 def test_fallback_chars_skips_space_and_punctuation_and_dedupes():
     assert fallback_chars("一 心，一意。") == ["一", "心", "意"]
+
+
+def test_visible_chars_keeps_repeated_characters():
+    assert visible_chars("哈 哈，") == ["哈", "哈"]
+
+
+def test_fallback_chars_still_dedupes():
+    assert fallback_chars("哈哈") == ["哈"]
 
 
 def test_unique_text_candidates_zero_cap_returns_empty():
