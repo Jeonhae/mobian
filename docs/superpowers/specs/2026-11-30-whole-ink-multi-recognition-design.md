@@ -146,7 +146,6 @@ _on_query
 `MainWindow` 增加：
 
 - `_current_text: str | None`
-- `_fallback_chars: list[str]`
 - `_char_view_expanded: bool`
 - `_char_view_loaded: bool`
 

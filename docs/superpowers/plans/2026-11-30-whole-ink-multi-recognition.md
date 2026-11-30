@@ -1375,7 +1375,6 @@ Update the recognition worker annotation in `__init__`:
             GroupRecognitionWorker | TextRecognitionWorker | None
         ) = None
         self._current_text: str | None = None
-        self._fallback_chars: list[str] = []
         self._char_view_expanded = False
         self._char_view_loaded = False
 ```
@@ -1426,7 +1425,6 @@ Add to `MainWindow`:
 ```python
     def _reset_multi_result(self) -> None:
         self._current_text = None
-        self._fallback_chars = []
         self._char_view_expanded = False
         self._char_view_loaded = False
         self._group_generations = []
@@ -1470,7 +1468,6 @@ Add to `MainWindow`:
 
     def _apply_multi_text(self, text: str) -> None:
         self._current_text = text
-        self._fallback_chars = []
         self._char_view_expanded = False
         self._char_view_loaded = False
         self._group_generations = []
@@ -1784,7 +1781,6 @@ Add to `MainWindow`:
                 self.result_panel.set_cards_visible(False)
                 self.statusBar().showMessage("没有可逐字查看的字")
                 return
-            self._fallback_chars = chars
             self._char_view_loaded = True
             self._start_char_lookups(chars)
         self._refresh_multi_status()
@@ -1797,7 +1793,6 @@ Ensure `_apply_multi_text` and `_reset_multi_result` reset:
 ```python
         self._char_view_expanded = False
         self._char_view_loaded = False
-        self._fallback_chars = []
         self.result_panel.word_card.set_char_view_expanded(False)
         self.result_panel.set_cards_visible(True)
 ```
