@@ -19,7 +19,7 @@ from mobian.core.recognition import GroupCandidates, RecognitionGroup, Recogniti
 from mobian.core.validation import ModelOutputError, normalize_char
 
 MAX_CANDIDATES = 3
-MAX_HEIGHT = 300
+MAX_HEIGHT = 260
 MIN_HEIGHT = 80
 EMPTY_CANDIDATES_NOTICE = "无本地候选，请手动输入"
 IDLE_PLACEHOLDER = "书写后显示本地候选"

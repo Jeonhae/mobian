@@ -148,6 +148,10 @@ def test_panel_height_grows_with_groups(qtbot):
     assert panel.sizeHint().height() > one_group_height
 
 
+def test_max_height_is_260():
+    assert MAX_HEIGHT == 260
+
+
 def test_panel_height_caps_and_scrolls(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
@@ -158,27 +162,39 @@ def test_panel_height_caps_and_scrolls(qtbot):
     ]
     panel.set_groups(groups, RecognitionMode.MULTI)
     QApplication.processEvents()
-    assert panel.sizeHint().height() <= MAX_HEIGHT
-    assert panel._scroll.height() <= MAX_HEIGHT
+    assert panel.sizeHint().height() <= 260
+    assert panel.height() <= 260
+    assert panel._scroll.height() <= 260
     assert panel._scroll.verticalScrollBar().maximum() > 0
 
 
-@pytest.mark.parametrize("group_count", [1, 2])
-def test_small_content_has_no_scrollbar(qtbot, group_count):
+def test_single_group_has_no_scrollbar(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
     panel.show()
     panel.resize(500, 300)
-    groups = [
-        group(chr(0x4E00 + index), [chr(0x4E00 + index)])
-        for index in range(group_count)
-    ]
+    groups = [group("甲", ["甲"])]
     panel.set_groups(groups, RecognitionMode.MULTI)
     QApplication.processEvents()
 
     scroll_bar = panel._scroll.verticalScrollBar()
     assert scroll_bar.maximum() == 0
     assert not scroll_bar.isVisible()
+
+
+def test_two_groups_exceed_260_cap_and_scroll(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    panel.resize(500, 300)
+    groups = [
+        group(chr(0x4E00 + index), [chr(0x4E00 + index)]) for index in range(2)
+    ]
+    panel.set_groups(groups, RecognitionMode.MULTI)
+    QApplication.processEvents()
+
+    assert panel.sizeHint().height() == MAX_HEIGHT
+    assert panel._scroll.verticalScrollBar().maximum() > 0
 
 
 def test_panel_minimum_height_survives_small_resize(qtbot):
