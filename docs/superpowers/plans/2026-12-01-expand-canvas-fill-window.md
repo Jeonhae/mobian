@@ -486,7 +486,7 @@ git commit -m "feat: let canvas fill remaining window height"
 - Modify: `README.md`
 - Modify: `openspec/changes/expand-canvas-fill-window/tasks.md`
 
-- [ ] **Step 1: Update the README layout paragraph**
+- [x] **Step 1: Update the README layout paragraph**
 
 Replace line 15 of `README.md` with:
 
@@ -494,7 +494,7 @@ Replace line 15 of `README.md` with:
 候选面板始终可见：启动和清空后显示“写一个字或词，显示本地候选”，查询时显示“识别中…”，识别失败时显示失败占位。整个候选面板（含标题）高度随内容自适应，最高 260px，超出后在面板内滚动。画布最小高度 400px，窗口增高时画布填满剩余空间；候选面板展开可占用画布高度，但画布不低于 400px。窗口最小高度 760px，默认窗口 900×800。重新查询会清空旧候选并取消未完成的识别。
 ```
 
-- [ ] **Step 2: Run the full quality gate**
+- [x] **Step 2: Run the full quality gate**
 
 Run:
 
@@ -507,7 +507,7 @@ git diff --check
 
 Expected: all tests pass, `All checks passed!`, `Success: no issues found in 30 source files`, and no whitespace errors.
 
-- [ ] **Step 3: Validate the OpenSpec change**
+- [x] **Step 3: Validate the OpenSpec change**
 
 Run:
 
@@ -517,14 +517,14 @@ openspec validate --all --strict
 
 Expected: 6 specs plus the `expand-canvas-fill-window` change all pass.
 
-- [ ] **Step 4: Commit the documentation**
+- [x] **Step 4: Commit the documentation**
 
 ```powershell
 git add README.md openspec/changes/expand-canvas-fill-window/tasks.md
 git commit -m "docs: describe expandable canvas layout"
 ```
 
-- [ ] **Step 5: Rebuild the executable and run the startup smoke**
+- [x] **Step 5: Rebuild the executable and run the startup smoke**
 
 Run:
 
@@ -551,7 +551,7 @@ Remove-Item -LiteralPath "mobian.spec" -ErrorAction SilentlyContinue
 
 Expected: `smoke_exit=0`, a `dist\mobian\mobian.exe` size, and no leftover `mobian.spec`.
 
-- [ ] **Step 6: Report the result**
+- [x] **Step 6: Report the result**
 
 Report the test counts, gate results, exe size, and smoke exit code. State explicitly that the manual tablet handwriting flow was not exercised.
 

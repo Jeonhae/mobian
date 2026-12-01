@@ -24,7 +24,7 @@
 - [x] 4.1 运行 `uv run pytest -q`，确认全量测试通过
 - [x] 4.2 运行 `uv run ruff check .`、`uv run mypy src`、`git diff --check`，确认全部通过
 - [x] 4.3 运行 `openspec validate --all --strict`，确认全部规格与 change 通过
-- [ ] 4.4 运行 `scripts/build.ps1` 重建 exe，并用临时 `APPDATA` + `MOBIAN_SMOKE_TEST=1` 做启动 smoke，记录退出码与产物大小；删除生成的 `mobian.spec`
+- [x] 4.4 运行 `scripts/build.ps1` 重建 exe，并用临时 `APPDATA` + `MOBIAN_SMOKE_TEST=1` 做启动 smoke，记录退出码与产物大小；删除生成的 `mobian.spec`
 
 ## Workflow follow-up
 
