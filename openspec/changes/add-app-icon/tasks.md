@@ -9,8 +9,8 @@
 
 ## 2. 运行时图标
 
-- [ ] 2.1 新增 `tests/ui/test_app_icon.py`：断言 `load_app_icon()` 非空、`availableSizes()` 包含 16/32/48/256、每个尺寸文件存在且可解码；运行 `uv run --no-sync pytest tests/ui/test_app_icon.py -q`，确认测试先失败
-- [ ] 2.2 实现 `src/mobian/ui/icons.py` 的 `load_app_icon()`：按 16/20/24/32/40/48/64/128/256 逐个 `addFile` 并指定 `QSize`，缺失尺寸跳过；运行同一测试通过
+- [x] 2.1 新增 `tests/ui/test_app_icon.py`：断言 `load_app_icon()` 非空、`availableSizes()` 包含 16/32/48/256、每个尺寸文件存在且可解码；运行 `uv run --no-sync pytest tests/ui/test_app_icon.py -q`，确认测试先失败
+- [x] 2.2 实现 `src/mobian/ui/icons.py` 的 `load_app_icon()`：按 16/20/24/32/40/48/64/128/256 逐个 `addFile` 并指定 `QSize`，缺失尺寸跳过；运行同一测试通过
 - [ ] 2.3 在 `src/mobian/app.py` 增加 Windows AppUserModelID 设置（`ctypes` 调用 `SetCurrentProcessExplicitAppUserModelID("mobian")`，非 Windows 或失败时静默忽略），并在创建 `MainWindow` 前设置 `QApplication` 与窗口图标；增加“调用不抛异常”的测试并运行通过
 - [ ] 2.4 从非仓库目录以 `MOBIAN_SMOKE_TEST=1` 启动 `python -m mobian`，确认进程退出 0 且没有因找不到 assets 而报错
 
