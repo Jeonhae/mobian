@@ -1,5 +1,7 @@
+import ctypes
 import logging
 import os
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -16,6 +18,7 @@ from mobian.infra.word_dictionary import WordDictionary
 from mobian.services.lookup_service import DICTIONARY_UNAVAILABLE_WARNING, LookupService
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import SettingsService
+from mobian.ui.icons import load_app_icon
 from mobian.ui.main_window import MainWindow
 
 CHINESE_DICTIONARY_RESOURCE = "data/chinese_dictionary.json.gz"
@@ -31,6 +34,15 @@ def config_dir() -> Path:
     if appdata:
         return Path(appdata) / "mobian"
     return Path.home() / ".config" / "mobian"
+
+
+def set_app_user_model_id(app_id: str = "mobian") -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except Exception:
+        pass
 
 
 def _documents_dir() -> Path:
@@ -56,6 +68,9 @@ def _load_dictionary(dictionary: UnihanDictionary) -> UnihanDictionary | None:
 def main(argv: Sequence[str] | None = None) -> int:
     qt_app = QApplication(list(argv) if argv is not None else [])
     qt_app.setApplicationName("mobian")
+    set_app_user_model_id()
+    app_icon = load_app_icon()
+    qt_app.setWindowIcon(app_icon)
     try:
         log_timing("app_start", 0, log=str(configure_timing_log()))
     except Exception:
@@ -107,6 +122,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         dictionary=dictionary,
         word_dictionary=word_dictionary,
     )
+    window.setWindowIcon(app_icon)
     warnings: list[str] = []
     if local_recognizer is None:
         warnings.append(

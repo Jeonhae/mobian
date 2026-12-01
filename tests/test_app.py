@@ -23,6 +23,9 @@ def _install_fakes(
         def setApplicationName(self, name):
             pass
 
+        def setWindowIcon(self, icon):
+            captured["app_icon"] = icon
+
         def processEvents(self):
             pass
 
@@ -103,6 +106,9 @@ def _install_fakes(
         def show(self):
             pass
 
+        def setWindowIcon(self, icon):
+            captured["window_icon"] = icon
+
         def statusBar(self):
             return self
 
@@ -124,6 +130,8 @@ def _install_fakes(
     monkeypatch.setattr(app, "default_notebook_path", lambda: Path("C:/nb.tsv"))
     monkeypatch.setattr(app, "configure_timing_log", lambda: "log")
     monkeypatch.setattr(app, "log_timing", lambda *a, **k: None)
+    monkeypatch.setattr(app, "load_app_icon", lambda: object())
+    monkeypatch.setattr(app, "set_app_user_model_id", lambda: None)
     if config_path is not None:
         monkeypatch.setattr(app, "config_dir", lambda: config_path.parent)
     if smoke:
@@ -389,3 +397,16 @@ def test_config_dir_uses_appdata(monkeypatch, tmp_path):
 def test_default_notebook_path_is_under_documents(monkeypatch, tmp_path):
     monkeypatch.setattr(app, "_documents_dir", lambda: tmp_path)
     assert app.default_notebook_path() == tmp_path / "mobian" / "生词本.tsv"
+
+
+def test_main_sets_application_and_window_icon(monkeypatch):
+    captured = {}
+    _install_fakes(monkeypatch, captured)
+
+    assert app.main([]) == 0
+    assert captured["app_icon"] is not None
+    assert captured["app_icon"] is captured["window_icon"]
+
+
+def test_set_app_user_model_id_is_safe():
+    app.set_app_user_model_id()
