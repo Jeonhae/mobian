@@ -1,3 +1,5 @@
+import math
+
 from PySide6.QtCore import QEvent, QPointF, Qt, Signal
 from PySide6.QtGui import QMouseEvent, QPainter, QPaintEvent, QPen, QTabletEvent
 from PySide6.QtWidgets import QWidget
@@ -53,7 +55,20 @@ class Canvas(QWidget):
     def render_png(self) -> bytes:
         if not self._strokes:
             return b""
-        return render_strokes(self._strokes, (self.width(), self.height()))
+        xs = [point[0] for stroke in self._strokes for point in stroke]
+        ys = [point[1] for stroke in self._strokes for point in stroke]
+        if not xs:
+            return b""
+        left = math.floor(min(xs))
+        top = math.floor(min(ys))
+        right = math.ceil(max(xs))
+        bottom = math.ceil(max(ys))
+        size = (max(1, right - left), max(1, bottom - top))
+        return render_strokes(
+            self._strokes,
+            size,
+            origin=(float(left), float(top)),
+        )
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)

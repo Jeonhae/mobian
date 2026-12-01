@@ -1,3 +1,6 @@
+import io
+
+from PIL import Image, ImageOps
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 
 from mobian.ui.canvas import Canvas
@@ -79,10 +82,6 @@ def test_tablet_hover_does_not_draw_and_press_records_stroke(qtbot):
 
 
 def test_render_png_is_decodable(qtbot):
-    import io
-
-    from PIL import Image
-
     canvas = Canvas()
     qtbot.addWidget(canvas)
     canvas.resize(100, 100)
@@ -91,3 +90,60 @@ def test_render_png_is_decodable(qtbot):
     canvas.end_stroke()
     png = canvas.render_png()
     assert Image.open(io.BytesIO(png)).format == "PNG"
+
+
+def _png_size(png: bytes) -> tuple[int, int]:
+    return Image.open(io.BytesIO(png)).size
+
+
+def _ink_bbox(png: bytes):
+    image = Image.open(io.BytesIO(png)).convert("L")
+    return ImageOps.invert(image).getbbox()
+
+
+def test_render_png_empty_canvas_returns_empty(qtbot):
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+
+    assert canvas.render_png() == b""
+
+
+def test_render_png_uses_ink_bbox_size(qtbot):
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    canvas.resize(400, 400)
+    canvas.begin_stroke(50, 60, 1.0)
+    canvas.extend_stroke(150, 160, 1.0)
+    canvas.end_stroke()
+
+    png = canvas.render_png()
+
+    assert _png_size(png) == (100 * 2 + 2 * 24, 100 * 2 + 2 * 24)
+
+
+def test_render_png_single_point_uses_minimum_size(qtbot):
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    canvas.begin_stroke(10, 20, 1.0)
+    canvas.end_stroke()
+
+    png = canvas.render_png()
+
+    assert _png_size(png) == (1 * 2 + 2 * 24, 1 * 2 + 2 * 24)
+    assert _ink_bbox(png) is not None
+
+
+def test_render_png_keeps_full_ink_after_canvas_shrinks(qtbot):
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    canvas.resize(400, 400)
+    canvas.begin_stroke(50, 60, 1.0)
+    canvas.extend_stroke(150, 380, 1.0)
+    canvas.end_stroke()
+    before = canvas.render_png()
+
+    canvas.resize(200, 200)
+    after = canvas.render_png()
+
+    assert _png_size(after) == _png_size(before) == (100 * 2 + 2 * 24, 320 * 2 + 2 * 24)
+    assert _ink_bbox(after) is not None

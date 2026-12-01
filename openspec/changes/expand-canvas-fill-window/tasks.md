@@ -8,9 +8,9 @@
 
 ## 2. 画布按笔迹包围盒渲染
 
-- [ ] 2.1 在 `tests/ui/test_canvas.py` 先写：空画布返回 `b""`；单点与极小笔迹仍可解码；缩小画布后 `render_png()` 的输出尺寸符合“包围盒 × 2 + padding”，且包围盒内的笔迹未被裁掉。运行 `uv run pytest tests/ui/test_canvas.py -q`，确认新测试先失败
-- [ ] 2.2 在 `Canvas.render_png()` 计算全部笔迹点的包围盒（向下取整、向上取整，零宽高取 1），调用 `render_strokes(..., origin=(min_x, min_y))`，运行 `tests/ui/test_canvas.py` 通过
-- [ ] 2.3 运行 `uv run ruff check src/mobian/ui/canvas.py tests/ui/test_canvas.py` 与 `uv run mypy src`，确认无告警
+- [x] 2.1 在 `tests/ui/test_canvas.py` 先写：空画布返回 `b""`；单点与极小笔迹仍可解码；缩小画布后 `render_png()` 的输出尺寸符合“包围盒 × 2 + padding”，且包围盒内的笔迹未被裁掉。运行 `uv run pytest tests/ui/test_canvas.py -q`，确认新测试先失败
+- [x] 2.2 在 `Canvas.render_png()` 计算全部笔迹点的包围盒（向下取整、向上取整，零宽高取 1），调用 `render_strokes(..., origin=(min_x, min_y))`，运行 `tests/ui/test_canvas.py` 通过
+- [x] 2.3 运行 `uv run ruff check src/mobian/ui/canvas.py tests/ui/test_canvas.py` 与 `uv run mypy src`，确认无告警
 
 ## 3. 画布填满窗口剩余高度
 
