@@ -16,9 +16,9 @@
 
 ## 3. 构建与打包
 
-- [ ] 3.1 更新 `scripts/build.ps1`：增加 `--icon src/mobian/assets/mobian.ico` 和 `--add-data "src/mobian/assets;mobian/assets"`；运行构建，确认 `dist/mobian/_internal/mobian/assets/` 下包含全部 PNG 与 ICO
-- [ ] 3.2 用 `System.Drawing.Icon.ExtractAssociatedIcon` 提取 `dist/mobian/mobian.exe` 的图标并保存为 PNG，确认不是 PyInstaller 默认图标；同时确认 exe 文件存在且大小合理
-- [ ] 3.3 用临时 `APPDATA` 和 `MOBIAN_SMOKE_TEST=1` 运行打包后的 exe，确认退出码 0，并删除生成的 `mobian.spec`
+- [x] 3.1 更新 `scripts/build.ps1`：增加 `--icon src/mobian/assets/mobian.ico` 和 `--add-data "src/mobian/assets;mobian/assets"`；运行构建，确认 `dist/mobian/_internal/mobian/assets/` 下包含全部 PNG 与 ICO
+- [x] 3.2 用 `System.Drawing.Icon.ExtractAssociatedIcon` 提取 `dist/mobian/mobian.exe` 的图标并保存为 PNG，确认不是 PyInstaller 默认图标；同时确认 exe 文件存在且大小合理
+- [x] 3.3 用临时 `APPDATA` 和 `MOBIAN_SMOKE_TEST=1` 运行打包后的 exe，确认退出码 0，并删除生成的 `mobian.spec`
 
 ## 4. 集成验证
 
