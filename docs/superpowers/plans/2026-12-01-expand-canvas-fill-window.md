@@ -407,7 +407,7 @@ Preserve the existing `warning="很长的提示" * 200` argument byte-for-byte; 
 Run:
 
 ```powershell
-uv run pytest tests/ui/test_main_window.py -q
+uv run --no-sync pytest tests/ui/test_main_window.py tests/integration/test_candidate_panel_lifecycle.py -q
 ```
 
 Expected: FAIL on `test_canvas_has_minimum_height_and_expands` (`maximumHeight() > 400` is false, policy is `Fixed`), `test_canvas_grows_with_window_and_never_below_minimum` (height stays 400), and `test_left_layout_has_no_trailing_stretch` (a spacer exists). The rewritten `tests/integration/test_candidate_panel_lifecycle.py::test_canvas_compresses_while_candidates_expand` also fails pre-change: it asserts `maximumHeight() > 400`, which the fixed canvas violates.
@@ -491,7 +491,7 @@ git commit -m "feat: let canvas fill remaining window height"
 Replace line 15 of `README.md` with:
 
 ```markdown
-候选面板始终可见：启动和清空后显示“写一个字或词，显示本地候选”，查询时显示“识别中…”，识别失败时显示失败占位。整个候选面板（含标题）高度随内容自适应，最高 260px，超出后在面板内滚动。画布最小高度 400px，窗口增高时画布填满剩余空间；候选面板展开可占用画布高度，但画布不低于 400px。窗口最小高度 760px，默认窗口 900×800。重新查询会清空旧候选并取消未完成的识别。
+候选面板始终可见：启动和清空后显示“写一个字或词，显示本地候选”，查询时显示“识别中…”，识别失败时显示失败占位。整个候选面板（含标题）高度随内容自适应，最高 260px，超出后在面板内滚动。画布最小高度 400px，窗口增高时画布填满剩余空间；候选面板展开可占用画布高度，但画布不低于 400px。窗口最小高度 760px，默认窗口 900×800。窗口缩小时画布外的旧笔迹不可见，但查询仍使用完整笔迹。重新查询会清空旧候选并取消未完成的识别。
 ```
 
 - [x] **Step 2: Run the full quality gate**
