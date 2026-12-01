@@ -1,5 +1,7 @@
+import io
 import threading
 
+from PIL import Image
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import (
     QApplication,
@@ -343,6 +345,34 @@ def test_left_layout_has_no_trailing_stretch(qtbot):
         left_layout.itemAt(i).spacerItem() is None
         for i in range(left_layout.count())
     )
+
+
+def test_query_after_shrink_uses_full_ink(qtbot):
+    service = FakeTextService(texts=["四"])
+    window = make_window(qtbot, service)
+    canvas = window.canvas
+
+    canvas.begin_stroke(10, 10, 1.0)
+    canvas.extend_stroke(30, 620, 1.0)
+    canvas.end_stroke()
+    original_strokes = [list(stroke) for stroke in canvas.strokes]
+    assert canvas.height() > 620
+
+    window.resize(900, 760)
+    QApplication.processEvents()
+    assert canvas.height() < 620
+
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.text_group is not None, timeout=2000
+    )
+
+    assert service.text_strokes == original_strokes
+    assert window._query_png is not None
+    image = Image.open(io.BytesIO(window._query_png))
+    assert image.size == (20 * 2 + 2 * 24, 610 * 2 + 2 * 24)
+    assert canvas.height() >= 400
+    wait_idle(qtbot, window)
 
 
 def test_clear_cancels_active_recognition_and_group_workers(qtbot):

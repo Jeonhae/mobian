@@ -207,6 +207,11 @@ def test_canvas_compresses_while_candidates_expand(qtbot, tmp_path: Path):
     assert window.canvas.height() < before
     assert window.canvas.height() >= 400
 
+    window.resize(900, 760)
+    QApplication.processEvents()
+    assert window.canvas.height() >= 400
+    assert window.candidate_panel.height() <= MAX_HEIGHT
+
 
 def test_candidate_panel_height_caps_at_260(qtbot, tmp_path: Path):
     window = _make_window(qtbot, IdleLookupService(), tmp_path)

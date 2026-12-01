@@ -152,3 +152,15 @@ def test_render_png_keeps_full_ink_after_canvas_shrinks(qtbot):
     assert right - left >= 100 * 2
     assert bottom - top >= 320 * 2
     assert before == after
+
+
+def test_render_png_uses_floor_ceil_for_fractional_ink(qtbot):
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    canvas.begin_stroke(-10.5, 10.25, 1.0)
+    canvas.extend_stroke(20.75, 30.5, 1.0)
+    canvas.end_stroke()
+
+    png = canvas.render_png()
+
+    assert _png_size(png) == (32 * 2 + 2 * 24, 21 * 2 + 2 * 24)
