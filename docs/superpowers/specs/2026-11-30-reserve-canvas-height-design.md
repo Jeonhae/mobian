@@ -4,6 +4,8 @@
 
 **Status:** Approved for planning
 
+**Superseded by:** `2026-12-01-expand-canvas-fill-window-design.md`
+
 ## Context
 
 候选面板位于画布下方，会随内容扩展到约 300 px。画布没有固定高度，左侧 `QVBoxLayout` 会在候选面板展开时压缩画布。
