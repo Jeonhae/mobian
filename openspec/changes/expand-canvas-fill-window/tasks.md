@@ -14,7 +14,7 @@
 
 ## 3. 画布填满窗口剩余高度
 
-- [x] 3.1 更新 `tests/ui/test_main_window.py`：删除/改写固定 400 断言，覆盖画布最小 400、窗口增高时画布增高、窗口缩到最小时画布不低于 400、候选面板展开时画布被压缩但不低于 400、左侧布局末尾不再有 stretch。运行 `uv run pytest tests/ui/test_main_window.py -q`，确认测试先失败
+- [x] 3.1 更新 `tests/ui/test_main_window.py` 与 `tests/integration/test_candidate_panel_lifecycle.py`（固定高度契约改为压缩但不低于 400）：删除/改写固定 400 断言，覆盖画布最小 400、窗口增高时画布增高、窗口缩到最小时画布不低于 400、候选面板展开时画布被压缩但不低于 400、左侧布局末尾不再有 stretch。运行 `uv run pytest tests/ui/test_main_window.py -q`，确认测试先失败
 - [x] 3.2 修改 `src/mobian/ui/main_window.py`：`setFixedHeight(400)` 改为 `setMinimumHeight(400)`，垂直策略改为 `Expanding`，删除 `left_layout.addStretch(1)`，运行 `tests/ui/test_main_window.py` 通过
 - [ ] 3.3 更新 `README.md` 的布局说明：画布最小 400、窗口增高时画布增高、缩窗后显示可能裁剪但查询使用完整笔迹
 - [x] 3.4 运行 `uv run ruff check src/mobian/ui/main_window.py tests/ui/test_main_window.py` 与 `uv run mypy src`，确认无告警

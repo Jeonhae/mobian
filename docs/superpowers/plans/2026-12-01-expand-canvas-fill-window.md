@@ -26,6 +26,7 @@ Modify:
 - `tests/infra/test_image_renderer.py` — origin translation test.
 - `tests/ui/test_canvas.py` — bbox size, single point, shrink, empty tests.
 - `tests/ui/test_main_window.py` — replace three fixed-height tests with layout invariants.
+- `tests/integration/test_candidate_panel_lifecycle.py` — replace the fixed-canvas lifecycle assertion with the new compress-but-not-below-400 contract.
 - `README.md` — replace the fixed-height description.
 - `openspec/changes/expand-canvas-fill-window/tasks.md` — tick completed items.
 
@@ -289,8 +290,9 @@ git commit -m "feat: render query PNG from ink bounds"
 **Files:**
 - Modify: `src/mobian/ui/main_window.py`
 - Modify: `tests/ui/test_main_window.py`
+- Modify: `tests/integration/test_candidate_panel_lifecycle.py`
 
-- [ ] **Step 1: Write the failing layout tests**
+- [x] **Step 1: Write the failing layout tests**
 
 In `tests/ui/test_main_window.py`, update the QtWidgets import:
 
@@ -313,6 +315,10 @@ def test_canvas_has_minimum_height_and_expands(qtbot):
     assert window.canvas.maximumHeight() > 400
     assert (
         window.canvas.sizePolicy().verticalPolicy()
+        == QSizePolicy.Policy.Expanding
+    )
+    assert (
+        window.canvas.sizePolicy().horizontalPolicy()
         == QSizePolicy.Policy.Expanding
     )
     assert window.canvas.height() >= 400
@@ -351,8 +357,13 @@ def test_expanding_text_candidates_may_compress_canvas_but_keep_minimum(qtbot):
     panel = window.candidate_panel
     assert panel.text_group is not None
     assert panel.height() <= MAX_HEIGHT
-    assert window.canvas.height() <= before
+    assert window.canvas.height() < before
     assert window.canvas.height() >= 400
+
+    window.resize(900, 760)
+    QApplication.processEvents()
+    assert window.canvas.height() >= 400
+    assert panel.height() <= MAX_HEIGHT
 
 
 def test_left_layout_has_no_trailing_stretch(qtbot):
@@ -371,7 +382,27 @@ def test_left_layout_has_no_trailing_stretch(qtbot):
     )
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+Then in `tests/integration/test_candidate_panel_lifecycle.py`, replace the whole `test_canvas_stays_fixed_while_candidates_expand` function with:
+
+```python
+def test_canvas_compresses_while_candidates_expand(qtbot, tmp_path: Path):
+    window = _make_window(qtbot, IdleLookupService(), tmp_path)
+    assert window.canvas.minimumHeight() == 400
+    assert window.canvas.maximumHeight() > 400
+    assert window.minimumHeight() == 760
+
+    before = window.canvas.height()
+    window.candidate_panel.set_text_candidates([], warning="很长的提示" * 200)
+    QApplication.processEvents()
+
+    assert window.candidate_panel.sizeHint().height() == MAX_HEIGHT
+    assert window.canvas.height() < before
+    assert window.canvas.height() >= 400
+```
+
+Preserve the existing `warning="很长的提示" * 200` argument byte-for-byte; the file is UTF-8 and the console may mangle the Chinese string.
+
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run:
 
@@ -381,7 +412,7 @@ uv run pytest tests/ui/test_main_window.py -q
 
 Expected: FAIL on `test_canvas_has_minimum_height_and_expands` (`maximumHeight() > 400` is false, policy is `Fixed`), `test_canvas_grows_with_window_and_never_below_minimum` (height stays 400), and `test_left_layout_has_no_trailing_stretch` (a spacer exists).
 
-- [ ] **Step 3: Implement the layout change**
+- [x] **Step 3: Implement the layout change**
 
 In `src/mobian/ui/main_window.py`, replace lines 94-99:
 
@@ -420,7 +451,7 @@ becomes:
 
 Leave `setMinimumHeight(760)` and `resize(900, 800)` unchanged.
 
-- [ ] **Step 4: Run the window tests to verify they pass**
+- [x] **Step 4: Run the window tests to verify they pass**
 
 Run:
 
@@ -430,17 +461,17 @@ uv run pytest tests/ui/test_main_window.py -q
 
 Expected: all tests pass.
 
-- [ ] **Step 5: Run the full UI suite**
+- [x] **Step 5: Run the full UI suite**
 
 Run:
 
 ```powershell
-uv run pytest tests/ui -q
+uv run --no-sync pytest tests/ui tests/integration -q
 ```
 
 Expected: all tests pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add src/mobian/ui/main_window.py tests/ui/test_main_window.py openspec/changes/expand-canvas-fill-window/tasks.md

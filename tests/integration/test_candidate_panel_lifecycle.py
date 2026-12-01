@@ -193,11 +193,10 @@ def test_candidate_panel_content_height_caps_and_scrolls(qtbot, tmp_path: Path):
     assert scroll_bar.maximum() > 0
 
 
-def test_canvas_stays_fixed_while_candidates_expand(qtbot, tmp_path: Path):
+def test_canvas_compresses_while_candidates_expand(qtbot, tmp_path: Path):
     window = _make_window(qtbot, IdleLookupService(), tmp_path)
-    assert window.canvas.height() == 400
     assert window.canvas.minimumHeight() == 400
-    assert window.canvas.maximumHeight() == 400
+    assert window.canvas.maximumHeight() > 400
     assert window.minimumHeight() == 760
 
     before = window.canvas.height()
@@ -205,9 +204,8 @@ def test_canvas_stays_fixed_while_candidates_expand(qtbot, tmp_path: Path):
     QApplication.processEvents()
 
     assert window.candidate_panel.sizeHint().height() == MAX_HEIGHT
-    assert window.canvas.height() == before == 400
-    assert window.canvas.minimumHeight() == 400
-    assert window.canvas.maximumHeight() == 400
+    assert window.canvas.height() < before
+    assert window.canvas.height() >= 400
 
 
 def test_candidate_panel_height_caps_at_260(qtbot, tmp_path: Path):

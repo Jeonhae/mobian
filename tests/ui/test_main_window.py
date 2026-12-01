@@ -272,6 +272,10 @@ def test_canvas_has_minimum_height_and_expands(qtbot):
         window.canvas.sizePolicy().verticalPolicy()
         == QSizePolicy.Policy.Expanding
     )
+    assert (
+        window.canvas.sizePolicy().horizontalPolicy()
+        == QSizePolicy.Policy.Expanding
+    )
     assert window.canvas.height() >= 400
 
 
@@ -316,8 +320,13 @@ def test_expanding_text_candidates_may_compress_canvas_but_keep_minimum(qtbot):
     panel = window.candidate_panel
     assert panel.text_group is not None
     assert panel.height() <= MAX_HEIGHT
-    assert window.canvas.height() <= before
+    assert window.canvas.height() < before
     assert window.canvas.height() >= 400
+
+    window.resize(900, 760)
+    QApplication.processEvents()
+    assert window.canvas.height() >= 400
+    assert panel.height() <= MAX_HEIGHT
 
 
 def test_left_layout_has_no_trailing_stretch(qtbot):
