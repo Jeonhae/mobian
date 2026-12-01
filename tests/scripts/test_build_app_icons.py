@@ -2,7 +2,7 @@ import struct
 from pathlib import Path
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 from scripts.build_app_icons import (
     LARGE_SIZES,
@@ -163,3 +163,30 @@ def test_build_icon_set_writes_master_sizes_ico_and_preview(tmp_path):
 
     with Image.open(preview) as image:
         assert image.format == "PNG"
+
+
+def test_small_and_large_sizes_use_expected_artwork(tmp_path):
+    source = make_source(tmp_path)
+    output = tmp_path / "assets"
+    preview = tmp_path / "preview.png"
+
+    build_icon_set(source, output, preview)
+
+    with Image.open(source) as opened:
+        expected_master = square_crop(opened.convert("RGBA")).resize(
+            (512, 512), Image.Resampling.LANCZOS
+        )
+    with Image.open(output / "icon-master.png") as master:
+        assert ImageChops.difference(master, expected_master).getbbox() is None
+        master_image = master.copy()
+
+    simplified = simplified_icon()
+    for size in SIMPLIFIED_SIZES:
+        expected = simplified.resize((size, size), Image.Resampling.LANCZOS)
+        with Image.open(output / f"icon-{size}.png") as actual:
+            assert ImageChops.difference(actual, expected).getbbox() is None
+
+    for size in LARGE_SIZES:
+        expected = master_image.resize((size, size), Image.Resampling.LANCZOS)
+        with Image.open(output / f"icon-{size}.png") as actual:
+            assert ImageChops.difference(actual, expected).getbbox() is None

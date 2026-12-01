@@ -803,6 +803,15 @@ git commit -m "build: embed app icon"
 
 Tick OpenSpec tasks `3.1`–`3.3` before committing.
 
+### Review hardening (Task 4)
+
+The committed `scripts/build.ps1` is authoritative; this subsection records the build hardening that followed the original Task 4 steps.
+
+- The script `Push-Location`s to the repository root and runs `uv sync --frozen --extra dev`, checking `$LASTEXITCODE` after both native commands.
+- It creates `build/` and passes `--specpath build`.
+- It resolves `--icon` and `--add-data` to absolute paths because PyInstaller resolves relative sources against the spec directory, not the working directory.
+- The generated spec is `build/mobian.spec`, covered by the existing `build/` and `*.spec` ignores; no root `mobian.spec` is produced.
+
 ---
 
 ## Task 5: Full Verification and Manual Taskbar Check
@@ -838,7 +847,8 @@ Launch `dist/mobian/mobian.exe` and check:
 - taskbar button shows the icon;
 - pin from the running application's taskbar button, launch, and confirm the icon and grouping (do not pin `mobian.exe` from Explorer; that shortcut has no `System.AppUserModel.ID` and may create a second taskbar button);
 - Alt+Tab shows the icon;
-- at 200% scaling the taskbar icon is not a blurred 16 px image.
+- at 200% scaling the taskbar icon is not a blurred 16 px image;
+- launch from source with `python -m mobian` and check taskbar grouping (the packaged exe remains the primary acceptance target).
 
 If Windows shows a stale icon, unpin/repin or restart Explorer and recheck.
 

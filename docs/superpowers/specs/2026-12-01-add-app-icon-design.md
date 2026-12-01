@@ -103,7 +103,8 @@ src/mobian/assets/
 
 ### 7. 构建
 
-- PyInstaller 使用 `--icon src/mobian/assets/mobian.ico` 设置 exe 图标。
+- `scripts/build.ps1` 把 `--icon` 和 `--add-data` 解析为绝对路径，并传 `--specpath build`；PyInstaller 按 spec 目录解析相对源路径，绝对路径避免找不到资产。
+- PyInstaller 使用 `--icon <绝对路径>/mobian.ico` 设置 exe 图标。
 - `--add-data` 把 assets 放入打包目录；保留 `--collect-data mobian` 以收集字库。
 - 构建后检查 `dist/mobian/_internal/mobian/assets/` 和 exe 图标。
 
@@ -124,7 +125,7 @@ src/mobian/assets/
 - **AIGC 元数据** → 派生 PNG/ICO 重新编码，不保留原 AIGC chunk；不提交 1024 原图。
 - **资源未进包** → `--add-data` 显式加入，并在非仓库目录和打包环境各验证一次。
 - **Qt 对 ICO 多帧支持差异** → 运行时用显式 PNG 尺寸，ICO 只用于 exe 文件图标。
-- **打包体积** → 现有构建使用 `--collect-all PySide6`（WebEngine、PDF、QML、翻译），onedir 约 742 MB；图标资产只增加约 0.85 MB，体积主要由此前的 Qt 收集策略决定，精简属于独立变更。
+- **打包体积** → 现有构建使用 `--collect-all PySide6`（WebEngine、PDF、QML、翻译），onedir 约 742 MB；图标资产只增加约 0.66 MB（打包资产 674,404 字节），体积主要由此前的 Qt 收集策略决定，精简属于独立变更。
 
 ## Migration Plan
 
