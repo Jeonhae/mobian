@@ -5,7 +5,7 @@
 - 当前 `scripts/build.ps1` 使用 `--collect-all PySide6`，把整个 PySide6 包（646.7 MB）收进 onedir；应用只 import `QtCore`、`QtGui`、`QtWidgets`。
 - 742 MB 的主要组成：WebEngineCore 194 MB、WebEngine resources 101 MB、其他 Qt 模块/插件/QML/翻译/metatypes 约 282 MB、numpy 41 MB、PIL 12 MB、词语库 13 MB。
 - 临时对照构建（去掉 `--collect-all PySide6`、`--exclude-module numpy`、保留 winrt/data/icon）得到 143.4 MB，smoke exit 0；关键插件（qwindows、qmodernwindowsstyle、qico、qsvgicon）和 assets/data 完整。
-- 源码、测试、脚本均无 numpy 引用；numpy 是由 `PIL.Image` 函数内部的可选 `import numpy` 被 PyInstaller 静态分析带入。
+- 源码和测试无业务引用；构建脚本仅保留排除参数；numpy 是由 `PIL.Image` 函数内部的可选 `import numpy` 被 PyInstaller 静态分析带入。
 - 应用通过函数内动态 import 使用 `winrt.windows.ui.input.inking` 等模块，因此保留 `--collect-all winrt`（仅 1.1 MB）。
 
 ## Goals / Non-Goals

@@ -71,7 +71,7 @@ Expected: both exit 0; `uv.lock` no longer contains numpy. If `uv lock --offline
 rg -n "numpy" pyproject.toml uv.lock src tests scripts
 ```
 
-Expected: no matches.
+Expected: no matches in `pyproject.toml`, `uv.lock`, `src`, or `tests`; the only match in `scripts` is the intentional `--exclude-module numpy` in `build.ps1`.
 
 - [ ] **Step 4: Run the full test suite without numpy**
 

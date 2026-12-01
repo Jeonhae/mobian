@@ -9,10 +9,10 @@
 ## What Changes
 
 - 从 `scripts/build.ps1` 移除 `--collect-all PySide6`，改由 PyInstaller 的 PySide6 hooks 只收集实际导入的 Qt 模块、平台/样式/图片插件。
-- 增加 `--exclude-module numpy`，并从 `pyproject.toml`/`uv.lock` 移除 numpy（源码、测试、脚本均无 numpy 引用）。
+- 增加 `--exclude-module numpy`，并从 `pyproject.toml`/`uv.lock` 移除 numpy（源码和测试无业务引用；构建脚本仅保留排除参数）。
 - 保留 `--collect-all winrt`（仅约 1.1 MB，动态导入需要）、`--collect-data mobian`、图标与 assets 参数、onedir/windowed 形态。
 - 构建后验证：产物约 143 MB、无 numpy/WebEngine、assets/data 完整、exe 图标正确、smoke 退出 0，并手动检查手写查询、候选、词语卡、收藏和 PNG 渲染。
-- README 构建段落补充新的体积预期和验证命令。
+- README 构建段落说明新的体积预期、仍保留的 Qt 模块和第二层裁剪范围。
 - 本次不处理 `opengl32sw`、虚拟键盘/QtQuick、QtPdf、translations、PIL AVIF 等第二层裁剪；这些留作后续独立优化。
 
 ## Capabilities

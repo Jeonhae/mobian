@@ -13,6 +13,7 @@ try {
     # relative paths against --specpath (build/), not the working directory.
     $icon = (Resolve-Path "src/mobian/assets/mobian.ico").Path
     $assets = (Resolve-Path "src/mobian/assets").Path
+    # Defense-in-depth: PIL optionally imports numpy; keep it out even if present in a dev env.
     uv run pyinstaller --noconfirm --clean --onedir --windowed --name mobian `
         --icon "$icon" `
         --add-data "$assets;mobian/assets" `

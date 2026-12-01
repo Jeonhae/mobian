@@ -7,7 +7,7 @@
 
 ## 2. 功能与文档
 
-- [x] 2.1 启动 `dist/mobian/mobian.exe`，手动检查：手写单字/词语查询、候选、词语卡、逐字查看、收藏、PNG 渲染、标题栏/任务栏图标；记录结果（打包 exe 为主要验收对象）
+- [x] 2.1 启动 `dist/mobian/mobian.exe`，手动检查：手写单字/词语查询、候选、词语卡、逐字查看、收藏、PNG 渲染、标题栏/任务栏图标；重启应用后收藏仍在（持久化）；记录结果（打包 exe 为主要验收对象）
 - [x] 2.2 更新 `README.md` 的构建段落：说明默认 PySide6 hooks、产物约 143 MB、不含 numpy/WebEngine、仍为 onedir；确认文档与 `scripts/build.ps1` 一致
 
 ## 3. 集成验证
@@ -19,3 +19,7 @@
 - 手动检查通过后提交构建脚本、依赖、lock 和 README，推送到 GitHub `origin` 与 Gitee `gitee`。
 - 归档 `slim-pyside6-bundle`（`skip_specs: true`，无主规格需要同步）。
 - 第二层裁剪（`opengl32sw`、虚拟键盘/QtQuick、QtPdf、translations、PIL AVIF、QtNetwork/OpenSSL）另开独立变更，需自定义 hook 或构建后清理并做完整功能验证。
+
+## Verification
+
+- 2026-12-01: 143.4 MB; no numpy/WebEngine; assets 11; data 6; smoke exit 0; 502 tests passed; OpenSpec 8/8; manual 8/8.

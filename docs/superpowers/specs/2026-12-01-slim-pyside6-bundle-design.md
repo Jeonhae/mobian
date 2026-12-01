@@ -28,7 +28,7 @@
   python/shiboken/winrt    26.3
 ```
 
-另有一个未被业务代码引用的 numpy：`pyproject.toml` 仍声明它，PIL 的可选 `import numpy` 让 PyInstaller 静态分析把它带进了包。
+另有一个未被业务代码引用的 numpy：`pyproject.toml` 仍声明它，PIL 的可选 `import numpy` 让 PyInstaller 静态分析把它带进了包。源码和测试无业务引用，构建脚本仅保留排除参数。
 
 一次临时对照构建（去掉 `--collect-all PySide6`、`--exclude-module numpy`，保留 winrt/data/icon）得到：
 
