@@ -92,9 +92,9 @@ class MainWindow(QMainWindow):
         self.resize(900, 800)
 
         self.canvas = Canvas()
-        self.canvas.setFixedHeight(400)
+        self.canvas.setMinimumHeight(400)
         canvas_policy = self.canvas.sizePolicy()
-        canvas_policy.setVerticalPolicy(QSizePolicy.Policy.Fixed)
+        canvas_policy.setVerticalPolicy(QSizePolicy.Policy.Expanding)
         canvas_policy.setHorizontalPolicy(QSizePolicy.Policy.Expanding)
         self.canvas.setSizePolicy(canvas_policy)
         self.query_button = QPushButton("查询")
@@ -131,7 +131,6 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(self.canvas)
         left_layout.addLayout(button_row)
         left_layout.addWidget(self.candidate_panel)
-        left_layout.addStretch(1)
 
         tabs = QTabWidget()
         tabs.addTab(self.result_panel, "查询结果")

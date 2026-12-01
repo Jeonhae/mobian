@@ -1,7 +1,12 @@
 import threading
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
+from PySide6.QtWidgets import (
+    QApplication,
+    QMessageBox,
+    QPushButton,
+    QSizePolicy,
+)
 
 from mobian.core.errors import (
     LocalDictionaryMiss,
@@ -258,12 +263,16 @@ def test_candidate_panel_visible_idle_at_startup(qtbot):
     assert window.candidate_panel.manual_inputs == []
 
 
-def test_canvas_has_fixed_height(qtbot):
+def test_canvas_has_minimum_height_and_expands(qtbot):
     window = make_window(qtbot)
 
-    assert window.canvas.height() == 400
     assert window.canvas.minimumHeight() == 400
-    assert window.canvas.maximumHeight() == 400
+    assert window.canvas.maximumHeight() > 400
+    assert (
+        window.canvas.sizePolicy().verticalPolicy()
+        == QSizePolicy.Policy.Expanding
+    )
+    assert window.canvas.height() >= 400
 
 
 def test_window_uses_tall_default_with_minimum_height(qtbot):
@@ -274,20 +283,25 @@ def test_window_uses_tall_default_with_minimum_height(qtbot):
     assert window.height() == 800
 
 
-def test_canvas_height_stays_400_after_window_resize(qtbot):
+def test_canvas_grows_with_window_and_never_below_minimum(qtbot):
     window = make_window(qtbot)
-
-    window.resize(1200, 1000)
-    QApplication.processEvents()
-    assert window.canvas.height() == 400
 
     window.resize(900, 760)
     QApplication.processEvents()
-    assert window.canvas.height() == 400
+    small = window.canvas.height()
+
+    window.resize(900, 800)
+    QApplication.processEvents()
+    assert window.canvas.height() > small
+
+    window.resize(900, 760)
+    QApplication.processEvents()
+    assert window.canvas.height() >= 400
 
 
-def test_expanding_text_candidates_keep_canvas_height(qtbot):
+def test_expanding_text_candidates_may_compress_canvas_but_keep_minimum(qtbot):
     window = make_window(qtbot)
+    QApplication.processEvents()
     before = window.canvas.height()
 
     window.candidate_panel.set_text_candidates(
@@ -301,9 +315,25 @@ def test_expanding_text_candidates_keep_canvas_height(qtbot):
 
     panel = window.candidate_panel
     assert panel.text_group is not None
-    assert panel.sizeHint().height() <= MAX_HEIGHT
     assert panel.height() <= MAX_HEIGHT
-    assert window.canvas.height() == before == 400
+    assert window.canvas.height() <= before
+    assert window.canvas.height() >= 400
+
+
+def test_left_layout_has_no_trailing_stretch(qtbot):
+    window = make_window(qtbot)
+    central = window.centralWidget()
+    assert central is not None
+    central_layout = central.layout()
+    assert central_layout is not None
+    left = central_layout.itemAt(0).widget()
+    assert left is not None
+    left_layout = left.layout()
+    assert left_layout is not None
+    assert all(
+        left_layout.itemAt(i).spacerItem() is None
+        for i in range(left_layout.count())
+    )
 
 
 def test_clear_cancels_active_recognition_and_group_workers(qtbot):
