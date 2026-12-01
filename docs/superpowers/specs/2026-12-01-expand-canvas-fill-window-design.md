@@ -63,7 +63,7 @@ Canvas.render_png()
   bbox  = floor(min_x), floor(min_y), ceil(max_x), ceil(max_y)
   size  = max(1, width), max(1, height)
   render_strokes(strokes, size, origin=(left, top))
-        -> output ceil(size * scale) + 2 * padding
+        -> output round(size * scale) + 2 * padding
 ```
 
 ## Decisions
@@ -107,7 +107,8 @@ Canvas.render_png()
 
 ## Risks / Trade-offs
 
-- **显示裁剪** → 已接受；数据与查询完整，重新拉高窗口即可查看。
+- **显示裁剪**：缩窗或候选面板展开后，画布下方的旧笔迹不可见 → 已接受；数据与查询完整，重新拉高窗口即可查看。
+- **极端拖拽产生超大 PNG**：鼠标/笔拖出画布很远时，包围盒可能非常大，渲染会占用较多内存和时间；识别仍使用笔迹，不受影响。后续可加尺寸上限。
 - **`source_png` 尺寸随笔迹变化** → 当前无下游消费者；保留 padding，并在测试中固定包围盒语义。
 - **候选面板展开压缩画布** → 与旧规格“高度不变”相反；新 delta 改为“可让出高度但不低于 400”，由测试锁定。
 - **高 DPI / 多屏切换触发 resize** → 笔迹坐标不变，仅显示可能裁剪。

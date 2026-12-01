@@ -55,17 +55,19 @@ def _ink_bbox(png: bytes):
 
 
 def test_render_strokes_origin_shifts_ink():
-    stroke = [[(10.0, 10.0, 1.0), (40.0, 40.0, 1.0)]]
+    strokes = [
+        [[(10.0, 10.0, 1.0)]],
+        [[(10.0, 10.0, 1.0), (40.0, 40.0, 1.0)]],
+    ]
 
-    default_box = _ink_bbox(render_strokes(stroke, (100, 100)))
-    shifted_box = _ink_bbox(
-        render_strokes(stroke, (50, 50), origin=(10.0, 10.0))
-    )
+    for stroke in strokes:
+        default_box = _ink_bbox(render_strokes(stroke, (100, 100)))
+        shifted_box = _ink_bbox(render_strokes(stroke, (100, 100), origin=(10.0, 10.0)))
 
-    assert default_box is not None
-    assert shifted_box is not None
-    for default, shifted in zip(default_box, shifted_box):
-        assert abs(shifted - (default - 20)) <= 2
+        assert default_box is not None
+        assert shifted_box is not None
+        for default, shifted in zip(default_box, shifted_box, strict=True):
+            assert abs(shifted - (default - 20)) <= 2
 ```
 
 - [x] **Step 2: Run the test to verify it fails**
@@ -218,7 +220,12 @@ def test_render_png_keeps_full_ink_after_canvas_shrinks(qtbot):
     after = canvas.render_png()
 
     assert _png_size(after) == _png_size(before) == (100 * 2 + 2 * 24, 320 * 2 + 2 * 24)
-    assert _ink_bbox(after) is not None
+    after_box = _ink_bbox(after)
+    assert after_box is not None
+    left, top, right, bottom = after_box
+    assert right - left >= 100 * 2
+    assert bottom - top >= 320 * 2
+    assert before == after
 ```
 
 - [x] **Step 2: Run the tests to verify they fail**
@@ -491,7 +498,7 @@ git commit -m "feat: let canvas fill remaining window height"
 Replace line 15 of `README.md` with:
 
 ```markdown
-候选面板始终可见：启动和清空后显示“写一个字或词，显示本地候选”，查询时显示“识别中…”，识别失败时显示失败占位。整个候选面板（含标题）高度随内容自适应，最高 260px，超出后在面板内滚动。画布最小高度 400px，窗口增高时画布填满剩余空间；候选面板展开可占用画布高度，但画布不低于 400px。窗口最小高度 760px，默认窗口 900×800。窗口缩小时画布外的旧笔迹不可见，但查询仍使用完整笔迹。重新查询会清空旧候选并取消未完成的识别。
+候选面板始终可见：启动和清空后显示“写一个字或词，显示本地候选”，查询时显示“识别中…”，识别失败时显示失败占位。整个候选面板（含标题）高度随内容自适应，最高 260px，超出后在面板内滚动。画布最小高度 400px，窗口增高时画布填满剩余空间；候选面板展开可占用画布高度，但画布不低于 400px。窗口最小高度 760px，默认窗口 900×800。窗口缩小或候选面板展开时，画布底部的旧笔迹可能暂时不可见，但查询仍使用完整笔迹。重新查询会清空旧候选并取消未完成的识别。
 ```
 
 - [x] **Step 2: Run the full quality gate**
