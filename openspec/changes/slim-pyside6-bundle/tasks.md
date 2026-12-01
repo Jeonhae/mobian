@@ -2,7 +2,7 @@
 
 ## 1. 依赖与构建参数
 
-- [ ] 1.1 从 `pyproject.toml` 移除 `numpy>=1.26,<2`，运行 `uv lock --offline` 和 `uv sync --offline --extra dev`；确认 `uv.lock` 不再包含 numpy，`rg -n "numpy" src tests scripts` 无业务引用，运行 `uv run --no-sync pytest` 全量通过
+- [x] 1.1 从 `pyproject.toml` 移除 `numpy>=1.26,<2`，运行 `uv lock --offline` 和 `uv sync --offline --extra dev`；确认 `uv.lock` 不再包含 numpy，`rg -n "numpy" src tests scripts` 无业务引用，运行 `uv run --no-sync pytest` 全量通过
 - [ ] 1.2 修改 `scripts/build.ps1`：移除 `--collect-all PySide6`，增加 `--exclude-module numpy`，保留 `--collect-all winrt`、`--collect-data mobian`、图标/assets、`--specpath build` 和退出码检查；运行构建，确认产物约 143 MB、无 `numpy`/`Qt6WebEngineCore.dll`、assets 11 个、data 6 个、关键插件存在、exe 图标正确
 
 ## 2. 功能与文档
