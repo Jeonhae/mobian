@@ -70,7 +70,7 @@ src/mobian/assets/
 - `scripts/build.ps1` 增加：
   - `--icon src/mobian/assets/mobian.ico`
   - `--add-data "src/mobian/assets;mobian/assets"`
-- 运行时通过 `Path(__file__).resolve().parent / "assets"` 定位；源码和 PyInstaller onedir 下路径都成立。
+- 运行时通过 `Path(__file__).resolve().parent.parent / "assets"` 定位（`icons.py` 位于 `mobian/ui/`）；源码和 PyInstaller onedir 下路径都成立。
 - 不把图标放进 `data/`，避免与字库数据混在一起。
 
 ### 5. 运行时加载

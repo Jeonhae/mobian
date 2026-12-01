@@ -12,7 +12,7 @@ def assets_dir() -> Path:
 
 def load_app_icon(directory: Path | None = None) -> QIcon:
     icon = QIcon()
-    root = directory or assets_dir()
+    root = directory if directory is not None else assets_dir()
     for size in ICON_SIZES:
         path = root / f"icon-{size}.png"
         if path.is_file():

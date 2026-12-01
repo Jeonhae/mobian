@@ -530,6 +530,29 @@ git commit -m "feat: load multi-size app icon"
 
 Tick OpenSpec tasks `2.1`–`2.2` and include `openspec/changes/add-app-icon/tasks.md` in the commit.
 
+### Review hardening (Task 2)
+
+The committed test and loader code is authoritative; this subsection records the review changes that strengthened it beyond the original blocks above.
+
+**Test hardening** in `tests/ui/test_app_icon.py`:
+
+- `test_assets_cover_all_sizes` opens each PNG with a context manager and calls
+  `image.load()`, forcing pixel decoding and closing the file handle.
+- `test_load_app_icon_has_expected_sizes` asserts the exact set of `ICON_SIZES`
+  entries instead of a subset, so a loader that registers missing or extra sizes
+  fails.
+- `test_load_app_icon_returns_null_when_no_assets` locks the documented
+  empty-directory contract (`QIcon.isNull()`).
+- `test_assets_dir_points_to_package_assets` locks the path shape: the directory
+  is named `assets` inside the `mobian` package.
+
+**Loader hardening** in `src/mobian/ui/icons.py`:
+
+- `load_app_icon` uses `directory if directory is not None else assets_dir()`,
+  so only an omitted argument falls back to the packaged assets.
+
+Task 2 now has 5 loader tests (3 original + 2 added).
+
 ---
 
 ## Task 3: Apply Icon and AppUserModelID
