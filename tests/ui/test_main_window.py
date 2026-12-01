@@ -351,16 +351,17 @@ def test_query_after_shrink_uses_full_ink(qtbot):
     service = FakeTextService(texts=["四"])
     window = make_window(qtbot, service)
     canvas = window.canvas
+    bottom = canvas.height() - 5
 
     canvas.begin_stroke(10, 10, 1.0)
-    canvas.extend_stroke(30, 620, 1.0)
+    canvas.extend_stroke(30, bottom, 1.0)
     canvas.end_stroke()
     original_strokes = [list(stroke) for stroke in canvas.strokes]
-    assert canvas.height() > 620
+    assert canvas.height() > bottom
 
     window.resize(900, 760)
     QApplication.processEvents()
-    assert canvas.height() < 620
+    assert canvas.height() < bottom
 
     window.query_button.click()
     qtbot.waitUntil(
@@ -370,7 +371,7 @@ def test_query_after_shrink_uses_full_ink(qtbot):
     assert service.text_strokes == original_strokes
     assert window._query_png is not None
     image = Image.open(io.BytesIO(window._query_png))
-    assert image.size == (20 * 2 + 2 * 24, 610 * 2 + 2 * 24)
+    assert image.size == (20 * 2 + 2 * 24, (bottom - 10) * 2 + 2 * 24)
     assert canvas.height() >= 400
     wait_idle(qtbot, window)
 
