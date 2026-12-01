@@ -24,7 +24,7 @@
 
 - [x] 4.1 运行 `uv run --no-sync pytest`、`uv run --no-sync ruff check .`、`uv run --no-sync mypy src`、`git diff --check`，确认全部通过
 - [x] 4.2 运行 `openspec validate --all --strict`，确认规格与 change 全部通过
-- [ ] 4.3 手动检查：Explorer 中的 exe 图标、从运行中的任务栏按钮固定、标题栏、Alt+Tab、100%/150%/200% 缩放；并从源码 `python -m mobian` 检查任务栏分组（打包 exe 为主要验收对象）；记录是否出现旧图标缓存
+- [x] 4.3 手动检查：Explorer 中的 exe 图标、从运行中的任务栏按钮固定、标题栏、Alt+Tab、100%/150%/200% 缩放；并从源码 `python -m mobian` 检查任务栏分组（打包 exe 为主要验收对象）；记录是否出现旧图标缓存
 
 ## Workflow follow-up
 
