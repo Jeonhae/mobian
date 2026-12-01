@@ -2,9 +2,9 @@
 
 ## 1. 渲染器支持偏移渲染
 
-- [ ] 1.1 在 `tests/infra/test_image_renderer.py` 先写 `origin` 偏移测试：同一组笔迹使用不同 origin 时，墨迹相对位置一致；不传 origin 时输出与当前行为一致。运行 `uv run pytest tests/infra/test_image_renderer.py -q`，确认新测试先失败
-- [ ] 1.2 为 `render_strokes` 增加 `origin: tuple[float, float] = (0.0, 0.0)` 并在绘制时平移所有点，运行同一测试通过
-- [ ] 1.3 运行 `uv run ruff check src/mobian/infra/image_renderer.py tests/infra/test_image_renderer.py` 与 `uv run mypy src`，确认无告警
+- [x] 1.1 在 `tests/infra/test_image_renderer.py` 先写 `origin` 偏移测试：同一组笔迹使用不同 origin 时，墨迹相对位置一致；不传 origin 时输出与当前行为一致。运行 `uv run pytest tests/infra/test_image_renderer.py -q`，确认新测试先失败
+- [x] 1.2 为 `render_strokes` 增加 `origin: tuple[float, float] = (0.0, 0.0)` 并在绘制时平移所有点，运行同一测试通过
+- [x] 1.3 运行 `uv run ruff check src/mobian/infra/image_renderer.py tests/infra/test_image_renderer.py` 与 `uv run mypy src`，确认无告警
 
 ## 2. 画布按笔迹包围盒渲染
 

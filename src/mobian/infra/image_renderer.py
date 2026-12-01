@@ -18,22 +18,36 @@ def render_strokes(
     *,
     scale: float = DEFAULT_SCALE,
     padding: int = DEFAULT_PADDING,
+    origin: tuple[float, float] = (0.0, 0.0),
 ) -> bytes:
     width = round(size[0] * scale) + 2 * padding
     height = round(size[1] * scale) + 2 * padding
     image = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(image)
+    origin_x, origin_y = origin
     for stroke in strokes:
         if not stroke:
             continue
         if len(stroke) == 1:
             x, y, pressure = stroke[0]
             radius = _stroke_width(pressure, scale) / 2
-            cx, cy = x * scale + padding, y * scale + padding
-            draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], fill="black")
+            cx = (x - origin_x) * scale + padding
+            cy = (y - origin_y) * scale + padding
+            draw.ellipse(
+                [cx - radius, cy - radius, cx + radius, cy + radius],
+                fill="black",
+            )
             continue
-        points = [(x * scale + padding, y * scale + padding) for x, y, _ in stroke]
-        draw.line(points, fill="black", width=_stroke_width(stroke[-1][2], scale), joint="curve")
+        points = [
+            ((x - origin_x) * scale + padding, (y - origin_y) * scale + padding)
+            for x, y, _ in stroke
+        ]
+        draw.line(
+            points,
+            fill="black",
+            width=_stroke_width(stroke[-1][2], scale),
+            joint="curve",
+        )
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
