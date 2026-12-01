@@ -19,7 +19,7 @@ try {
         --specpath build `
         --paths src `
         --collect-data mobian `
-        --collect-all PySide6 `
+        --exclude-module numpy `
         --collect-all winrt `
         src/mobian/__main__.py
     if ($LASTEXITCODE -ne 0) {
