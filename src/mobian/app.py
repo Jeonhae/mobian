@@ -21,6 +21,7 @@ from mobian.services.settings_service import SettingsService
 from mobian.ui.icons import load_app_icon
 from mobian.ui.main_window import MainWindow
 
+APP_USER_MODEL_ID = "mobian"
 CHINESE_DICTIONARY_RESOURCE = "data/chinese_dictionary.json.gz"
 CHINESE_DICTIONARY_SOURCE = "汉语拼音辞典"
 UNIHAN_UNAVAILABLE_WARNING = "Unihan 字库不可用"
@@ -36,13 +37,23 @@ def config_dir() -> Path:
     return Path.home() / ".config" / "mobian"
 
 
-def set_app_user_model_id(app_id: str = "mobian") -> None:
+def _set_windows_app_user_model_id(app_id: str) -> int:
+    setter = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
+    setter.argtypes = [ctypes.c_wchar_p]
+    setter.restype = ctypes.c_long
+    return setter(app_id)
+
+
+def set_app_user_model_id(app_id: str = APP_USER_MODEL_ID) -> None:
     if sys.platform != "win32":
         return
     try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+        result = _set_windows_app_user_model_id(app_id)
     except Exception:
-        pass
+        _LOGGER.debug("设置 AppUserModelID 失败", exc_info=True)
+        return
+    if result != 0:
+        _LOGGER.debug("设置 AppUserModelID 返回 HRESULT %s", result)
 
 
 def _documents_dir() -> Path:
@@ -66,9 +77,9 @@ def _load_dictionary(dictionary: UnihanDictionary) -> UnihanDictionary | None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    qt_app = QApplication(list(argv) if argv is not None else [])
-    qt_app.setApplicationName("mobian")
     set_app_user_model_id()
+    qt_app = QApplication(list(argv) if argv is not None else [])
+    qt_app.setApplicationName(APP_USER_MODEL_ID)
     app_icon = load_app_icon()
     qt_app.setWindowIcon(app_icon)
     try:

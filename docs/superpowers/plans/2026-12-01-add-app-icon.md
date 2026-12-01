@@ -700,6 +700,43 @@ git commit -m "feat: apply app icon and app user model id"
 
 Tick OpenSpec tasks `2.3`–`2.4` before committing.
 
+### Review hardening (Task 3)
+
+The committed test and app code is authoritative; this subsection records the
+review changes that strengthened it beyond the original blocks above.
+
+**Production hardening** in `src/mobian/app.py`:
+
+- `APP_USER_MODEL_ID = "mobian"` is a module constant shared by the AUMID call
+  and `setApplicationName`.
+- `_set_windows_app_user_model_id()` is a testable seam that declares
+  `argtypes = [ctypes.c_wchar_p]` and `restype = ctypes.c_long`, then returns the
+  HRESULT.
+- `set_app_user_model_id()` returns early on non-Windows, logs exceptions at
+  debug level, and logs a non-zero HRESULT instead of silently ignoring it.
+- The AUMID is set at the top of `main`, before `QApplication` is created; the
+  icon is still loaded after `QApplication` exists.
+
+**Test hardening** in `tests/test_app.py`:
+
+- `test_main_sets_aumid_before_qapplication_and_window` records `aumid`, `app`,
+  and `window` construction events and asserts the order.
+- Seam tests cover the win32 call path, the non-Windows skip, and an exception
+  from the seam.
+- `test_set_app_user_model_id_sets_windows_identity` runs a subprocess and reads
+  the identity back with `GetCurrentProcessExplicitAppUserModelID` to confirm it
+  is exactly `mobian`.
+- The `is_safe` smoke test, which asserted nothing, was removed.
+
+**CWD smoke:** after the `python -m mobian` smoke, load the icon from `%TEMP%`
+and assert `not icon.isNull()`, proving the packaged assets resolve independently
+of the working directory.
+
+**Pinning caveat:** the spec's pinning scenario now pins from the running
+application's taskbar button. Design risks note that an Explorer-pinned
+`mobian.exe` shortcut carries no `System.AppUserModel.ID` and may need one
+stamped to avoid a second taskbar button.
+
 ---
 
 ## Task 4: Build Packaging and Exe Icon
@@ -799,7 +836,7 @@ Launch `dist/mobian/mobian.exe` and check:
 - Explorer shows the custom icon on `mobian.exe`;
 - title bar shows the icon at 100% and 150%;
 - taskbar button shows the icon;
-- pin to taskbar, launch, and confirm the icon and grouping;
+- pin from the running application's taskbar button, launch, and confirm the icon and grouping (do not pin `mobian.exe` from Explorer; that shortcut has no `System.AppUserModel.ID` and may create a second taskbar button);
 - Alt+Tab shows the icon;
 - at 200% scaling the taskbar icon is not a blurred 16 px image.
 

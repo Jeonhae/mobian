@@ -1,5 +1,8 @@
+import subprocess
+import sys
 from pathlib import Path
 
+import pytest
 from PySide6.QtWidgets import QMessageBox
 
 from mobian import app
@@ -18,7 +21,7 @@ def _install_fakes(
 ):
     class FakeQApplication:
         def __init__(self, argv):
-            pass
+            captured.setdefault("events", []).append("app")
 
         def setApplicationName(self, name):
             pass
@@ -102,6 +105,7 @@ def _install_fakes(
             self.dictionary = dictionary
             self.word_dictionary = word_dictionary
             captured["window"] = self
+            captured.setdefault("events", []).append("window")
 
         def show(self):
             pass
@@ -131,7 +135,11 @@ def _install_fakes(
     monkeypatch.setattr(app, "configure_timing_log", lambda: "log")
     monkeypatch.setattr(app, "log_timing", lambda *a, **k: None)
     monkeypatch.setattr(app, "load_app_icon", lambda: object())
-    monkeypatch.setattr(app, "set_app_user_model_id", lambda: None)
+    monkeypatch.setattr(
+        app,
+        "set_app_user_model_id",
+        lambda: captured.setdefault("events", []).append("aumid"),
+    )
     if config_path is not None:
         monkeypatch.setattr(app, "config_dir", lambda: config_path.parent)
     if smoke:
@@ -408,5 +416,71 @@ def test_main_sets_application_and_window_icon(monkeypatch):
     assert captured["app_icon"] is captured["window_icon"]
 
 
-def test_set_app_user_model_id_is_safe():
+def test_main_sets_aumid_before_qapplication_and_window(monkeypatch):
+    captured = {}
+    _install_fakes(monkeypatch, captured)
+
+    assert app.main([]) == 0
+    assert captured["events"] == ["aumid", "app", "window"]
+
+
+def test_set_app_user_model_id_uses_windows_seam(monkeypatch):
+    calls = []
+    monkeypatch.setattr(app.sys, "platform", "win32")
+    monkeypatch.setattr(
+        app,
+        "_set_windows_app_user_model_id",
+        lambda app_id: calls.append(app_id) or 0,
+    )
+
     app.set_app_user_model_id()
+
+    assert calls == [app.APP_USER_MODEL_ID]
+
+
+def test_set_app_user_model_id_skips_non_windows(monkeypatch):
+    calls = []
+    monkeypatch.setattr(app.sys, "platform", "linux")
+    monkeypatch.setattr(
+        app,
+        "_set_windows_app_user_model_id",
+        lambda app_id: calls.append(app_id),
+    )
+
+    app.set_app_user_model_id()
+
+    assert calls == []
+
+
+def test_set_app_user_model_id_ignores_failure(monkeypatch):
+    monkeypatch.setattr(app.sys, "platform", "win32")
+
+    def fail(_app_id):
+        raise OSError("boom")
+
+    monkeypatch.setattr(app, "_set_windows_app_user_model_id", fail)
+
+    app.set_app_user_model_id()
+
+
+def test_set_app_user_model_id_sets_windows_identity():
+    if sys.platform != "win32":
+        pytest.skip("Windows only")
+
+    code = (
+        "import ctypes\n"
+        "from mobian.app import set_app_user_model_id\n"
+        "set_app_user_model_id()\n"
+        "value = ctypes.c_wchar_p()\n"
+        "ctypes.windll.shell32.GetCurrentProcessExplicitAppUserModelID("
+        "ctypes.byref(value))\n"
+        "print(value.value)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stdout.strip() == "mobian"
