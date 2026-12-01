@@ -264,7 +264,8 @@ Hand the user this checklist and do **not** tick OpenSpec `2.1` until they confi
 4. 词语卡“逐字查看”可用；
 5. 收藏/取消收藏可写入/删除生词本；
 6. PNG 渲染和结果卡显示正常；
-7. 标题栏/任务栏图标正常。
+7. 标题栏/任务栏图标正常；
+8. 重启应用后收藏仍在（持久化）。
 
 If any check fails, inspect missing Qt plugins with `QT_DEBUG_PLUGINS=1` and add targeted `--hidden-import`/`--collect` for that plugin instead of restoring `--collect-all PySide6`.
 

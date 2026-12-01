@@ -7,12 +7,12 @@
 
 ## 2. 功能与文档
 
-- [ ] 2.1 启动 `dist/mobian/mobian.exe`，手动检查：手写单字/词语查询、候选、词语卡、逐字查看、收藏、PNG 渲染、标题栏/任务栏图标；记录结果（打包 exe 为主要验收对象）
+- [x] 2.1 启动 `dist/mobian/mobian.exe`，手动检查：手写单字/词语查询、候选、词语卡、逐字查看、收藏、PNG 渲染、标题栏/任务栏图标；记录结果（打包 exe 为主要验收对象）
 - [x] 2.2 更新 `README.md` 的构建段落：说明默认 PySide6 hooks、产物约 143 MB、不含 numpy/WebEngine、仍为 onedir；确认文档与 `scripts/build.ps1` 一致
 
 ## 3. 集成验证
 
-- [ ] 3.1 运行 `uv run --no-sync pytest`、`uv run --no-sync ruff check .`、`uv run --no-sync mypy src`、`git diff --check`、`openspec validate --all --strict`；记录最终产物体积与 smoke 退出码
+- [x] 3.1 运行 `uv run --no-sync pytest`、`uv run --no-sync ruff check .`、`uv run --no-sync mypy src`、`git diff --check`、`openspec validate --all --strict`；记录最终产物体积与 smoke 退出码
 
 ## Workflow follow-up
 
