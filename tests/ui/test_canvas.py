@@ -146,4 +146,9 @@ def test_render_png_keeps_full_ink_after_canvas_shrinks(qtbot):
     after = canvas.render_png()
 
     assert _png_size(after) == _png_size(before) == (100 * 2 + 2 * 24, 320 * 2 + 2 * 24)
-    assert _ink_bbox(after) is not None
+    after_box = _ink_bbox(after)
+    assert after_box is not None
+    left, top, right, bottom = after_box
+    assert right - left >= 100 * 2
+    assert bottom - top >= 320 * 2
+    assert before == after
