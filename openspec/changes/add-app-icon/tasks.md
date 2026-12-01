@@ -2,10 +2,10 @@
 
 ## 1. 图标资产与生成脚本
 
-- [ ] 1.1 新增 `scripts/build_app_icons.py`：读取桌面 1024 PNG，按 alpha bbox 中心 `(514,460)` 裁 816 x 816，输出 512 x 512 的 `src/mobian/assets/icon-master.png`；运行脚本后用 Pillow 验证母版尺寸为 512 x 512、四角 alpha 为 0、主体未贴边
-- [ ] 1.2 在同一脚本中绘制简化笔尖（深蓝圆底、金色圆环、金色笔尖），输出 `icon-16/20/24/32/40.png`，并生成 `icon-preview.png` 放大对比图；用 16 px 预览确认笔尖轮廓可辨、无文字、四角透明
-- [ ] 1.3 从母版输出 `icon-48/64/128/256.png`，并生成包含 16/20/24/32/40/48/64/128/256 的 `mobian.ico`；用 Pillow 验证 ICO 包含全部尺寸且为 RGBA
-- [ ] 1.4 确认 `src/mobian/assets/` 只包含母版、尺寸 PNG、ICO 和预览图；逐个打开 PNG 验证可解码，记录资产总大小
+- [x] 1.1 新增 `scripts/build_app_icons.py`：读取桌面 1024 PNG，按 alpha bbox 中心 `(514,460)` 裁 816 x 816，输出 512 x 512 的 `src/mobian/assets/icon-master.png`；运行脚本后用 Pillow 验证母版尺寸为 512 x 512、四角 alpha 为 0、主体未贴边
+- [x] 1.2 在同一脚本中绘制简化笔尖（深蓝圆底、金色圆环、金色笔尖），输出 `icon-16/20/24/32/40.png`，并生成 `icon-preview.png` 放大对比图；用 16 px 预览确认笔尖轮廓可辨、无文字、四角透明
+- [x] 1.3 从母版输出 `icon-48/64/128/256.png`，并生成包含 16/20/24/32/40/48/64/128/256 的 `mobian.ico`；用 Pillow 验证 ICO 包含全部尺寸且为 RGBA
+- [x] 1.4 确认 `src/mobian/assets/` 只包含母版、尺寸 PNG、ICO 和预览图；逐个打开 PNG 验证可解码，记录资产总大小（674,404 字节，约 659 KiB）
 
 ## 2. 运行时图标
 
