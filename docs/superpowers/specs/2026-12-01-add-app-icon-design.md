@@ -124,7 +124,7 @@ src/mobian/assets/
 - **AIGC 元数据** → 派生 PNG/ICO 重新编码，不保留原 AIGC chunk；不提交 1024 原图。
 - **资源未进包** → `--add-data` 显式加入，并在非仓库目录和打包环境各验证一次。
 - **Qt 对 ICO 多帧支持差异** → 运行时用显式 PNG 尺寸，ICO 只用于 exe 文件图标。
-- **打包体积不变** → 现有构建使用 `--collect-all PySide6`（WebEngine、PDF、QML、翻译），onedir 约 742 MB；本图标变更不改变体积，精简 Qt 收集属于独立变更。
+- **打包体积** → 现有构建使用 `--collect-all PySide6`（WebEngine、PDF、QML、翻译），onedir 约 742 MB；图标资产只增加约 0.85 MB，体积主要由此前的 Qt 收集策略决定，精简属于独立变更。
 
 ## Migration Plan
 
