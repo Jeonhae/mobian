@@ -40,7 +40,7 @@ No new modules, dependencies, or data formats.
 - Modify: `src/mobian/infra/image_renderer.py`
 - Modify: `tests/infra/test_image_renderer.py`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 In `tests/infra/test_image_renderer.py`, add `ImageOps` to the Pillow import and append this helper and test:
 
@@ -68,7 +68,7 @@ def test_render_strokes_origin_shifts_ink():
         assert abs(shifted - (default - 20)) <= 2
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [x] **Step 2: Run the test to verify it fails**
 
 Run:
 
@@ -78,7 +78,7 @@ uv run pytest tests/infra/test_image_renderer.py::test_render_strokes_origin_shi
 
 Expected: FAIL with `TypeError: render_strokes() got an unexpected keyword argument 'origin'`.
 
-- [ ] **Step 3: Implement the origin offset**
+- [x] **Step 3: Implement the origin offset**
 
 Replace `render_strokes` in `src/mobian/infra/image_renderer.py` with:
 
@@ -124,7 +124,7 @@ def render_strokes(
     return buffer.getvalue()
 ```
 
-- [ ] **Step 4: Run the renderer tests to verify they pass**
+- [x] **Step 4: Run the renderer tests to verify they pass**
 
 Run:
 
@@ -134,7 +134,7 @@ uv run pytest tests/infra/test_image_renderer.py -q
 
 Expected: `4 passed` (the three existing tests plus the new one).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
 git add src/mobian/infra/image_renderer.py tests/infra/test_image_renderer.py openspec/changes/expand-canvas-fill-window/tasks.md
@@ -149,7 +149,7 @@ git commit -m "feat: add origin offset to stroke rendering"
 - Modify: `src/mobian/ui/canvas.py`
 - Modify: `tests/ui/test_canvas.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 At the top of `tests/ui/test_canvas.py`, add module-level imports:
 
@@ -221,7 +221,7 @@ def test_render_png_keeps_full_ink_after_canvas_shrinks(qtbot):
     assert _ink_bbox(after) is not None
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run:
 
@@ -231,7 +231,7 @@ uv run pytest tests/ui/test_canvas.py -q
 
 Expected: FAIL on `test_render_png_uses_ink_bbox_size` (actual size `848 x 848` instead of `248 x 248`) and on `test_render_png_single_point_uses_minimum_size` (actual size follows the 400 px canvas instead of `50 x 50`). `test_render_png_empty_canvas_returns_empty` already passes and must keep passing.
 
-- [ ] **Step 3: Implement bounding-box rendering**
+- [x] **Step 3: Implement bounding-box rendering**
 
 In `src/mobian/ui/canvas.py`, add `import math` at the top, then replace `render_png` with:
 
@@ -255,7 +255,7 @@ In `src/mobian/ui/canvas.py`, add `import math` at the top, then replace `render
         )
 ```
 
-- [ ] **Step 4: Run the canvas tests to verify they pass**
+- [x] **Step 4: Run the canvas tests to verify they pass**
 
 Run:
 
@@ -265,7 +265,7 @@ uv run pytest tests/ui/test_canvas.py -q
 
 Expected: `8 passed` (four existing tests plus the four new ones).
 
-- [ ] **Step 5: Type-check and lint**
+- [x] **Step 5: Type-check and lint**
 
 Run:
 
@@ -276,7 +276,7 @@ uv run mypy src
 
 Expected: `All checks passed!` and `Success: no issues found in 30 source files`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add src/mobian/ui/canvas.py tests/ui/test_canvas.py openspec/changes/expand-canvas-fill-window/tasks.md
@@ -410,7 +410,7 @@ Run:
 uv run pytest tests/ui/test_main_window.py -q
 ```
 
-Expected: FAIL on `test_canvas_has_minimum_height_and_expands` (`maximumHeight() > 400` is false, policy is `Fixed`), `test_canvas_grows_with_window_and_never_below_minimum` (height stays 400), and `test_left_layout_has_no_trailing_stretch` (a spacer exists).
+Expected: FAIL on `test_canvas_has_minimum_height_and_expands` (`maximumHeight() > 400` is false, policy is `Fixed`), `test_canvas_grows_with_window_and_never_below_minimum` (height stays 400), and `test_left_layout_has_no_trailing_stretch` (a spacer exists). The rewritten `tests/integration/test_candidate_panel_lifecycle.py::test_canvas_compresses_while_candidates_expand` also fails pre-change: it asserts `maximumHeight() > 400`, which the fixed canvas violates.
 
 - [x] **Step 3: Implement the layout change**
 
@@ -461,7 +461,7 @@ uv run pytest tests/ui/test_main_window.py -q
 
 Expected: all tests pass.
 
-- [x] **Step 5: Run the full UI suite**
+- [x] **Step 5: Run the full UI and integration suites**
 
 Run:
 
@@ -474,7 +474,7 @@ Expected: all tests pass.
 - [x] **Step 6: Commit**
 
 ```powershell
-git add src/mobian/ui/main_window.py tests/ui/test_main_window.py openspec/changes/expand-canvas-fill-window/tasks.md
+git add src/mobian/ui/main_window.py tests/ui/test_main_window.py tests/integration/test_candidate_panel_lifecycle.py openspec/changes/expand-canvas-fill-window/tasks.md docs/superpowers/plans/2026-12-01-expand-canvas-fill-window.md
 git commit -m "feat: let canvas fill remaining window height"
 ```
 
