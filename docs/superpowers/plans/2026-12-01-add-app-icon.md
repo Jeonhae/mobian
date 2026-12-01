@@ -856,3 +856,4 @@ git commit -m "docs: mark app icon verification"
 - After the user confirms the taskbar/title bar checks, tick `4.3`, archive `add-app-icon`, and sync the main `app-icon` spec.
 - Push the branch to GitHub `origin` and Gitee `gitee` after review.
 - If the 16 px preview is not legible, adjust the nib geometry in `scripts/build_app_icons.py` and regenerate before merging.
+- The onedir bundle is ~742 MB because the existing build uses `--collect-all PySide6` (WebEngine, PDF, QML, translations). This predates the icon change; consider slimming Qt collection in a separate change.
