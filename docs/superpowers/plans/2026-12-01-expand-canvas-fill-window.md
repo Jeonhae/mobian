@@ -270,7 +270,7 @@ Run:
 uv run pytest tests/ui/test_canvas.py -q
 ```
 
-Expected: `8 passed` (four existing tests plus the four new ones).
+Expected: `9 passed` (four existing tests, four Task 2 tests, plus the fractional test added during review).
 
 - [x] **Step 5: Type-check and lint**
 
@@ -498,7 +498,7 @@ git commit -m "feat: let canvas fill remaining window height"
 Replace line 15 of `README.md` with:
 
 ```markdown
-候选面板始终可见：启动和清空后显示“写一个字或词，显示本地候选”，查询时显示“识别中…”，识别失败时显示失败占位。整个候选面板（含标题）高度随内容自适应，最高 260px，超出后在面板内滚动。画布最小高度 400px，窗口增高时画布填满剩余空间；候选面板展开可占用画布高度，但画布不低于 400px。窗口最小高度 760px，默认窗口 900×800。窗口缩小或候选面板展开时，画布底部的旧笔迹可能暂时不可见，但查询仍使用完整笔迹。重新查询会清空旧候选并取消未完成的识别。
+候选面板始终可见：启动和清空后显示“写一个字或词，显示本地候选”，查询时显示“识别中…”，识别失败时显示失败占位。整个候选面板（含标题）高度随内容自适应，最高 260px，超出后在面板内滚动。画布最小高度 400px，窗口增高时画布填满剩余空间；候选面板展开可占用画布高度，但画布不低于 400px。窗口最小高度 760px，默认窗口 900×800。窗口缩小或候选面板展开时，画布外的旧笔迹（常见于底部）可能暂时不可见，但查询仍使用完整笔迹。重新查询会清空旧候选并取消未完成的识别。
 ```
 
 - [x] **Step 2: Run the full quality gate**
