@@ -24,6 +24,7 @@ def render_strokes(
     height = round(size[1] * scale) + 2 * padding
     image = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(image)
+    # origin is in stroke coordinates and is applied before scaling.
     origin_x, origin_y = origin
     for stroke in strokes:
         if not stroke:

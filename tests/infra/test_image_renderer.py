@@ -34,12 +34,16 @@ def _ink_bbox(png: bytes):
 
 
 def test_render_strokes_origin_shifts_ink():
-    stroke = [[(10.0, 10.0, 1.0), (40.0, 40.0, 1.0)]]
+    strokes = [
+        [[(10.0, 10.0, 1.0)]],
+        [[(10.0, 10.0, 1.0), (40.0, 40.0, 1.0)]],
+    ]
 
-    default_box = _ink_bbox(render_strokes(stroke, (100, 100)))
-    shifted_box = _ink_bbox(render_strokes(stroke, (50, 50), origin=(10.0, 10.0)))
+    for stroke in strokes:
+        default_box = _ink_bbox(render_strokes(stroke, (100, 100)))
+        shifted_box = _ink_bbox(render_strokes(stroke, (100, 100), origin=(10.0, 10.0)))
 
-    assert default_box is not None
-    assert shifted_box is not None
-    for default, shifted in zip(default_box, shifted_box, strict=True):
-        assert abs(shifted - (default - 20)) <= 2
+        assert default_box is not None
+        assert shifted_box is not None
+        for default, shifted in zip(default_box, shifted_box, strict=True):
+            assert abs(shifted - (default - 20)) <= 2
