@@ -13,6 +13,8 @@ SIMPLIFIED_SIZES = (16, 20, 24, 32, 40)
 LARGE_SIZES = (48, 64, 128, 256)
 ICO_SIZES = (*SIMPLIFIED_SIZES, *LARGE_SIZES)
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
 NAVY = (26, 48, 82, 255)
 GOLD = (201, 164, 92, 255)
 NIB = (217, 181, 106, 255)
@@ -22,6 +24,8 @@ TRANSPARENT = (0, 0, 0, 0)
 
 
 def square_crop(image: Image.Image, *, margin: int = 20) -> Image.Image:
+    if "A" not in image.getbands():
+        raise ValueError("source image must have an alpha channel")
     alpha = image.getchannel("A")
     bbox = alpha.getbbox()
     if bbox is None:
@@ -112,8 +116,10 @@ def _bmp_frame(image: Image.Image) -> bytes:
 
 
 def _png_frame(image: Image.Image) -> bytes:
+    clean = image.copy()
+    clean.info.clear()
     buffer = BytesIO()
-    image.save(buffer, format="PNG")
+    clean.save(buffer, format="PNG")
     return buffer.getvalue()
 
 
@@ -123,6 +129,10 @@ def write_ico(path: Path, images: dict[int, Image.Image]) -> None:
     offset = 6 + 16 * len(images)
     for size in sorted(images):
         image = images[size]
+        if size > 256:
+            raise ValueError(f"ICO size {size} exceeds 256")
+        if image.size != (size, size):
+            raise ValueError(f"ICO frame {size} has size {image.size}")
         payload = _png_frame(image) if size >= 128 else _bmp_frame(image)
         width_byte = 0 if size >= 256 else size
         entries.extend(
@@ -145,14 +155,14 @@ def write_ico(path: Path, images: dict[int, Image.Image]) -> None:
 
 
 def _write_preview(master: Image.Image, simplified: Image.Image, path: Path) -> None:
-    large = (256, 128, 64, 48)
-    small = (40, 32, 24, 20, 16)
+    large = tuple(sorted(LARGE_SIZES, reverse=True))
+    small = tuple(reversed(SIMPLIFIED_SIZES))
     pad = 16
     width = max(
         pad + sum(size + pad for size in large),
         pad + sum(size + pad for size in small),
     )
-    height = pad + 256 + pad + 40 + pad
+    height = pad + large[0] + pad + small[0] + pad
     sheet = Image.new("RGBA", (width, height), (245, 245, 245, 255))
     x = pad
     for size in large:
@@ -162,14 +172,15 @@ def _write_preview(master: Image.Image, simplified: Image.Image, path: Path) -> 
     x = pad
     for size in small:
         thumb = simplified.resize((size, size), Image.Resampling.LANCZOS)
-        sheet.alpha_composite(thumb, (x, pad + 256 + pad))
+        sheet.alpha_composite(thumb, (x, pad + large[0] + pad))
         x += size + pad
     path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(path)
 
 
 def build_icon_set(source: Path, output: Path, preview: Path) -> None:
-    source_image = Image.open(source).convert("RGBA")
+    with Image.open(source) as opened:
+        source_image = opened.convert("RGBA")
     master = square_crop(source_image).resize(
         (MASTER_SIZE, MASTER_SIZE), Image.Resampling.LANCZOS
     )
@@ -194,9 +205,11 @@ def build_icon_set(source: Path, output: Path, preview: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", required=True, type=Path)
-    parser.add_argument("--output", default=Path("src/mobian/assets"), type=Path)
     parser.add_argument(
-        "--preview", default=Path("docs/assets/icon-preview.png"), type=Path
+        "--output", default=PROJECT_ROOT / "src/mobian/assets", type=Path
+    )
+    parser.add_argument(
+        "--preview", default=PROJECT_ROOT / "docs/assets/icon-preview.png", type=Path
     )
     args = parser.parse_args(argv)
     build_icon_set(args.input, args.output, args.preview)

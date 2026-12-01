@@ -390,6 +390,41 @@ git commit -m "feat: add hybrid app icon assets"
 
 Tick OpenSpec tasks `1.1`–`1.4` in `openspec/changes/add-app-icon/tasks.md` before committing.
 
+### Review hardening (Task 1)
+
+The committed test and generator code is authoritative; this subsection records the review changes that strengthened it beyond the original blocks above.
+
+**Added generator tests** in `tests/scripts/test_build_app_icons.py`:
+
+- `_ico_entries()` parses the hand-rolled ICO directory with `struct.unpack_from`.
+- `test_ico_uses_dib_below_128_and_png_at_128_and_256` checks the width bytes
+  `{16, 128, 0}` (256 is encoded as 0), verifies a 32-bpp DIB header and BGRA
+  bottom-up first pixel for the 16 px frame, and asserts the PNG signature for the
+  128 and 256 frames.
+- `test_square_crop_keeps_margin_around_subject` asserts at least the requested
+  margin on all four sides.
+- `test_square_crop_clips_source_at_corner` asserts a source clipped at the canvas
+  corner yields a 51 x 51 result with alpha bbox `(20, 20, 31, 31)` (PIL rectangle
+  bounds are inclusive, so the subject spans 11 px).
+- `test_square_crop_rejects_fully_transparent_image` asserts `ValueError`.
+- The centered-crop test derives its expected side from the source alpha bbox.
+- The build test asserts RGBA mode, a transparent top-left corner, and empty PNG
+  metadata for the master and every size PNG, plus PNG format for the preview.
+
+**Generator hardening** in `scripts/build_app_icons.py`:
+
+- `PROJECT_ROOT` resolves the default `--output` and `--preview` paths independently
+  of the current working directory.
+- `square_crop` rejects images without an alpha channel before reading it.
+- `_png_frame` strips metadata before encoding ICO PNG frames, so source AIGC chunks
+  cannot leak into the ICO.
+- `build_icon_set` opens the source image with a context manager.
+- `write_ico` rejects sizes above 256 and frames whose pixel dimensions do not match
+  their directory size.
+- Preview rows are derived from `LARGE_SIZES` and `SIMPLIFIED_SIZES`.
+
+Task 1 now has 8 generator tests (4 original + 4 added).
+
 ---
 
 ## Task 2: Runtime QIcon Loader
