@@ -219,6 +219,14 @@ git commit -m "build: slim PySide6 bundle"
 
 ---
 
+## Review hardening (Task 2)
+
+- QtNetwork/Quick/Qml/Pdf 来自默认 QtGui 插件收集，不是 PySide6 初始化导入；两款设计文档的归因已更正。
+- smoke 只证明进程能启动；字库、WinRT、PNG 渲染/结果卡仍依赖 Task 3 的打包手动检查。
+- 后续可另开工作：新增 `scripts/verify_build.ps1`（体积/插件/assets/图标）自动校验，并把仅构建期资源（`icon-master.png`、`mobian.ico`）与运行时 assets 分开。
+
+---
+
 ## Task 3: Document the New Bundle and Hand Off Manual Verification
 
 **Files:**

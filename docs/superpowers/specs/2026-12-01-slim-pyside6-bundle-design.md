@@ -103,7 +103,7 @@ PyInstaller 的 `hook-PySide6.QtCore/QtGui/QtWidgets` 会根据 import 收集 Qt
 
 - **默认 hooks 漏插件** → 已确认 qwindows、Windows 样式、qico、qsvgicon 在对照包中；构建后做启动和手动功能检查；必要时补 `--hidden-import`/`--collect` 指定插件。
 - **numpy 路径被 PIL 间接调用** → 业务代码无 numpy；重点验证 PNG 渲染、候选、收藏；若出现 ImportError，恢复依赖并只保留构建排除。
-- **PySide6 初始化仍会 import QtNetwork** → 保留 QtNetwork/tls/libcrypto；本次不裁这一层，约 8 MB 成本可接受。
+- **QtNetwork/QtQuick/QtPdf 仍被默认插件带入** → `platforminputcontexts` 的虚拟键盘插件把 Qt6VirtualKeyboard/Qt6Quick/Qml/Qt6Network 带进来，`imageformats/qpdf.dll` 带入 Qt6Pdf；不是 PySide6 初始化导入。第二层裁剪应针对这两个插件，裁剪后再评估 QtNetwork/OpenSSL。
 - **未来新增 Qt 模块** → 默认 hooks 按 import 收集；新增功能时重新检查打包，不恢复 collect-all。
 - **体积测量波动** → 记录实际值（目标约 143 MB，原 742 MB），不把具体字节写死。
 - **第二层裁剪诱惑** → `opengl32sw`、虚拟键盘/QtQuick、QtPdf、translations、AVIF 可再省约 50 MB，但需要自定义 hook/构建后清理和更完整验证，另开变更。

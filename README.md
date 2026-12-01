@@ -52,7 +52,7 @@ uv sync --extra dev
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 ```
 
-输出位于 `dist/mobian/`，整个目录可分发，运行其中的 `mobian.exe`；目标机器不需要安装 Python。构建脚本会收集 `src/mobian/data` 下的离线字库、许可证文件和 WinRT 投影模块。
+输出位于 `dist/mobian/`，整个目录可分发，运行其中的 `mobian.exe`；目标机器不需要安装 Python。构建默认使用 PySide6 的 PyInstaller hooks，只收集实际使用的 QtCore/QtGui/QtWidgets 与必要插件，不再打包 WebEngine 和完整的 QML/3D/Designer/Multimedia/PDF 内容；仍可能保留被 Qt 插件间接依赖的少量模块。也不包含未使用的 numpy；onedir 产物约 143 MB（原约 742 MB）。构建脚本会收集 `src/mobian/data` 下的离线字库、许可证文件和 WinRT 投影模块。
 
 ## 使用说明
 
