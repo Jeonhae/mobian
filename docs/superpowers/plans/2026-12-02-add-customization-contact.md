@@ -20,7 +20,7 @@
 - Modify: `README.md` — feature bullet and `联系与定制` section.
 - Modify: `openspec/changes/add-customization-contact/tasks.md` — tick tasks after verification.
 
-Baseline: `main` at `29bce07` with 502 passing tests. Expected full suite after this plan: 508 passed.
+Baseline: `main` at `29bce07` with 502 passing tests. Expected full suite after this plan: 509 passed (Task 1 adds 4 tests, Task 2 adds 3).
 
 ---
 
@@ -412,7 +412,7 @@ Run:
 uv run --no-sync pytest tests/ui/test_customization.py tests/ui/test_main_window.py -q
 ```
 
-Expected: `tests/ui/test_customization.py` has 6 passing tests; all `test_main_window.py` tests pass.
+Expected: `tests/ui/test_customization.py` has 7 passing tests; all `test_main_window.py` tests pass.
 
 - [ ] **Step 8: Commit**
 
@@ -489,7 +489,7 @@ git diff --check
 openspec validate --all --strict
 ```
 
-Expected: `508 passed`; ruff and mypy clean; diff-check clean; `8 passed, 0 failed` for OpenSpec.
+Expected: `509 passed`; ruff and mypy clean; diff-check clean; `8 passed, 0 failed` for OpenSpec.
 
 - [ ] **Step 2: Build the exe**
 
