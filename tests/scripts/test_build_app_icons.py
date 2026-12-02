@@ -1,26 +1,14 @@
 import struct
 from pathlib import Path
 
-import pytest
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops
 
 from scripts.build_app_icons import (
-    LARGE_SIZES,
     SIMPLIFIED_SIZES,
     build_icon_set,
     simplified_icon,
-    square_crop,
     write_ico,
 )
-
-
-def make_source(tmp_path: Path) -> Path:
-    image = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    draw.rectangle((40, 60, 160, 140), fill=(200, 100, 50, 255))
-    path = tmp_path / "source.png"
-    image.save(path)
-    return path
 
 
 def _ico_entries(path: Path) -> tuple[bytes, list[tuple[int, int, int, int, int]]]:
@@ -36,51 +24,8 @@ def _ico_entries(path: Path) -> tuple[bytes, list[tuple[int, int, int, int, int]
     return data, entries
 
 
-def test_square_crop_returns_centered_square():
-    image = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
-    ImageDraw.Draw(image).rectangle((40, 60, 160, 140), fill=(1, 2, 3, 255))
-
-    crop = square_crop(image, margin=10)
-
-    assert crop.width == crop.height
-    bbox = image.getchannel("A").getbbox()
-    assert bbox is not None
-    expected = max(bbox[2] - bbox[0], bbox[3] - bbox[1]) + 20
-    assert crop.width == expected
-    assert crop.getchannel("A").getbbox() is not None
-
-
-def test_square_crop_keeps_margin_around_subject():
-    image = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
-    ImageDraw.Draw(image).rectangle((40, 60, 160, 140), fill=(1, 2, 3, 255))
-
-    crop = square_crop(image, margin=10)
-    bbox = crop.getchannel("A").getbbox()
-
-    assert bbox is not None
-    left, top, right, bottom = bbox
-    assert left >= 10
-    assert top >= 10
-    assert crop.width - right >= 10
-    assert crop.height - bottom >= 10
-
-
-def test_square_crop_clips_source_at_corner():
-    image = Image.new("RGBA", (40, 40), (0, 0, 0, 0))
-    ImageDraw.Draw(image).rectangle((0, 0, 10, 10), fill=(1, 2, 3, 255))
-
-    crop = square_crop(image, margin=20)
-    bbox = crop.getchannel("A").getbbox()
-
-    assert crop.size == (51, 51)
-    assert bbox == (20, 20, 31, 31)
-
-
-def test_square_crop_rejects_fully_transparent_image():
-    image = Image.new("RGBA", (10, 10), (0, 0, 0, 0))
-
-    with pytest.raises(ValueError):
-        square_crop(image)
+def test_sizes_cover_required_set():
+    assert SIMPLIFIED_SIZES == (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
 def test_simplified_icon_is_transparent_at_corners():
@@ -102,7 +47,8 @@ def test_write_ico_contains_all_requested_sizes(tmp_path):
 
     write_ico(path, images)
 
-    assert set(Image.open(path).info["sizes"]) == {(16, 16), (32, 32), (256, 256)}
+    with Image.open(path) as ico:
+        assert set(ico.info["sizes"]) == {(16, 16), (32, 32), (256, 256)}
 
 
 def test_ico_uses_dib_below_128_and_png_at_128_and_256(tmp_path):
@@ -117,7 +63,7 @@ def test_ico_uses_dib_below_128_and_png_at_128_and_256(tmp_path):
     data, entries = _ico_entries(path)
     assert len(entries) == 3
     by_width = {entry[0]: entry for entry in entries}
-    assert set(by_width) == {16, 128, 0}  # 256 is encoded as width byte 0
+    assert set(by_width) == {16, 128, 0}
 
     width, height, bpp, size, offset = by_width[16]
     assert (width, height, bpp) == (16, 16, 32)
@@ -137,56 +83,37 @@ def test_ico_uses_dib_below_128_and_png_at_128_and_256(tmp_path):
         assert (png_width, png_height) == (expected_size, expected_size)
 
 
-def test_build_icon_set_writes_master_sizes_ico_and_preview(tmp_path):
-    source = make_source(tmp_path)
+def test_build_icon_set_writes_all_sizes_ico_and_preview(tmp_path):
     output = tmp_path / "assets"
     preview = tmp_path / "preview.png"
 
-    build_icon_set(source, output, preview)
+    build_icon_set(output, preview)
 
-    assert Image.open(output / "icon-master.png").size == (512, 512)
-    for size in (*SIMPLIFIED_SIZES, *LARGE_SIZES):
-        assert Image.open(output / f"icon-{size}.png").size == (size, size)
-    assert set(Image.open(output / "mobian.ico").info["sizes"]) == {
-        (size, size) for size in (*SIMPLIFIED_SIZES, *LARGE_SIZES)
-    }
-    assert preview.is_file()
-
-    for name in [
-        "icon-master.png",
-        *(f"icon-{size}.png" for size in (*SIMPLIFIED_SIZES, *LARGE_SIZES)),
-    ]:
-        with Image.open(output / name) as image:
+    for size in SIMPLIFIED_SIZES:
+        with Image.open(output / f"icon-{size}.png") as image:
+            assert image.size == (size, size)
             assert image.mode == "RGBA"
             assert image.getpixel((0, 0))[3] == 0
             assert not image.info
 
+    with Image.open(output / "mobian.ico") as ico:
+        assert set(ico.info["sizes"]) == {
+            (size, size) for size in SIMPLIFIED_SIZES
+        }
+    assert not (output / "icon-master.png").exists()
+    assert preview.is_file()
     with Image.open(preview) as image:
         assert image.format == "PNG"
 
 
-def test_small_and_large_sizes_use_expected_artwork(tmp_path):
-    source = make_source(tmp_path)
+def test_all_sizes_use_simplified_artwork(tmp_path):
     output = tmp_path / "assets"
     preview = tmp_path / "preview.png"
 
-    build_icon_set(source, output, preview)
-
-    with Image.open(source) as opened:
-        expected_master = square_crop(opened.convert("RGBA")).resize(
-            (512, 512), Image.Resampling.LANCZOS
-        )
-    with Image.open(output / "icon-master.png") as master:
-        assert ImageChops.difference(master, expected_master).getbbox() is None
-        master_image = master.copy()
+    build_icon_set(output, preview)
 
     simplified = simplified_icon()
     for size in SIMPLIFIED_SIZES:
         expected = simplified.resize((size, size), Image.Resampling.LANCZOS)
-        with Image.open(output / f"icon-{size}.png") as actual:
-            assert ImageChops.difference(actual, expected).getbbox() is None
-
-    for size in LARGE_SIZES:
-        expected = master_image.resize((size, size), Image.Resampling.LANCZOS)
         with Image.open(output / f"icon-{size}.png") as actual:
             assert ImageChops.difference(actual, expected).getbbox() is None

@@ -8,10 +8,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-MASTER_SIZE = 512
-SIMPLIFIED_SIZES = (16, 20, 24, 32, 40)
-LARGE_SIZES = (48, 64, 128, 256)
-ICO_SIZES = (*SIMPLIFIED_SIZES, *LARGE_SIZES)
+SIMPLIFIED_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
+ICO_SIZES = SIMPLIFIED_SIZES
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -21,39 +19,6 @@ NIB = (217, 181, 106, 255)
 DARK_GOLD = (140, 107, 47, 255)
 HIGHLIGHT = (240, 230, 200, 255)
 TRANSPARENT = (0, 0, 0, 0)
-
-
-def square_crop(image: Image.Image, *, margin: int = 20) -> Image.Image:
-    if "A" not in image.getbands():
-        raise ValueError("source image must have an alpha channel")
-    alpha = image.getchannel("A")
-    bbox = alpha.getbbox()
-    if bbox is None:
-        raise ValueError("source image has no opaque pixels")
-    left, top, right, bottom = bbox
-    center_x = (left + right) // 2
-    center_y = (top + bottom) // 2
-    side = max(right - left, bottom - top) + 2 * margin
-    half = side // 2
-    box = (
-        center_x - half,
-        center_y - half,
-        center_x - half + side,
-        center_y - half + side,
-    )
-    canvas = Image.new("RGBA", (side, side), TRANSPARENT)
-    source_box = (
-        max(0, box[0]),
-        max(0, box[1]),
-        min(image.width, box[2]),
-        min(image.height, box[3]),
-    )
-    if source_box[2] > source_box[0] and source_box[3] > source_box[1]:
-        canvas.paste(
-            image.crop(source_box),
-            (source_box[0] - box[0], source_box[1] - box[1]),
-        )
-    return canvas
 
 
 def simplified_icon() -> Image.Image:
@@ -154,57 +119,36 @@ def write_ico(path: Path, images: dict[int, Image.Image]) -> None:
     path.write_bytes(header + bytes(entries) + bytes(payloads))
 
 
-def _write_preview(master: Image.Image, simplified: Image.Image, path: Path) -> None:
-    large = tuple(sorted(LARGE_SIZES, reverse=True))
-    small = tuple(reversed(SIMPLIFIED_SIZES))
+def _write_preview(simplified: Image.Image, path: Path) -> None:
+    sizes = tuple(reversed(SIMPLIFIED_SIZES))
     pad = 16
-    width = max(
-        pad + sum(size + pad for size in large),
-        pad + sum(size + pad for size in small),
-    )
-    height = pad + large[0] + pad + small[0] + pad
+    width = pad + sum(size + pad for size in sizes)
+    height = pad + sizes[0] + pad
     sheet = Image.new("RGBA", (width, height), (245, 245, 245, 255))
     x = pad
-    for size in large:
-        thumb = master.resize((size, size), Image.Resampling.LANCZOS)
-        sheet.alpha_composite(thumb, (x, pad))
-        x += size + pad
-    x = pad
-    for size in small:
+    for size in sizes:
         thumb = simplified.resize((size, size), Image.Resampling.LANCZOS)
-        sheet.alpha_composite(thumb, (x, pad + large[0] + pad))
+        sheet.alpha_composite(thumb, (x, pad + (sizes[0] - size) // 2))
         x += size + pad
     path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(path)
 
 
-def build_icon_set(source: Path, output: Path, preview: Path) -> None:
-    with Image.open(source) as opened:
-        source_image = opened.convert("RGBA")
-    master = square_crop(source_image).resize(
-        (MASTER_SIZE, MASTER_SIZE), Image.Resampling.LANCZOS
-    )
+def build_icon_set(output: Path, preview: Path) -> None:
     simplified = simplified_icon()
     output.mkdir(parents=True, exist_ok=True)
-
-    _save_png(master, output / "icon-master.png")
     images: dict[int, Image.Image] = {}
-    for size in LARGE_SIZES:
-        image = master.resize((size, size), Image.Resampling.LANCZOS)
-        _save_png(image, output / f"icon-{size}.png")
-        images[size] = image
     for size in SIMPLIFIED_SIZES:
         image = simplified.resize((size, size), Image.Resampling.LANCZOS)
         _save_png(image, output / f"icon-{size}.png")
         images[size] = image
 
-    write_ico(output / "mobian.ico", {size: images[size] for size in ICO_SIZES})
-    _write_preview(master, simplified, preview)
+    write_ico(output / "mobian.ico", images)
+    _write_preview(simplified, preview)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--input", required=True, type=Path)
     parser.add_argument(
         "--output", default=PROJECT_ROOT / "src/mobian/assets", type=Path
     )
@@ -212,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
         "--preview", default=PROJECT_ROOT / "docs/assets/icon-preview.png", type=Path
     )
     args = parser.parse_args(argv)
-    build_icon_set(args.input, args.output, args.preview)
+    build_icon_set(args.output, args.preview)
     return 0
 
 
