@@ -1,6 +1,7 @@
 from PIL import Image
 
 from mobian.ui.icons import ICON_SIZES, assets_dir, load_app_icon
+from scripts.build_app_icons import SIMPLIFIED_SIZES
 
 
 def test_assets_cover_all_sizes():
@@ -45,3 +46,7 @@ def test_assets_dir_points_to_package_assets():
 
     assert directory.name == "assets"
     assert directory.parent.name == "mobian"
+
+
+def test_generator_sizes_match_runtime_sizes():
+    assert SIMPLIFIED_SIZES == ICON_SIZES

@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-02
 
-**Status:** Approved for planning
+**Status:** Implemented and verified
 
-**OpenSpec change:** `openspec/changes/unify-app-icon-artwork/`
+**OpenSpec change:** `openspec/changes/archive/2026-12-02-unify-app-icon-artwork/`
 
 ## Context
 

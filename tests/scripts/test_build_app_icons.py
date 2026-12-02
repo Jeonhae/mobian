@@ -10,6 +10,9 @@ from scripts.build_app_icons import (
     write_ico,
 )
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+ASSETS = PROJECT_ROOT / "src" / "mobian" / "assets"
+
 
 def _ico_entries(path: Path) -> tuple[bytes, list[tuple[int, int, int, int, int]]]:
     data = path.read_bytes()
@@ -132,3 +135,18 @@ def test_ico_frames_match_exported_pngs(tmp_path):
             frame = ico.ico.getimage((size, size)).convert("RGBA")
             with Image.open(output / f"icon-{size}.png") as png:
                 assert ImageChops.difference(frame, png).getbbox() is None
+
+
+def test_committed_assets_match_simplified_artwork():
+    pngs = sorted(ASSETS.glob("icon-*.png"))
+    assert {path.name for path in pngs} == {
+        f"icon-{size}.png" for size in SIMPLIFIED_SIZES
+    }
+    assert (ASSETS / "mobian.ico").is_file()
+    assert not (ASSETS / "icon-master.png").exists()
+
+    simplified = simplified_icon()
+    for size in SIMPLIFIED_SIZES:
+        expected = simplified.resize((size, size), Image.Resampling.LANCZOS)
+        with Image.open(ASSETS / f"icon-{size}.png") as actual:
+            assert ImageChops.difference(actual, expected).getbbox() is None

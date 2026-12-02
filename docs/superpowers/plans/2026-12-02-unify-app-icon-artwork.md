@@ -10,7 +10,7 @@
 
 **Design:** `docs/superpowers/specs/2026-12-02-unify-app-icon-artwork-design.md`
 
-**OpenSpec change:** `openspec/changes/unify-app-icon-artwork/`
+**OpenSpec change:** `openspec/changes/archive/2026-12-02-unify-app-icon-artwork/`
 
 **Execution note:** Work in a feature worktree. After each task, tick the matching items in `openspec/changes/unify-app-icon-artwork/tasks.md` and include that file in the task commit.
 
