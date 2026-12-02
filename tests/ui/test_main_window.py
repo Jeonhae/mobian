@@ -333,11 +333,7 @@ def test_expanding_text_candidates_may_compress_canvas_but_keep_minimum(qtbot):
 
 def test_left_layout_has_no_trailing_stretch(qtbot):
     window = make_window(qtbot)
-    central = window.centralWidget()
-    assert central is not None
-    central_layout = central.layout()
-    assert central_layout is not None
-    left = central_layout.itemAt(0).widget()
+    left = window.canvas.parentWidget()
     assert left is not None
     left_layout = left.layout()
     assert left_layout is not None

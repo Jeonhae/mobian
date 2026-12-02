@@ -2,10 +2,12 @@ import time
 from pathlib import Path
 from typing import Any
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
+    QLabel,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -34,6 +36,7 @@ from mobian.ui.candidate_panel import (
     CandidatePanelState,
 )
 from mobian.ui.canvas import Canvas
+from mobian.ui.customization import CustomizationDialog
 from mobian.ui.notebook_view import NotebookView
 from mobian.ui.result_panel import (
     GroupResultView,
@@ -103,6 +106,23 @@ class MainWindow(QMainWindow):
         self.query_button.clicked.connect(self._on_query)
         self.clear_button.clicked.connect(self._on_clear)
         self.settings_button.clicked.connect(self._open_settings)
+        self.customization_link = QLabel(
+            '<a href="customize" style="color:#e05a4f; '
+            'text-decoration:none;">点我定制</a>'
+        )
+        self.customization_link.setObjectName("customizationLink")
+        self.customization_link.setTextFormat(Qt.TextFormat.RichText)
+        self.customization_link.setTextInteractionFlags(
+            Qt.TextInteractionFlag.LinksAccessibleByMouse
+        )
+        self.customization_link.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.customization_link.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.customization_link.setStyleSheet("font-size: 13px;")
+        self.customization_link.linkActivated.connect(
+            lambda _url: self._show_customization_dialog()
+        )
 
         self.candidate_panel = CandidatePanel()
         self.candidate_panel.textCandidateSelected.connect(
@@ -139,10 +159,20 @@ class MainWindow(QMainWindow):
         self._notebook_tab = tabs.indexOf(self.notebook_view)
         tabs.currentChanged.connect(self._on_tab_changed)
 
+        header_row = QHBoxLayout()
+        header_row.setContentsMargins(0, 0, 0, 0)
+        header_row.addWidget(self.customization_link)
+        header_row.addStretch(1)
+
         central = QWidget()
-        layout = QHBoxLayout(central)
-        layout.addWidget(left, 1)
-        layout.addWidget(tabs, 1)
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(9, 0, 9, 0)
+        outer.addLayout(header_row)
+        content = QHBoxLayout()
+        content.setContentsMargins(0, 0, 0, 0)
+        content.addWidget(left, 1)
+        content.addWidget(tabs, 1)
+        outer.addLayout(content, 1)
         self.setCentralWidget(central)
         self.statusBar().showMessage("准备就绪")
         self.notebook_view.refresh()
@@ -186,6 +216,9 @@ class MainWindow(QMainWindow):
         dialog.load()
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self._rebuild_lookup()
+
+    def _show_customization_dialog(self) -> None:
+        CustomizationDialog(self).exec()
 
     def _rebuild_lookup(self) -> None:
         settings = self.settings_service.load()
