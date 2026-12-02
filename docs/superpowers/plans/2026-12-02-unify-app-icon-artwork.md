@@ -398,6 +398,7 @@ Code-quality review found no correctness defects; three hardening items were app
 - `build_icon_set` removes a stale `icon-master.png` (`unlink(missing_ok=True)`), so regeneration is idempotent even if the output directory still holds an old master.
 - Added an ICO-frame↔PNG parity test (`test_ico_frames_match_exported_pngs`), and the write test now pre-creates a stale master to exercise cleanup; generator tests are now 7.
 - Assets stayed byte-identical. Committed code is authoritative.
+- 资产测试使用 `getbbox(alpha_only=False)`，并解码 committed `mobian.ico` 的每个帧与 `simplified_icon()` 比较，避免 RGB-only 变化或旧 ICO 漏检。
 
 ---
 

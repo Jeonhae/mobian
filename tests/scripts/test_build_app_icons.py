@@ -121,7 +121,7 @@ def test_all_sizes_use_simplified_artwork(tmp_path):
     for size in SIMPLIFIED_SIZES:
         expected = simplified.resize((size, size), Image.Resampling.LANCZOS)
         with Image.open(output / f"icon-{size}.png") as actual:
-            assert ImageChops.difference(actual, expected).getbbox() is None
+            assert ImageChops.difference(actual, expected).getbbox(alpha_only=False) is None
 
 
 def test_ico_frames_match_exported_pngs(tmp_path):
@@ -134,7 +134,10 @@ def test_ico_frames_match_exported_pngs(tmp_path):
         for size in SIMPLIFIED_SIZES:
             frame = ico.ico.getimage((size, size)).convert("RGBA")
             with Image.open(output / f"icon-{size}.png") as png:
-                assert ImageChops.difference(frame, png).getbbox() is None
+                assert (
+                    ImageChops.difference(frame, png).getbbox(alpha_only=False)
+                    is None
+                )
 
 
 def test_committed_assets_match_simplified_artwork():
@@ -149,4 +152,15 @@ def test_committed_assets_match_simplified_artwork():
     for size in SIMPLIFIED_SIZES:
         expected = simplified.resize((size, size), Image.Resampling.LANCZOS)
         with Image.open(ASSETS / f"icon-{size}.png") as actual:
-            assert ImageChops.difference(actual, expected).getbbox() is None
+            assert ImageChops.difference(actual, expected).getbbox(alpha_only=False) is None
+
+    with Image.open(ASSETS / "mobian.ico") as ico:
+        for size in SIMPLIFIED_SIZES:
+            frame = ico.ico.getimage((size, size)).convert("RGBA")
+            expected = simplified.resize(
+                (size, size), Image.Resampling.LANCZOS
+            )
+            assert (
+                ImageChops.difference(frame, expected).getbbox(alpha_only=False)
+                is None
+            )
