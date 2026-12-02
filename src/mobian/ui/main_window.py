@@ -148,6 +148,7 @@ class MainWindow(QMainWindow):
 
         left = QWidget()
         left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(9, 0, 9, 0)
         left_layout.addWidget(self.canvas)
         left_layout.addLayout(button_row)
         left_layout.addWidget(self.candidate_panel)
@@ -166,7 +167,7 @@ class MainWindow(QMainWindow):
 
         central = QWidget()
         outer = QVBoxLayout(central)
-        outer.setContentsMargins(9, 0, 9, 0)
+        outer.setContentsMargins(9, 9, 9, 9)
         outer.addLayout(header_row)
         content = QHBoxLayout()
         content.setContentsMargins(0, 0, 0, 0)

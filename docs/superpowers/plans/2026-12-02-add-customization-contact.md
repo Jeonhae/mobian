@@ -236,13 +236,20 @@ def test_customization_link_is_above_main_content(qtbot):
         link.textInteractionFlags()
         & Qt.TextInteractionFlag.LinksAccessibleByMouse
     )
+    assert "#e05a4f" in link.text()
+    assert "13px" in link.styleSheet()
+    assert link.cursor().shape() == Qt.CursorShape.PointingHandCursor
+    assert link.isVisible()
 
     link_pos = link.mapTo(window, QPoint(0, 0))
     canvas_pos = window.canvas.mapTo(window, QPoint(0, 0))
     tabs_pos = window.tabs.mapTo(window, QPoint(0, 0))
     assert link_pos.y() < canvas_pos.y()
     assert link_pos.y() < tabs_pos.y()
-    assert link_pos.x() < window.width() // 2
+    left = window.canvas.parentWidget()
+    assert left is not None
+    left_pos = left.mapTo(window, QPoint(0, 0))
+    assert link_pos.x() == left_pos.x()
 
 
 def test_customization_link_opens_dialog(qtbot, monkeypatch):
@@ -273,18 +280,39 @@ def test_customization_dialog_does_not_change_state(qtbot, monkeypatch):
         def exec(self):
             return None
 
+    class FakeWorker:
+        def cancel(self):
+            pass
+
+        def wait(self, timeout):
+            pass
+
     monkeypatch.setattr(main_window_module, "CustomizationDialog", FakeDialog)
     window = make_window(qtbot)
     window.tabs.setCurrentWidget(window.notebook_view)
-    current_index = window.tabs.currentIndex()
+    current_widget = window.tabs.currentWidget()
+    worker = FakeWorker()
+    group_worker = FakeWorker()
     window._current_text = "甲"
+    window._query_token = 7
+    window._query_png = b"png"
+    window._query_strokes = []
+    window._recognition_worker = worker
+    window._group_workers = {0: group_worker}
+    window._word_worker = None
     link = window.findChild(QLabel, "customizationLink")
 
     assert link is not None
     link.linkActivated.emit("customize")
 
-    assert window.tabs.currentIndex() == current_index
+    assert window.tabs.currentWidget() is current_widget
     assert window._current_text == "甲"
+    assert window._query_token == 7
+    assert window._query_png == b"png"
+    assert window._query_strokes == []
+    assert window._recognition_worker is worker
+    assert window._group_workers == {0: group_worker}
+    assert window._word_worker is None
 ```
 
 - [ ] **Step 2: Update the existing left-layout test**
@@ -396,13 +424,17 @@ with:
 
         central = QWidget()
         outer = QVBoxLayout(central)
+        outer.setContentsMargins(9, 9, 9, 9)
         outer.addLayout(header_row)
         content = QHBoxLayout()
+        content.setContentsMargins(0, 0, 0, 0)
         content.addWidget(left, 1)
         content.addWidget(tabs, 1)
         outer.addLayout(content, 1)
         self.setCentralWidget(central)
 ```
+
+Keep the outer layout's standard 9px margins; only the nested content layout uses 0 margins. The left column also uses zero top/bottom layout margins (`left_layout.setContentsMargins(9, 0, 9, 0)`) so the candidate panel keeps its 260px cap at the 760px minimum window height.
 
 - [ ] **Step 7: Run the focused tests**
 
