@@ -137,13 +137,17 @@ def _write_preview(simplified: Image.Image, path: Path) -> None:
 def build_icon_set(output: Path, preview: Path) -> None:
     simplified = simplified_icon()
     output.mkdir(parents=True, exist_ok=True)
+    (output / "icon-master.png").unlink(missing_ok=True)
     images: dict[int, Image.Image] = {}
     for size in SIMPLIFIED_SIZES:
         image = simplified.resize((size, size), Image.Resampling.LANCZOS)
         _save_png(image, output / f"icon-{size}.png")
         images[size] = image
 
-    write_ico(output / "mobian.ico", images)
+    write_ico(
+        output / "mobian.ico",
+        {size: images[size] for size in ICO_SIZES},
+    )
     _write_preview(simplified, preview)
 
 

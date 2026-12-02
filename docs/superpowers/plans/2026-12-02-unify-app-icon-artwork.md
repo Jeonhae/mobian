@@ -390,6 +390,17 @@ git commit -m "feat: unify app icon artwork"
 
 ---
 
+## Review hardening (Task 1)
+
+Code-quality review found no correctness defects; three hardening items were applied:
+
+- `ICO_SIZES` is now used to build the ICO image map instead of passing the full image dict.
+- `build_icon_set` removes a stale `icon-master.png` (`unlink(missing_ok=True)`), so regeneration is idempotent even if the output directory still holds an old master.
+- Added an ICO-frame↔PNG parity test (`test_ico_frames_match_exported_pngs`), and the write test now pre-creates a stale master to exercise cleanup; generator tests are now 7.
+- Assets stayed byte-identical. Committed code is authoritative.
+
+---
+
 ## Task 2: Build the Exe and Verify Title Bar / Taskbar Consistency
 
 **Files:**

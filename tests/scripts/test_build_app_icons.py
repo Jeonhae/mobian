@@ -87,6 +87,8 @@ def test_build_icon_set_writes_all_sizes_ico_and_preview(tmp_path):
     output = tmp_path / "assets"
     preview = tmp_path / "preview.png"
 
+    output.mkdir()
+    (output / "icon-master.png").write_bytes(b"stale")
     build_icon_set(output, preview)
 
     for size in SIMPLIFIED_SIZES:
@@ -117,3 +119,16 @@ def test_all_sizes_use_simplified_artwork(tmp_path):
         expected = simplified.resize((size, size), Image.Resampling.LANCZOS)
         with Image.open(output / f"icon-{size}.png") as actual:
             assert ImageChops.difference(actual, expected).getbbox() is None
+
+
+def test_ico_frames_match_exported_pngs(tmp_path):
+    output = tmp_path / "assets"
+    preview = tmp_path / "preview.png"
+
+    build_icon_set(output, preview)
+
+    with Image.open(output / "mobian.ico") as ico:
+        for size in SIMPLIFIED_SIZES:
+            frame = ico.ico.getimage((size, size)).convert("RGBA")
+            with Image.open(output / f"icon-{size}.png") as png:
+                assert ImageChops.difference(frame, png).getbbox() is None
