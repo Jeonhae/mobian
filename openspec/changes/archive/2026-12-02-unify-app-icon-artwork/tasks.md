@@ -12,7 +12,7 @@
 
 ## 3. 集成验证
 
-- [ ] 3.1 运行 `uv run --no-sync pytest`、`uv run --no-sync ruff check .`、`uv run --no-sync mypy src`、`git diff --check`、`openspec validate --all --strict`；记录最终 exe 图标、窗口小/大图标和手动检查结果
+- [x] 3.1 运行 `uv run --no-sync pytest`、`uv run --no-sync ruff check .`、`uv run --no-sync mypy src`、`git diff --check`、`openspec validate --all --strict`；记录最终 exe 图标、窗口小/大图标和手动检查结果
 
 ## Workflow follow-up
 
