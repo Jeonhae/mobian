@@ -21,6 +21,10 @@ class LocalRecognizerUnavailable(UserFacingError):
     pass
 
 
+class ChineseHandwritingUnavailable(LocalRecognizerUnavailable):
+    pass
+
+
 class LocalRecognitionError(UserFacingError):
     pass
 
@@ -44,7 +48,7 @@ class WindowsInkRecognizer:
                 None,
             )
             if chinese is None:
-                raise LocalRecognizerUnavailable("未安装中文手写识别语言包")
+                raise ChineseHandwritingUnavailable("未安装中文手写识别语言包")
             container.set_default_recognizer(chinese)
         except UserFacingError:
             raise

@@ -5,6 +5,7 @@ import types
 import pytest
 
 from mobian.infra.windows_ink import (
+    ChineseHandwritingUnavailable,
     LocalRecognizerUnavailable,
     WindowsInkRecognizer,
 )
@@ -27,7 +28,7 @@ def test_no_chinese_recognizer_is_reported_as_unavailable(monkeypatch):
     module = types.ModuleType("winrt.windows.ui.input.inking")
     module.InkRecognizerContainer = FakeContainer
     monkeypatch.setitem(sys.modules, "winrt.windows.ui.input.inking", module)
-    with pytest.raises(LocalRecognizerUnavailable, match="中文"):
+    with pytest.raises(ChineseHandwritingUnavailable, match="中文"):
         WindowsInkRecognizer()
 
 
