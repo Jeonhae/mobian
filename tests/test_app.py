@@ -190,7 +190,7 @@ def test_main_injects_local_lookup(monkeypatch):
 
     class UnavailableRecognizer:
         def __init__(self):
-            raise LocalRecognizerUnavailable("未安装中文手写语言包")
+            raise LocalRecognizerUnavailable("Windows Ink 不可用")
 
     monkeypatch.setattr(app, "WindowsInkRecognizer", UnavailableRecognizer)
     captured.clear()
@@ -337,6 +337,7 @@ def test_main_combines_startup_warnings(monkeypatch):
     assert app.main([]) == 0
     message = captured["message"]
     assert "未安装中文手写组件" in message
+    assert "Windows Ink 不可用" not in message
     assert "权威字库不可用" in message
 
 
@@ -520,6 +521,7 @@ def test_main_marks_missing_chinese_handwriting(monkeypatch):
     assert captured["window"].handwriting_unavailable is True
     assert captured["window"].local_recognizer_factory is MissingChineseRecognizer
     assert "中文手写组件" in captured["message"]
+    assert "Windows Ink 不可用" not in captured["message"]
     assert len(scheduled) == 1
     assert scheduled[0].__self__ is captured["window"]
     assert scheduled[0].__name__ == "show_handwriting_setup"
@@ -545,3 +547,25 @@ def test_main_smoke_skips_handwriting_setup(monkeypatch):
     assert captured["window"].handwriting_missing is True
     assert scheduled == []
     assert "handwriting_setup" not in captured.get("events", [])
+
+
+def test_main_generic_windows_ink_failure_does_not_schedule(monkeypatch):
+    captured = {}
+    scheduled = []
+    _install_fakes(monkeypatch, captured, smoke=False)
+
+    class UnavailableRecognizer:
+        def __init__(self):
+            raise LocalRecognizerUnavailable("Windows Ink 不可用")
+
+    monkeypatch.setattr(app, "WindowsInkRecognizer", UnavailableRecognizer)
+    monkeypatch.setattr(
+        app.QTimer,
+        "singleShot",
+        lambda delay, callback: scheduled.append((delay, callback)),
+    )
+
+    assert app.main([]) == 0
+    assert captured["window"].handwriting_missing is False
+    assert captured["window"].handwriting_unavailable is True
+    assert scheduled == []

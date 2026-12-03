@@ -24,7 +24,7 @@
 - Modify: `README.md` — installation guide and fallback behavior.
 - Modify: `openspec/changes/add-handwriting-setup-guide/tasks.md` — tick after verification.
 
-Baseline: `main` at `2c1558d` with 509 passing tests. New tests: 1 exception-boundary + 4 dialog + 10 MainWindow flow + 2 app = 17. Expected full suite: 526 passed.
+Baseline: `main` at `2c1558d` with 509 passing tests. New tests: 1 exception-boundary + 4 dialog + 10 MainWindow flow + 3 app = 18. Expected full suite: 527 passed.
 
 ---
 
@@ -906,7 +906,15 @@ git commit -m "feat: add handwriting setup startup flow"
 
 #### Review hardening (Task 4)
 
-TDD reconciliation updated the pre-existing startup tests to the new behavior: `test_main_combines_startup_warnings` now raises `ChineseHandwritingUnavailable` and asserts the Chinese-handwriting warning, and `test_app_warns_when_windows_ink_unavailable_without_model` keeps the generic `LocalRecognizerUnavailable` while asserting the new Windows Ink warning. The final full-suite count is 526.
+TDD reconciliation updated the pre-existing startup tests to the new behavior: `test_main_combines_startup_warnings` now raises `ChineseHandwritingUnavailable` and asserts the Chinese-handwriting warning, and `test_app_warns_when_windows_ink_unavailable_without_model` keeps the generic `LocalRecognizerUnavailable` while asserting the new Windows Ink warning.
+
+Code-quality review further hardened the startup coverage:
+
+- A non-smoke generic Windows Ink failure is tested to set `handwriting_unavailable` without `handwriting_missing` and to not schedule the setup guide.
+- Missing-Chinese paths assert that the generic `Windows Ink 不可用` warning is absent.
+- A stale generic exception message in `test_main_injects_local_lookup` was corrected to `Windows Ink 不可用`.
+
+The final count is 18 new tests and an expected full suite of 527 passed.
 
 ---
 
@@ -991,7 +999,7 @@ git diff --check
 openspec validate --all --strict
 ```
 
-Expected: `526 passed`; ruff/mypy/diff-check clean; OpenSpec `9 passed, 0 failed`.
+Expected: `527 passed`; ruff/mypy/diff-check clean; OpenSpec `9 passed, 0 failed`.
 
 - [ ] **Step 2: Build the exe**
 

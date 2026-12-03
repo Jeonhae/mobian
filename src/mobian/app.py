@@ -105,6 +105,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     notebook_service = NotebookService(TSVRepository(Path(settings.notebook_path)))
     handwriting_missing = False
     handwriting_unavailable = False
+    # ChineseHandwritingUnavailable subclasses LocalRecognizerUnavailable;
+    # catch the specific case first.
     try:
         local_recognizer = WindowsInkRecognizer()
     except ChineseHandwritingUnavailable:
