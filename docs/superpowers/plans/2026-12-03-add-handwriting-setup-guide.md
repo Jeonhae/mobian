@@ -24,7 +24,7 @@
 - Modify: `README.md` — installation guide and fallback behavior.
 - Modify: `openspec/changes/add-handwriting-setup-guide/tasks.md` — tick after verification.
 
-Baseline: `main` at `2c1558d` with 509 passing tests. New tests: 4 dialog + 7 MainWindow flow + 2 app = 13. Expected full suite: 522 passed.
+Baseline: `main` at `2c1558d` with 509 passing tests. New tests: 1 exception-boundary + 4 dialog + 7 MainWindow flow + 2 app = 14. Expected full suite: 523 passed.
 
 ---
 
@@ -974,7 +974,7 @@ git diff --check
 openspec validate --all --strict
 ```
 
-Expected: `522 passed`; ruff/mypy/diff-check clean; OpenSpec `9 passed, 0 failed`.
+Expected: `523 passed`; ruff/mypy/diff-check clean; OpenSpec `9 passed, 0 failed`.
 
 - [ ] **Step 2: Build the exe**
 
