@@ -904,6 +904,10 @@ git add src/mobian/app.py tests/test_app.py
 git commit -m "feat: add handwriting setup startup flow"
 ```
 
+#### Review hardening (Task 4)
+
+TDD reconciliation updated the pre-existing startup tests to the new behavior: `test_main_combines_startup_warnings` now raises `ChineseHandwritingUnavailable` and asserts the Chinese-handwriting warning, and `test_app_warns_when_windows_ink_unavailable_without_model` keeps the generic `LocalRecognizerUnavailable` while asserting the new Windows Ink warning. The final full-suite count is 526.
+
 ---
 
 ### Task 5: Update README

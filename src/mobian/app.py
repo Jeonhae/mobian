@@ -5,7 +5,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QStandardPaths
+from PySide6.QtCore import QStandardPaths, QTimer
 from PySide6.QtWidgets import QApplication
 
 from mobian.core.dictionary import DictionaryRegistry
@@ -13,13 +13,21 @@ from mobian.infra.config_store import ConfigStore
 from mobian.infra.timing import configure_timing_log, log_timing
 from mobian.infra.tsv_repository import TSVRepository
 from mobian.infra.unihan import UnihanDictionary
-from mobian.infra.windows_ink import LocalRecognizerUnavailable, WindowsInkRecognizer
+from mobian.infra.windows_ink import (
+    ChineseHandwritingUnavailable,
+    LocalRecognizerUnavailable,
+    WindowsInkRecognizer,
+)
 from mobian.infra.word_dictionary import WordDictionary
 from mobian.services.lookup_service import DICTIONARY_UNAVAILABLE_WARNING, LookupService
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import SettingsService
 from mobian.ui.icons import load_app_icon
-from mobian.ui.main_window import MainWindow
+from mobian.ui.main_window import (
+    HANDWRITING_MISSING_WARNING,
+    WINDOWS_INK_UNAVAILABLE_WARNING,
+    MainWindow,
+)
 
 APP_USER_MODEL_ID = "mobian"
 CHINESE_DICTIONARY_RESOURCE = "data/chinese_dictionary.json.gz"
@@ -95,10 +103,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     settings = settings_service.load()
     notebook_service = NotebookService(TSVRepository(Path(settings.notebook_path)))
+    handwriting_missing = False
+    handwriting_unavailable = False
     try:
         local_recognizer = WindowsInkRecognizer()
+    except ChineseHandwritingUnavailable:
+        local_recognizer = None
+        handwriting_missing = True
+        handwriting_unavailable = True
     except LocalRecognizerUnavailable:
         local_recognizer = None
+        handwriting_unavailable = True
     unihan = _load_dictionary(UnihanDictionary())
     chinese = _load_dictionary(
         UnihanDictionary(
@@ -130,15 +145,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         lookup_service,
         notebook_service,
         local_recognizer=local_recognizer,
+        local_recognizer_factory=WindowsInkRecognizer,
+        handwriting_missing=handwriting_missing,
+        handwriting_unavailable=handwriting_unavailable,
         dictionary=dictionary,
         word_dictionary=word_dictionary,
     )
     window.setWindowIcon(app_icon)
     warnings: list[str] = []
-    if local_recognizer is None:
-        warnings.append(
-            "Windows 手写识别不可用，本地识别不可用；请检查中文手写语言包和 Windows Ink 支持后重启"
-        )
+    if handwriting_missing:
+        warnings.append(HANDWRITING_MISSING_WARNING)
+    elif handwriting_unavailable:
+        warnings.append(WINDOWS_INK_UNAVAILABLE_WARNING)
     warnings.extend(dictionary_warnings)
     if dictionary is None:
         warnings.append(DICTIONARY_UNAVAILABLE_WARNING)
@@ -149,4 +167,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     if os.environ.get("MOBIAN_SMOKE_TEST") == "1":
         qt_app.processEvents()
         return 0
+    if handwriting_missing:
+        QTimer.singleShot(0, window.show_handwriting_setup)
     return qt_app.exec()
