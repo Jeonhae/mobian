@@ -569,3 +569,20 @@ def test_main_generic_windows_ink_failure_does_not_schedule(monkeypatch):
     assert captured["window"].handwriting_missing is False
     assert captured["window"].handwriting_unavailable is True
     assert scheduled == []
+
+
+def test_main_available_recognizer_does_not_schedule(monkeypatch):
+    captured = {}
+    scheduled = []
+    _install_fakes(monkeypatch, captured, smoke=False)
+
+    monkeypatch.setattr(
+        app.QTimer,
+        "singleShot",
+        lambda delay, callback: scheduled.append((delay, callback)),
+    )
+
+    assert app.main([]) == 0
+    assert captured["window"].handwriting_missing is False
+    assert captured["window"].handwriting_unavailable is False
+    assert scheduled == []

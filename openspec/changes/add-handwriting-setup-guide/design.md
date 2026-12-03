@@ -82,7 +82,7 @@ HandwritingSetupDialog(QDialog)
 
 - 模态弹窗，内容居中、自动换行。
 - “稍后”为默认按钮，避免按 Enter 意外打开 Windows 设置。
-- “重新检测”期间禁用“重新检测”按钮并显示“检测中…”；保留“稍后”可关闭弹窗，避免检测卡住时无法退出。
+- “重新检测”期间禁用“重新检测”按钮并显示“检测中…”；保留“稍后”可关闭弹窗。检测在 UI 线程同步执行，按钮虽保持可点但在工厂返回前无法被处理；识别器构造预期很快，不宣称能中断卡死的构造函数。
 - 打开设置由 `MainWindow` 处理：`QDesktopServices.openUrl(QUrl("ms-settings:regionlanguage"))`。
 - “稍后”关闭弹窗，本次会话不再自动弹出；状态栏保留缺组件提示。
 - “重新检测”失败时弹窗保持打开，显示异常 message，不崩溃。
@@ -104,13 +104,13 @@ factory()
              状态栏提示“中文手写组件已就绪”
 ```
 
-重检时若发现 Windows Ink 不可用，会退出缺组件状态并隐藏状态栏入口，避免继续提示用户安装语言组件。
+重检时若发现 Windows Ink 不可用，会退出缺组件状态并隐藏状态栏入口，同时把状态栏提示切换为 Windows Ink 不可用，避免继续提示用户安装语言组件或点击已隐藏的“安装手写组件”按钮。
 
 不重建设置、不重载生词本、不切换页签。若后续发现 Windows Ink 需要重新创建更完整的服务，再单独设计。
 
 ### 5. 缺组件时显式提供手动输入
 
-`MainWindow._on_query` 在渲染并确认画布非空后，如果 `local_recognizer is None`：
+`MainWindow._on_query` 在渲染并确认画布非空后，如果 `_handwriting_unavailable` 为真：
 
 ```text
 candidate_panel.set_text_candidates([], warning=缺组件提示)

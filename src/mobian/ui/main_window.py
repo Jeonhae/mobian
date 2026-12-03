@@ -301,6 +301,7 @@ class MainWindow(QMainWindow):
             self._handwriting_unavailable = True
             self._local_recognizer_warning = WINDOWS_INK_UNAVAILABLE_WARNING
             self.handwriting_setup_button.hide()
+            self.statusBar().showMessage(WINDOWS_INK_UNAVAILABLE_WARNING)
             dialog.show_error("Windows Ink 不可用，请检查系统后重试")
         except Exception as exc:
             dialog.show_error(f"检测失败：{exc}")
@@ -324,6 +325,7 @@ class MainWindow(QMainWindow):
     ) -> None:
         if self._handwriting_setup_dialog is dialog:
             self._handwriting_setup_dialog = None
+            dialog.deleteLater()
 
     def _rebuild_lookup(self) -> None:
         settings = self.settings_service.load()

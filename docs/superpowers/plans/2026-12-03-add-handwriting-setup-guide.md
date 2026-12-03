@@ -24,7 +24,7 @@
 - Modify: `README.md` — installation guide and fallback behavior.
 - Modify: `openspec/changes/add-handwriting-setup-guide/tasks.md` — tick after verification.
 
-Baseline: `main` at `2c1558d` with 509 passing tests. New tests: 1 exception-boundary + 4 dialog + 10 MainWindow flow + 3 app = 18. Expected full suite: 527 passed.
+Baseline: `main` at `2c1558d` with 509 passing tests. New tests: 1 exception-boundary + 4 dialog + 10 MainWindow flow + 4 app = 19. Expected full suite: 528 passed.
 
 ---
 
@@ -671,7 +671,7 @@ Code-quality review added the following behavior and test hardening:
 - `HandwritingSetupDialog.clear_error()` clears stale errors, and `_open_language_settings` treats an exception from `QDesktopServices.openUrl` as a failure instead of crashing.
 - The manual-input fallback in `_on_query` uses `_reset_multi_result()` so stale text, visible chars, char-view state, group/word workers, and result cards are cleared. It also re-enables the query button.
 - A factory returning `None` in the retry success path is reported as a failure instead of installing an unusable recognizer.
-- Added 3 flow tests (dialog reuse, open-settings failure, Windows Ink retry), bringing the plan to 17 new tests and an expected full suite of 526 passed.
+- Added 3 flow tests (dialog reuse, open-settings failure, Windows Ink retry). The final counts after all review hardening are 19 new tests and 528 passed.
 
 ---
 
@@ -914,7 +914,7 @@ Code-quality review further hardened the startup coverage:
 - Missing-Chinese paths assert that the generic `Windows Ink 不可用` warning is absent.
 - A stale generic exception message in `test_main_injects_local_lookup` was corrected to `Windows Ink 不可用`.
 
-The final count is 18 new tests and an expected full suite of 527 passed.
+The final count is 19 new tests and an expected full suite of 528 passed.
 
 ---
 
@@ -923,7 +923,7 @@ The final count is 18 new tests and an expected full suite of 527 passed.
 **Files:**
 - Modify: `README.md`
 
-**Review hardening (Task 5):** Windows 10 uses the `下载` button label (not `安装`); manual-input timing is stated explicitly (after writing a stroke and clicking `查询`); table and limitation wording name Windows 语言功能 / FOD and "不安装或分发". These are README-only edits; the final suite remains 527 passed.
+**Review hardening (Task 5):** Windows 10 uses the `下载` button label (not `安装`); manual-input timing is stated explicitly (after writing a stroke and clicking `查询`); table and limitation wording name Windows 语言功能 / FOD and "不安装或分发". These are README-only edits; the final suite remains 528 passed.
 
 - [ ] **Step 1: Update the environment table**
 
@@ -1003,7 +1003,7 @@ git diff --check
 openspec validate --all --strict
 ```
 
-Expected: `527 passed`; ruff/mypy/diff-check clean; OpenSpec `9 passed, 0 failed`.
+Expected: `528 passed`; ruff/mypy/diff-check clean; OpenSpec `9 passed, 0 failed`.
 
 - [ ] **Step 2: Build the exe**
 
@@ -1057,6 +1057,19 @@ After verification, tick the boxes in `openspec/changes/add-handwriting-setup-gu
 git add openspec/changes/add-handwriting-setup-guide/tasks.md
 git commit -m "docs: mark handwriting setup guide verified"
 ```
+
+---
+
+#### Review hardening (final)
+
+Final branch review fixed one Important issue and a few cleanup items:
+
+- `_retry_handwriting` now sets the status bar to `WINDOWS_INK_UNAVAILABLE_WARNING` when a retry discovers Windows Ink is unavailable, so it no longer tells the user to click the now-hidden “安装手写组件” button.
+- Added a normal-recognizer non-scheduling test (`test_main_available_recognizer_does_not_schedule`) proving startup schedules no setup dialog when recognition is available.
+- `_clear_handwriting_setup_dialog` now calls `dialog.deleteLater()` after clearing its reference.
+- Design wording was aligned with the code’s `_handwriting_unavailable` guard, and the “稍后” busy-state note now states that detection runs synchronously on the UI thread with no claim of interrupting a hung constructor.
+
+Final counts: 19 new tests, 528 passed.
 
 ---
 

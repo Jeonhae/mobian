@@ -176,6 +176,8 @@ def test_retry_windows_ink_failure_hides_setup_entry(qtbot):
     assert window._handwriting_unavailable is True
     assert window.handwriting_setup_button.isHidden()
     assert "Windows Ink 不可用" in dialog.error_label.text()
+    assert "Windows Ink 不可用" in window.statusBar().currentMessage()
+    assert "安装手写组件" not in window.statusBar().currentMessage()
 
 
 def test_query_without_handwriting_shows_manual_input(qtbot):
