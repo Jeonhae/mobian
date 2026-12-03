@@ -10,7 +10,8 @@ def test_dialog_content_and_buttons(qtbot):
     assert dialog.windowTitle() == "安装中文手写组件"
     assert dialog.isModal()
     assert "中文手写组件" in dialog.message_label.text()
-    assert "手写 -> 安装" in dialog.message_label.text()
+    assert "Windows 10 为“下载”" in dialog.message_label.text()
+    assert dialog.later_button.isDefault()
     assert dialog.message_label.wordWrap()
     assert dialog.message_label.alignment() & Qt.AlignmentFlag.AlignHCenter
     assert dialog.settings_button.text() == "打开语言设置"

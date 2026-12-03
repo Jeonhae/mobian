@@ -128,7 +128,8 @@ def test_dialog_content_and_buttons(qtbot):
     assert dialog.windowTitle() == "安装中文手写组件"
     assert dialog.isModal()
     assert "中文手写组件" in dialog.message_label.text()
-    assert "手写 -> 安装" in dialog.message_label.text()
+    assert "Windows 10 为“下载”" in dialog.message_label.text()
+    assert dialog.later_button.isDefault()
     assert dialog.message_label.wordWrap()
     assert dialog.message_label.alignment() & Qt.AlignmentFlag.AlignHCenter
     assert dialog.settings_button.text() == "打开语言设置"
@@ -216,9 +217,9 @@ class HandwritingSetupDialog(QDialog):
 
         self.message_label = QLabel(
             "手写识别需要 Windows 中文手写组件。\n"
-            "1. 打开“语言和区域”\n"
-            "2. 中文(简体) -> 语言选项\n"
-            "3. 手写 -> 安装",
+            "1. 打开“语言和区域”（Windows 10 为“语言”）\n"
+            "2. 中文(简体) -> 语言选项（Windows 10 为“选项”）\n"
+            "3. 手写 -> 安装（Windows 10 为“下载”）",
             self,
         )
         self.message_label.setObjectName("handwritingSetupMessage")
@@ -234,6 +235,7 @@ class HandwritingSetupDialog(QDialog):
         self.settings_button = QPushButton("打开语言设置", self)
         self.retry_button = QPushButton("重新检测", self)
         self.later_button = QPushButton("稍后", self)
+        self.later_button.setDefault(True)
         self.settings_button.clicked.connect(
             lambda: self.settingsRequested.emit()
         )

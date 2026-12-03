@@ -72,15 +72,16 @@ window.show()
 ```text
 HandwritingSetupDialog(QDialog)
   title: 安装中文手写组件
-  message: 说明缺少 Windows 中文手写组件和安装步骤
+  message: 说明缺少 Windows 中文手写组件和安装步骤，并标注 Windows 10 与 11 的菜单差异
   buttons:
     [打开语言设置] -> settingsRequested
     [重新检测]     -> retryRequested
-    [稍后]         -> laterRequested
+    [稍后]         -> laterRequested (默认按钮)
   error_label: 重新检测失败时显示可读原因
 ```
 
 - 模态弹窗，内容居中、自动换行。
+- “稍后”为默认按钮，避免按 Enter 意外打开 Windows 设置。
 - “重新检测”期间禁用“重新检测”按钮并显示“检测中…”；保留“稍后”可关闭弹窗，避免检测卡住时无法退出。
 - 打开设置由 `MainWindow` 处理：`QDesktopServices.openUrl(QUrl("ms-settings:regionlanguage"))`。
 - “稍后”关闭弹窗，本次会话不再自动弹出；状态栏保留缺组件提示。
