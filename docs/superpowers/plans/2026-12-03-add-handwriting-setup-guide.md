@@ -923,12 +923,14 @@ The final count is 18 new tests and an expected full suite of 527 passed.
 **Files:**
 - Modify: `README.md`
 
+**Review hardening (Task 5):** Windows 10 uses the `下载` button label (not `安装`); manual-input timing is stated explicitly (after writing a stroke and clicking `查询`); table and limitation wording name Windows 语言功能 / FOD and "不安装或分发". These are README-only edits; the final suite remains 527 passed.
+
 - [ ] **Step 1: Update the environment table**
 
 Change the handwrite row in `## 环境要求` to:
 
 ```markdown
-| 手写识别 | 系统中已安装中文手写组件（Windows 功能） |
+| 手写识别 | 系统中已安装中文手写组件（Windows 语言功能 / FOD） |
 ```
 
 - [ ] **Step 2: Replace the installation paragraph**
@@ -945,11 +947,13 @@ with:
 中文手写组件安装位置：
 
 - **Windows 11**：设置 → 时间和语言 → 语言和区域 → 中文(简体) → 语言选项 → 手写 → 安装。
-- **Windows 10**：设置 → 时间和语言 → 语言 → 中文(简体) → 选项 → 手写 → 安装。
+- **Windows 10**：设置 → 时间和语言 → 语言 → 中文(简体) → 选项 → 手写 → 下载。
 
 如果列表中没有中文，先添加中文语言。Windows 10 可能需要管理员权限；Windows 11 标准用户通常可以直接安装。
 
-mobian 不随程序分发微软语言包/FOD，安装由 Windows 设置和 Windows Update 完成。缺少组件时，启动会显示安装引导，状态栏也保留“安装手写组件”入口；关闭引导后仍可在候选面板手动输入一个字或词。
+mobian 不随程序分发微软语言包/功能按需（Feature on Demand，FOD）组件。安装通常通过 Windows 设置完成（多数情况下经 Windows Update 下载）；离线或企业环境可使用微软官方语言与可选功能介质。
+
+缺少组件时，启动会显示安装引导，状态栏也保留“安装手写组件”入口。关闭引导后，在画布上写一笔并点击“查询”，候选面板会显示手动输入入口，可直接输入一个字或词。
 ```
 
 - [ ] **Step 3: Update the known-limitations bullet**
@@ -963,17 +967,17 @@ Change:
 to:
 
 ```markdown
-- 仅支持 Windows；依赖 Windows Ink 与中文手写组件；应用不自动安装或分发微软 FOD。
+- 仅支持 Windows；依赖 Windows Ink 与中文手写组件；应用不安装或分发微软 FOD。
 ```
 
 - [ ] **Step 4: Verify the README diff and asset claim**
 
 ```powershell
 git diff --check
-rg -n "中文手写组件|ms-settings|FOD|安装手写组件" README.md
+rg -n "Windows 10|下载|手动输入|FOD|语言功能" README.md
 ```
 
-Expected: the new wording is present; no whitespace errors; no CAB/ISO path is added.
+Expected: the Windows 10 path says `下载`; manual-input timing is explicit; no whitespace errors; no CAB/ISO/MSU path is added.
 
 - [ ] **Step 5: Commit**
 
