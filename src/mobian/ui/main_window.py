@@ -1,9 +1,10 @@
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -22,6 +23,10 @@ from mobian.core.text import fallback_chars, visible_chars
 from mobian.core.validation import ModelOutputError, normalize_char
 from mobian.infra.timing import log_timing
 from mobian.infra.tsv_repository import TSVRepository
+from mobian.infra.windows_ink import (
+    ChineseHandwritingUnavailable,
+    LocalRecognizerUnavailable,
+)
 from mobian.infra.word_dictionary import WordDictionary, WordEntry
 from mobian.services.lookup_service import (
     MULTIPLE_CANDIDATES_WARNING,
@@ -37,6 +42,7 @@ from mobian.ui.candidate_panel import (
 )
 from mobian.ui.canvas import Canvas
 from mobian.ui.customization import CustomizationDialog
+from mobian.ui.handwriting_setup import HandwritingSetupDialog
 from mobian.ui.notebook_view import NotebookView
 from mobian.ui.result_panel import (
     GroupResultView,
@@ -51,6 +57,13 @@ from mobian.ui.worker import (
     WordLookupWorker,
 )
 
+HANDWRITING_MISSING_WARNING = (
+    "未安装中文手写组件，请点击状态栏的“安装手写组件”；也可手动输入"
+)
+WINDOWS_INK_UNAVAILABLE_WARNING = (
+    "Windows Ink 不可用，请检查系统后重启；也可手动输入"
+)
+
 
 class MainWindow(QMainWindow):
     def __init__(
@@ -61,6 +74,9 @@ class MainWindow(QMainWindow):
         parent: QWidget | None = None,
         *,
         local_recognizer: Any | None = None,
+        local_recognizer_factory: Callable[[], Any] | None = None,
+        handwriting_missing: bool = False,
+        handwriting_unavailable: bool = False,
         dictionary: Any | None = None,
         word_dictionary: WordDictionary | None = None,
     ) -> None:
@@ -75,6 +91,16 @@ class MainWindow(QMainWindow):
             else getattr(lookup_service, "dictionary", None)
         )
         self.word_dictionary = word_dictionary
+        self.local_recognizer_factory = local_recognizer_factory
+        self._handwriting_missing = handwriting_missing
+        self._handwriting_unavailable = handwriting_unavailable or handwriting_missing
+        if handwriting_missing:
+            self._local_recognizer_warning = HANDWRITING_MISSING_WARNING
+        elif handwriting_unavailable:
+            self._local_recognizer_warning = WINDOWS_INK_UNAVAILABLE_WARNING
+        else:
+            self._local_recognizer_warning = None
+        self._handwriting_setup_dialog: HandwritingSetupDialog | None = None
         self._word_generation = 0
         self._word_worker: WordLookupWorker | None = None
         self._recognition_worker: TextRecognitionWorker | None = None
@@ -175,6 +201,14 @@ class MainWindow(QMainWindow):
         content.addWidget(tabs, 1)
         outer.addLayout(content, 1)
         self.setCentralWidget(central)
+        self.handwriting_setup_button = QPushButton("安装手写组件")
+        self.handwriting_setup_button.setObjectName("handwritingSetupButton")
+        self.handwriting_setup_button.setFlat(True)
+        self.handwriting_setup_button.setVisible(handwriting_missing)
+        self.handwriting_setup_button.clicked.connect(
+            lambda: self.show_handwriting_setup()
+        )
+        self.statusBar().addPermanentWidget(self.handwriting_setup_button)
         self.statusBar().showMessage("准备就绪")
         self.notebook_view.refresh()
 
@@ -221,6 +255,62 @@ class MainWindow(QMainWindow):
     def _show_customization_dialog(self) -> None:
         CustomizationDialog(self).exec()
 
+    def show_handwriting_setup(self) -> None:
+        if not self._handwriting_missing:
+            return
+        if self._handwriting_setup_dialog is not None:
+            self._handwriting_setup_dialog.raise_()
+            self._handwriting_setup_dialog.activateWindow()
+            return
+        dialog = HandwritingSetupDialog(self)
+        self._handwriting_setup_dialog = dialog
+        dialog.settingsRequested.connect(
+            lambda: self._open_language_settings(dialog)
+        )
+        dialog.retryRequested.connect(
+            lambda: self._retry_handwriting(dialog)
+        )
+        dialog.finished.connect(
+            lambda _result: self._clear_handwriting_setup_dialog(dialog)
+        )
+        dialog.exec()
+
+    def _open_language_settings(self, dialog: HandwritingSetupDialog) -> None:
+        if not QDesktopServices.openUrl(QUrl("ms-settings:regionlanguage")):
+            dialog.show_error("无法打开 Windows 设置，请手动打开语言和区域")
+
+    def _retry_handwriting(self, dialog: HandwritingSetupDialog) -> None:
+        factory = self.local_recognizer_factory
+        if factory is None:
+            dialog.show_error("无法重新检测，请重启应用")
+            return
+        dialog.set_retrying(True)
+        try:
+            recognizer = factory()
+        except ChineseHandwritingUnavailable:
+            dialog.show_error("仍未检测到中文手写组件，请完成安装后重试")
+        except LocalRecognizerUnavailable:
+            dialog.show_error("Windows Ink 不可用，请检查系统后重试")
+        except Exception as exc:
+            dialog.show_error(f"检测失败：{exc}")
+        else:
+            self.local_recognizer = recognizer
+            self.lookup_service.local_recognizer = recognizer
+            self._handwriting_missing = False
+            self._handwriting_unavailable = False
+            self._local_recognizer_warning = None
+            self.handwriting_setup_button.hide()
+            self.statusBar().showMessage("中文手写组件已就绪")
+            dialog.accept()
+        finally:
+            dialog.set_retrying(False)
+
+    def _clear_handwriting_setup_dialog(
+        self, dialog: HandwritingSetupDialog
+    ) -> None:
+        if self._handwriting_setup_dialog is dialog:
+            self._handwriting_setup_dialog = None
+
     def _rebuild_lookup(self) -> None:
         settings = self.settings_service.load()
         notebook_service = NotebookService(TSVRepository(Path(settings.notebook_path)))
@@ -247,6 +337,15 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("请先在画布上写字")
             return
         self._cancel_workers()
+        if self._handwriting_unavailable:
+            warning = self._local_recognizer_warning or HANDWRITING_MISSING_WARNING
+            self.result_panel.set_group_states([])
+            self.result_panel.clear_word()
+            self._query_png = None
+            self._query_strokes = None
+            self.candidate_panel.set_text_candidates([], warning=warning)
+            self.statusBar().showMessage(warning)
+            return
         token = self._query_token
         self._favorite_warning = None
         self._query_png = png

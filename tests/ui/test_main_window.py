@@ -148,11 +148,25 @@ class FakeNotebook:
         self.rows = [row for row in self.rows if row.get("字") != char]
 
 
-def make_window(qtbot, lookup=None, notebook=None, *, word_dictionary=None):
+def make_window(
+    qtbot,
+    lookup=None,
+    notebook=None,
+    *,
+    word_dictionary=None,
+    local_recognizer=None,
+    local_recognizer_factory=None,
+    handwriting_missing=False,
+    handwriting_unavailable=False,
+):
     window = MainWindow(
         FakeSettings(),
         lookup or FakeLookup(),
         notebook or FakeNotebook(),
+        local_recognizer=local_recognizer,
+        local_recognizer_factory=local_recognizer_factory,
+        handwriting_missing=handwriting_missing,
+        handwriting_unavailable=handwriting_unavailable,
         word_dictionary=word_dictionary,
     )
     qtbot.addWidget(window)
