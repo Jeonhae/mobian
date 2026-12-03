@@ -94,6 +94,7 @@ class MainWindow(QMainWindow):
         self.local_recognizer_factory = local_recognizer_factory
         self._handwriting_missing = handwriting_missing
         self._handwriting_unavailable = handwriting_unavailable or handwriting_missing
+        self._local_recognizer_warning: str | None
         if handwriting_missing:
             self._local_recognizer_warning = HANDWRITING_MISSING_WARNING
         elif handwriting_unavailable:
