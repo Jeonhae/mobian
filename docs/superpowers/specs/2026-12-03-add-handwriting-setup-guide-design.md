@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-03
 
-**Status:** Proposed
+**Status:** Implemented and verified
 
-**OpenSpec change:** `openspec/changes/add-handwriting-setup-guide/`
+**OpenSpec change:** `openspec/changes/archive/2026-12-03-add-handwriting-setup-guide/`
 
 ## Context
 
