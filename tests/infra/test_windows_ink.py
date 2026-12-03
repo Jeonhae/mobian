@@ -17,6 +17,22 @@ def test_missing_winrt_is_reported_as_unavailable(monkeypatch):
         WindowsInkRecognizer()
 
 
+def test_container_failure_stays_base_unavailable(monkeypatch):
+    class BrokenContainer:
+        def __init__(self):
+            raise RuntimeError("container init failed")
+
+    module = types.ModuleType("winrt.windows.ui.input.inking")
+    module.InkRecognizerContainer = BrokenContainer
+    monkeypatch.setitem(sys.modules, "winrt.windows.ui.input.inking", module)
+
+    with pytest.raises(LocalRecognizerUnavailable) as exc:
+        WindowsInkRecognizer()
+
+    assert type(exc.value) is LocalRecognizerUnavailable
+    assert not isinstance(exc.value, ChineseHandwritingUnavailable)
+
+
 def test_no_chinese_recognizer_is_reported_as_unavailable(monkeypatch):
     class FakeContainer:
         def get_recognizers(self):
@@ -28,6 +44,7 @@ def test_no_chinese_recognizer_is_reported_as_unavailable(monkeypatch):
     module = types.ModuleType("winrt.windows.ui.input.inking")
     module.InkRecognizerContainer = FakeContainer
     monkeypatch.setitem(sys.modules, "winrt.windows.ui.input.inking", module)
+    assert issubclass(ChineseHandwritingUnavailable, LocalRecognizerUnavailable)
     with pytest.raises(ChineseHandwritingUnavailable, match="中文"):
         WindowsInkRecognizer()
 
