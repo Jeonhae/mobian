@@ -74,6 +74,10 @@ class HandwritingSetupDialog(QDialog):
         self.error_label.setText(message)
         self.error_label.show()
 
+    def clear_error(self) -> None:
+        self.error_label.clear()
+        self.error_label.hide()
+
     def _on_later(self) -> None:
         self.laterRequested.emit()
         self.reject()

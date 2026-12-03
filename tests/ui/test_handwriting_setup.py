@@ -59,3 +59,6 @@ def test_dialog_error_label_is_visible(qtbot):
     dialog.show_error("Windows Ink 不可用")
     assert not dialog.error_label.isHidden()
     assert dialog.error_label.text() == "Windows Ink 不可用"
+
+    dialog.clear_error()
+    assert dialog.error_label.isHidden()

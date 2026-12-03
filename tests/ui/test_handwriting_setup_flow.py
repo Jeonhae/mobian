@@ -1,10 +1,14 @@
 from PySide6.QtCore import QUrl
+from PySide6.QtWidgets import QDialog
 
-from mobian.infra.windows_ink import ChineseHandwritingUnavailable
+from mobian.infra.windows_ink import (
+    ChineseHandwritingUnavailable,
+    LocalRecognizerUnavailable,
+)
 from mobian.ui import main_window as main_window_module
 from mobian.ui.candidate_panel import CandidatePanelState
 from mobian.ui.handwriting_setup import HandwritingSetupDialog
-from tests.ui.test_main_window import draw_stroke, make_window
+from tests.ui.test_main_window import FakeTextService, draw_stroke, make_window
 
 
 def test_setup_button_visibility(qtbot):
@@ -24,6 +28,7 @@ def test_setup_button_opens_dialog(qtbot, monkeypatch):
 
     def fake_exec(self):
         calls.append(self)
+        self.finished.emit(0)
         return 0
 
     monkeypatch.setattr(
@@ -39,6 +44,29 @@ def test_setup_button_opens_dialog(qtbot, monkeypatch):
 
     assert len(calls) == 1
     assert calls[0].windowTitle() == "安装中文手写组件"
+    assert window._handwriting_setup_dialog is None
+
+
+def test_setup_button_reuses_active_dialog(qtbot, monkeypatch):
+    dialogs = []
+
+    def fake_exec(self):
+        dialogs.append(self)
+        return 0
+
+    monkeypatch.setattr(
+        main_window_module.HandwritingSetupDialog, "exec", fake_exec
+    )
+    window = make_window(
+        qtbot,
+        handwriting_missing=True,
+        handwriting_unavailable=True,
+    )
+
+    window.show_handwriting_setup()
+    window.show_handwriting_setup()
+
+    assert len(dialogs) == 1
 
 
 def test_open_language_settings_uses_ms_settings(qtbot, monkeypatch):
@@ -65,6 +93,26 @@ def test_open_language_settings_uses_ms_settings(qtbot, monkeypatch):
     assert dialog.error_label.isHidden()
 
 
+def test_open_language_settings_failure_shows_error(qtbot, monkeypatch):
+    monkeypatch.setattr(
+        main_window_module.QDesktopServices,
+        "openUrl",
+        lambda url: False,
+    )
+    window = make_window(
+        qtbot,
+        handwriting_missing=True,
+        handwriting_unavailable=True,
+    )
+    dialog = HandwritingSetupDialog(window)
+    qtbot.addWidget(dialog)
+
+    window._open_language_settings(dialog)
+
+    assert not dialog.error_label.isHidden()
+    assert "无法打开 Windows 设置" in dialog.error_label.text()
+
+
 def test_retry_success_updates_recognizer(qtbot):
     recognizer = object()
     window = make_window(
@@ -81,8 +129,11 @@ def test_retry_success_updates_recognizer(qtbot):
     assert window.local_recognizer is recognizer
     assert window.lookup_service.local_recognizer is recognizer
     assert window._handwriting_missing is False
+    assert window._handwriting_unavailable is False
+    assert window._local_recognizer_warning is None
     assert window.handwriting_setup_button.isHidden()
     assert window.statusBar().currentMessage() == "中文手写组件已就绪"
+    assert dialog.result() == QDialog.DialogCode.Accepted
 
 
 def test_retry_failure_keeps_dialog_and_shows_reason(qtbot):
@@ -103,11 +154,35 @@ def test_retry_failure_keeps_dialog_and_shows_reason(qtbot):
     assert window._handwriting_missing is True
     assert not dialog.error_label.isHidden()
     assert "仍未检测到中文手写组件" in dialog.error_label.text()
+    assert dialog.retry_button.isEnabled()
+
+
+def test_retry_windows_ink_failure_hides_setup_entry(qtbot):
+    def fail():
+        raise LocalRecognizerUnavailable("Windows Ink 不可用")
+
+    window = make_window(
+        qtbot,
+        handwriting_missing=True,
+        handwriting_unavailable=True,
+        local_recognizer_factory=fail,
+    )
+    dialog = HandwritingSetupDialog(window)
+    qtbot.addWidget(dialog)
+
+    window._retry_handwriting(dialog)
+
+    assert window._handwriting_missing is False
+    assert window._handwriting_unavailable is True
+    assert window.handwriting_setup_button.isHidden()
+    assert "Windows Ink 不可用" in dialog.error_label.text()
 
 
 def test_query_without_handwriting_shows_manual_input(qtbot):
+    service = FakeTextService()
     window = make_window(
         qtbot,
+        service,
         handwriting_missing=True,
         handwriting_unavailable=True,
     )
@@ -117,7 +192,10 @@ def test_query_without_handwriting_shows_manual_input(qtbot):
 
     assert window.candidate_panel.state is CandidatePanelState.READY
     assert window.candidate_panel.manual_input is not None
+    assert window.candidate_panel.manual_input.isEnabled()
     assert "未安装中文手写组件" in window.statusBar().currentMessage()
+    assert window.query_button.isEnabled()
+    assert service.text_calls == 0
     assert window._recognition_worker is None
 
 

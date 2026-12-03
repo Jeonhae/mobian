@@ -24,7 +24,7 @@
 - Modify: `README.md` — installation guide and fallback behavior.
 - Modify: `openspec/changes/add-handwriting-setup-guide/tasks.md` — tick after verification.
 
-Baseline: `main` at `2c1558d` with 509 passing tests. New tests: 1 exception-boundary + 4 dialog + 7 MainWindow flow + 2 app = 14. Expected full suite: 523 passed.
+Baseline: `main` at `2c1558d` with 509 passing tests. New tests: 1 exception-boundary + 4 dialog + 10 MainWindow flow + 2 app = 17. Expected full suite: 526 passed.
 
 ---
 
@@ -654,7 +654,7 @@ This must run after the existing empty-canvas check and after `_cancel_workers()
 uv run --no-sync pytest tests/ui/test_handwriting_setup_flow.py tests/ui/test_main_window.py -q
 ```
 
-Expected: 7 flow tests pass and all existing MainWindow tests pass.
+Expected: 10 flow tests pass and all existing MainWindow tests pass.
 
 - [ ] **Step 9: Commit**
 
@@ -662,6 +662,16 @@ Expected: 7 flow tests pass and all existing MainWindow tests pass.
 git add src/mobian/ui/main_window.py tests/ui/test_main_window.py tests/ui/test_handwriting_setup_flow.py
 git commit -m "feat: integrate handwriting setup guidance"
 ```
+
+#### Review hardening (Task 3)
+
+Code-quality review added the following behavior and test hardening:
+
+- Retrying and discovering a Windows Ink failure clears `_handwriting_missing`, sets `_handwriting_unavailable`, restores the Windows Ink warning, and hides the status-bar setup entry so the guide no longer implies a missing language component.
+- `HandwritingSetupDialog.clear_error()` clears stale errors, and `_open_language_settings` treats an exception from `QDesktopServices.openUrl` as a failure instead of crashing.
+- The manual-input fallback in `_on_query` uses `_reset_multi_result()` so stale text, visible chars, char-view state, group/word workers, and result cards are cleared. It also re-enables the query button.
+- A factory returning `None` in the retry success path is reported as a failure instead of installing an unusable recognizer.
+- Added 3 flow tests (dialog reuse, open-settings failure, Windows Ink retry), bringing the plan to 17 new tests and an expected full suite of 526 passed.
 
 ---
 
@@ -977,7 +987,7 @@ git diff --check
 openspec validate --all --strict
 ```
 
-Expected: `523 passed`; ruff/mypy/diff-check clean; OpenSpec `9 passed, 0 failed`.
+Expected: `526 passed`; ruff/mypy/diff-check clean; OpenSpec `9 passed, 0 failed`.
 
 - [ ] **Step 2: Build the exe**
 

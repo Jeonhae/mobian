@@ -277,7 +277,13 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def _open_language_settings(self, dialog: HandwritingSetupDialog) -> None:
-        if not QDesktopServices.openUrl(QUrl("ms-settings:regionlanguage")):
+        try:
+            opened = QDesktopServices.openUrl(QUrl("ms-settings:regionlanguage"))
+        except Exception:
+            opened = False
+        if opened:
+            dialog.clear_error()
+        else:
             dialog.show_error("无法打开 Windows 设置，请手动打开语言和区域")
 
     def _retry_handwriting(self, dialog: HandwritingSetupDialog) -> None:
@@ -291,10 +297,17 @@ class MainWindow(QMainWindow):
         except ChineseHandwritingUnavailable:
             dialog.show_error("仍未检测到中文手写组件，请完成安装后重试")
         except LocalRecognizerUnavailable:
+            self._handwriting_missing = False
+            self._handwriting_unavailable = True
+            self._local_recognizer_warning = WINDOWS_INK_UNAVAILABLE_WARNING
+            self.handwriting_setup_button.hide()
             dialog.show_error("Windows Ink 不可用，请检查系统后重试")
         except Exception as exc:
             dialog.show_error(f"检测失败：{exc}")
         else:
+            if recognizer is None:
+                dialog.show_error("无法重新检测，请重启应用")
+                return
             self.local_recognizer = recognizer
             self.lookup_service.local_recognizer = recognizer
             self._handwriting_missing = False
@@ -340,10 +353,11 @@ class MainWindow(QMainWindow):
         self._cancel_workers()
         if self._handwriting_unavailable:
             warning = self._local_recognizer_warning or HANDWRITING_MISSING_WARNING
-            self.result_panel.set_group_states([])
-            self.result_panel.clear_word()
+            self._reset_multi_result()
+            self._favorite_warning = None
             self._query_png = None
             self._query_strokes = None
+            self.query_button.setEnabled(True)
             self.candidate_panel.set_text_candidates([], warning=warning)
             self.statusBar().showMessage(warning)
             return
