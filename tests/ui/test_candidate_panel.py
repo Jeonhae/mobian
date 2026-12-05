@@ -1,4 +1,5 @@
 import pytest
+from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QApplication
 
 from mobian.core.models import TextCandidate
@@ -166,6 +167,34 @@ def test_empty_manual_input_does_not_emit(qtbot):
     panel.manual_input.setText("   ")
     with qtbot.assertNotEmitted(panel.textManualSubmitted):
         panel.manual_button.click()
+
+
+def _widget_vertical_gap(panel, upper, lower):
+    upper_bottom = upper.mapTo(panel, QPoint(0, upper.height())).y()
+    lower_top = lower.mapTo(panel, QPoint(0, 0)).y()
+    return lower_top - upper_bottom
+
+
+def test_candidate_slots_stay_tight_and_manual_section_has_paragraph_gap(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    QApplication.processEvents()
+    QApplication.processEvents()
+
+    slot_gap = _widget_vertical_gap(
+        panel,
+        panel.candidate_slots[0],
+        panel.candidate_slots[1],
+    )
+    manual_gap = _widget_vertical_gap(
+        panel,
+        panel.candidate_slots[2],
+        panel.manual_input,
+    )
+
+    assert slot_gap == 6
+    assert 16 <= manual_gap <= 20
 
 
 def test_panel_height_is_stable_across_states(qtbot):

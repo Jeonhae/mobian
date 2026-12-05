@@ -43,8 +43,10 @@ class TextCandidateGroupWidget(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
         self._candidates_layout = QVBoxLayout()
+        self._candidates_layout.setSpacing(6)
         layout.addLayout(self._candidates_layout)
         for index in range(MAX_CANDIDATES):
             slot = QPushButton(EMPTY_SLOT_TEXT)
@@ -56,7 +58,9 @@ class TextCandidateGroupWidget(QWidget):
             self._candidates_layout.addWidget(slot)
             self.candidate_slots.append(slot)
 
-        manual_row = QHBoxLayout()
+        manual_section = QWidget()
+        manual_row = QHBoxLayout(manual_section)
+        manual_row.setContentsMargins(0, 16, 0, 0)
         manual_row.addWidget(QLabel("都不是，手动输入一个字或词："))
         self.manual_input = QLineEdit()
         self.manual_input.setPlaceholderText("输入一个字或词")
@@ -65,7 +69,7 @@ class TextCandidateGroupWidget(QWidget):
         self.manual_button.clicked.connect(self._submit_manual)
         manual_row.addWidget(self.manual_input)
         manual_row.addWidget(self.manual_button)
-        layout.addLayout(manual_row)
+        layout.addWidget(manual_section)
 
         self.set_candidates(())
 
