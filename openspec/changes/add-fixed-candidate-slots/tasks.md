@@ -19,7 +19,7 @@
 
 - [x] 4.1 Update `tests/integration/test_candidate_panel_lifecycle.py` and any layout tests for the fixed panel height; verify the 760 px window keeps the canvas at least 400 px and the panel remains within 260 px.
 - [x] 4.2 Run `uv run --no-sync pytest -o addopts="" -q`, `uv run --no-sync ruff check .`, `uv run --no-sync mypy src`, `git diff --check`, and `openspec validate --all --strict`; verify all pass.
-- [ ] 4.3 Rebuild the exe and launch it; manually confirm startup/clear show three `空槽` slots with manual input, recognition fills up to three slots, and failure/manual input works.
+- [x] 4.3 Rebuild the exe and launch it; manually confirm startup/clear show three `空槽` slots with manual input, recognition fills up to three slots, and failure/manual input works.
 
 ## Workflow follow-up
 
