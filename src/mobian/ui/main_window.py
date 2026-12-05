@@ -57,11 +57,13 @@ from mobian.ui.worker import (
     WordLookupWorker,
 )
 
+IDLE_STATUS_TEXT = "请手写或输入一个字或词进行查询"
+MANUAL_INPUT_HINT = "请手动输入一个字或词"
 HANDWRITING_MISSING_WARNING = (
-    "未安装中文手写组件，请点击状态栏的“安装手写组件”；也可手动输入"
+    "未安装中文手写组件；请手动输入一个字或词，或点击状态栏的“安装手写组件”"
 )
 WINDOWS_INK_UNAVAILABLE_WARNING = (
-    "Windows Ink 不可用，请检查系统后重启；也可手动输入"
+    "Windows Ink 不可用，请检查系统后重启；请手动输入一个字或词"
 )
 
 
@@ -210,7 +212,9 @@ class MainWindow(QMainWindow):
             lambda: self.show_handwriting_setup()
         )
         self.statusBar().addPermanentWidget(self.handwriting_setup_button)
-        self.statusBar().showMessage("准备就绪")
+        self.statusBar().showMessage(
+            self._local_recognizer_warning or IDLE_STATUS_TEXT
+        )
         self.notebook_view.refresh()
 
     def _on_tab_changed(self, index: int) -> None:
@@ -245,7 +249,9 @@ class MainWindow(QMainWindow):
         self._query_png = None
         self._query_strokes = None
         self.query_button.setEnabled(True)
-        self.statusBar().showMessage("准备就绪")
+        self.statusBar().showMessage(
+            self._local_recognizer_warning or IDLE_STATUS_TEXT
+        )
 
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self.settings_service, self)
@@ -360,7 +366,7 @@ class MainWindow(QMainWindow):
             self._query_png = None
             self._query_strokes = None
             self.query_button.setEnabled(True)
-            self.candidate_panel.set_text_candidates([], warning=warning)
+            self.candidate_panel.set_state(CandidatePanelState.IDLE)
             self.statusBar().showMessage(warning)
             return
         token = self._query_token
@@ -546,6 +552,13 @@ class MainWindow(QMainWindow):
             return f"{message}；{self._favorite_warning}"
         return self._favorite_warning
 
+    def _with_manual_hint(self, message: str | None) -> str:
+        if not message:
+            return MANUAL_INPUT_HINT
+        if "手动输入" in message:
+            return message
+        return f"{message}；{MANUAL_INPUT_HINT}"
+
     def _on_char_view_requested(self) -> None:
         if not self._current_text or len(self._current_text) < 2:
             return
@@ -692,11 +705,9 @@ class MainWindow(QMainWindow):
         self.query_button.setEnabled(True)
         message = getattr(error, "message", str(error))
         display_message = message or FAILED_PLACEHOLDER
-        self.candidate_panel.set_state(
-            CandidatePanelState.FAILED, message or None
-        )
+        self.candidate_panel.set_state(CandidatePanelState.FAILED)
         self._reset_multi_result()
-        self.statusBar().showMessage(display_message)
+        self.statusBar().showMessage(self._with_manual_hint(display_message))
 
     def _refresh_status(self) -> None:
         self._refresh_multi_status()

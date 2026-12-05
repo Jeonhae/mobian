@@ -406,7 +406,7 @@ def test_app_warns_when_windows_ink_unavailable_without_model(monkeypatch):
     assert app.main([]) == 0
     message = captured["message"]
     assert "Windows Ink 不可用" in message
-    assert "也可手动输入" in message
+    assert "请手动输入一个字或词" in message
     assert "未安装中文手写组件" not in message
     assert "配置模型" not in message
 

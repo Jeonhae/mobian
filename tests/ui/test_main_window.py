@@ -31,7 +31,6 @@ from mobian.services.lookup_service import (
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import Settings
 from mobian.ui.candidate_panel import (
-    IDLE_PLACEHOLDER,
     MAX_HEIGHT,
     CandidatePanelState,
 )
@@ -254,6 +253,7 @@ def test_empty_canvas_shows_message_and_does_not_query(qtbot):
     window.query_button.click()
     assert window.statusBar().currentMessage() == "请先在画布上写字"
     assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.candidate_panel.manual_input.isEnabled()
 
 
 def test_no_mode_radios_and_text_worker_is_used(qtbot):
@@ -273,10 +273,17 @@ def test_no_mode_radios_and_text_worker_is_used(qtbot):
 def test_candidate_panel_visible_idle_at_startup(qtbot):
     window = make_window(qtbot)
 
-    assert window.candidate_panel.isVisible()
-    assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.candidate_panel.placeholder_text == IDLE_PLACEHOLDER
-    assert window.candidate_panel.manual_inputs == []
+    panel = window.candidate_panel
+    assert panel.isVisible()
+    assert panel.state is CandidatePanelState.IDLE
+    assert [slot.text() for slot in panel.candidate_slots] == ["空槽", "空槽", "空槽"]
+    assert all(not slot.isEnabled() for slot in panel.candidate_slots)
+    assert panel.manual_input is not None
+    assert panel.manual_input.isEnabled()
+    assert (
+        window.statusBar().currentMessage()
+        == "请手写或输入一个字或词进行查询"
+    )
 
 
 def test_canvas_has_minimum_height_and_expands(qtbot):
@@ -319,7 +326,9 @@ def test_canvas_grows_with_window_and_never_below_minimum(qtbot):
     assert window.canvas.height() >= 400
 
 
-def test_expanding_text_candidates_may_compress_canvas_but_keep_minimum(qtbot):
+def test_long_text_candidates_stay_within_max_height_and_keep_canvas_minimum(
+    qtbot,
+):
     window = make_window(qtbot)
     QApplication.processEvents()
     before = window.canvas.height()
@@ -336,7 +345,7 @@ def test_expanding_text_candidates_may_compress_canvas_but_keep_minimum(qtbot):
     panel = window.candidate_panel
     assert panel.text_group is not None
     assert panel.height() <= MAX_HEIGHT
-    assert window.canvas.height() < before
+    assert window.canvas.height() == before
     assert window.canvas.height() >= 400
 
     window.resize(900, 760)
@@ -404,7 +413,13 @@ def test_clear_cancels_active_recognition_and_group_workers(qtbot):
     assert window._query_png is None
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.candidate_panel.placeholder_text == IDLE_PLACEHOLDER
+    assert [slot.text() for slot in window.candidate_panel.candidate_slots] == [
+        "空槽",
+        "空槽",
+        "空槽",
+    ]
+    assert window.candidate_panel.manual_input.isEnabled()
+    assert window.statusBar().currentMessage() == "请手写或输入一个字或词进行查询"
 
 
 def test_text_candidate_selection_replaces_result(qtbot):
@@ -573,8 +588,11 @@ def test_query_keeps_candidate_panel_visible_while_recognizing(qtbot):
 
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.RECOGNIZING
-    assert window.candidate_panel.placeholder_text == "识别中…"
-    assert window.candidate_panel.manual_inputs == []
+    assert window.statusBar().currentMessage() == "识别中…"
+    assert not window.candidate_panel.manual_input.isEnabled()
+    assert all(
+        not slot.isEnabled() for slot in window.candidate_panel.candidate_slots
+    )
 
     service.release.set()
     qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
@@ -592,9 +610,25 @@ def test_recognition_failure_keeps_candidate_panel_visible_and_failed(qtbot):
 
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.FAILED
-    assert window.candidate_panel.placeholder_text == "没有识别到字"
-    assert window.candidate_panel.manual_inputs == []
+    assert window.candidate_panel.manual_input.isEnabled()
+    assert "没有识别到字" in window.statusBar().currentMessage()
+    assert "请手动输入一个字或词" in window.statusBar().currentMessage()
     assert window.query_button.isEnabled()
+
+
+def test_recognition_failure_does_not_duplicate_manual_hint(qtbot):
+    class AlreadyHintedText(FakeTextService):
+        def recognize_text(self, strokes):
+            raise UserFacingError("没有识别到字，请手动输入")
+
+    window = make_window(qtbot, AlreadyHintedText())
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=2000)
+
+    message = window.statusBar().currentMessage()
+    assert message == "没有识别到字，请手动输入"
+    assert message.count("请手动输入") == 1
 
 
 def test_recognition_failure_with_empty_message_uses_default_placeholder(
@@ -613,13 +647,10 @@ def test_recognition_failure_with_empty_message_uses_default_placeholder(
 
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.FAILED
-    assert (
-        window.candidate_panel.placeholder_text
-        == "识别失败，请重写"
-    )
+    assert window.candidate_panel.manual_input.isEnabled()
     assert (
         window.statusBar().currentMessage()
-        == "识别失败，请重写"
+        == "识别失败，请重写；请手动输入一个字或词"
     )
     assert warnings == []
 
@@ -636,9 +667,9 @@ def test_clear_keeps_candidate_panel_visible_and_idle(qtbot):
 
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.candidate_panel.placeholder_text == IDLE_PLACEHOLDER
-    assert window.candidate_panel.text_group is None
-    assert window.statusBar().currentMessage() == "准备就绪"
+    assert [slot.text() for slot in window.candidate_panel.candidate_slots] == ["空槽", "空槽", "空槽"]
+    assert window.candidate_panel.manual_input.isEnabled()
+    assert window.statusBar().currentMessage() == "请手写或输入一个字或词进行查询"
 
 
 def test_rebuild_lookup_stays_local(qtbot):
@@ -1596,5 +1627,5 @@ def test_unified_ink_failure_has_no_modal(qtbot, monkeypatch):
     )
     assert calls == []
     assert "Windows Ink 识别失败" in window.statusBar().currentMessage()
-    assert window.query_button.isEnabled()
-    assert window.candidate_panel.manual_inputs == []
+    assert "请手动输入一个字或词" in window.statusBar().currentMessage()
+    assert window.candidate_panel.manual_input.isEnabled()

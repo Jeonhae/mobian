@@ -192,13 +192,37 @@ def test_query_without_handwriting_shows_manual_input(qtbot):
 
     window.query_button.click()
 
-    assert window.candidate_panel.state is CandidatePanelState.READY
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert window.candidate_panel.manual_input is not None
     assert window.candidate_panel.manual_input.isEnabled()
     assert "未安装中文手写组件" in window.statusBar().currentMessage()
     assert window.query_button.isEnabled()
     assert service.text_calls == 0
     assert window._recognition_worker is None
+
+
+def test_startup_with_missing_handwriting_shows_manual_warning(qtbot):
+    window = make_window(
+        qtbot,
+        handwriting_missing=True,
+        handwriting_unavailable=True,
+    )
+
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.candidate_panel.manual_input.isEnabled()
+    assert window.statusBar().currentMessage() == (
+        "未安装中文手写组件；请手动输入一个字或词，或点击状态栏的“安装手写组件”"
+    )
+
+
+def test_startup_with_windows_ink_unavailable_shows_manual_warning(qtbot):
+    window = make_window(qtbot, handwriting_unavailable=True)
+
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.candidate_panel.manual_input.isEnabled()
+    assert window.statusBar().currentMessage() == (
+        "Windows Ink 不可用，请检查系统后重启；请手动输入一个字或词"
+    )
 
 
 def test_windows_ink_failure_has_no_setup_entry_or_guide(qtbot):
