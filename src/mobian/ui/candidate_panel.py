@@ -40,7 +40,6 @@ class TextCandidateGroupWidget(QWidget):
         self._candidate_texts: list[str] = []
         self.candidate_slots: list[QPushButton] = []
         self.candidate_buttons: list[QPushButton] = []
-        self.manual_inputs: list[QLineEdit] = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -62,7 +61,6 @@ class TextCandidateGroupWidget(QWidget):
         self.manual_input = QLineEdit()
         self.manual_input.setPlaceholderText("输入一个字或词")
         self.manual_input.returnPressed.connect(self._submit_manual)
-        self.manual_inputs.append(self.manual_input)
         self.manual_button = QPushButton("查询")
         self.manual_button.clicked.connect(self._submit_manual)
         manual_row.addWidget(self.manual_input)
@@ -161,10 +159,6 @@ class CandidatePanel(QWidget):
         if self._state is CandidatePanelState.READY:
             return self._text_group.candidate_buttons
         return []
-
-    @property
-    def manual_inputs(self) -> list[QLineEdit]:
-        return self._text_group.manual_inputs
 
     @property
     def manual_input(self) -> QLineEdit:
