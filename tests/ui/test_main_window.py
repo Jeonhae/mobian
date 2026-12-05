@@ -658,6 +658,29 @@ def test_recognition_failure_with_empty_message_uses_default_placeholder(
     assert warnings == []
 
 
+def test_manual_input_queries_after_recognition_failure(qtbot):
+    class FailingText(FakeTextService):
+        def recognize_text(self, strokes):
+            raise UserFacingError("没有识别到字")
+
+    service = FailingText()
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.state is CandidatePanelState.FAILED,
+        timeout=2000,
+    )
+
+    window.candidate_panel.manual_input.setText("甲")
+    window.candidate_panel.manual_button.click()
+
+    qtbot.waitUntil(
+        lambda: [char for char, _ in service.lookup_chars] == ["甲"],
+        timeout=2000,
+    )
+
+
 def test_clear_keeps_candidate_panel_visible_and_idle(qtbot):
     window = make_window(qtbot, FakeTextService())
     draw_stroke(qtbot, window.canvas)

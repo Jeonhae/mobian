@@ -146,6 +146,11 @@ class CandidatePanel(QWidget):
 
     @property
     def text_group(self) -> TextCandidateGroupWidget | None:
+        """READY-only legacy view for wait compatibility.
+
+        Use ``candidate_slots`` and ``manual_input`` for the always-available
+        API across states.
+        """
         if self._state is CandidatePanelState.READY:
             return self._text_group
         return None

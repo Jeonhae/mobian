@@ -201,6 +201,26 @@ def test_query_without_handwriting_shows_manual_input(qtbot):
     assert window._recognition_worker is None
 
 
+def test_query_without_handwriting_preserves_dictionary_warning(qtbot):
+    service = FakeTextService()
+    window = make_window(
+        qtbot,
+        service,
+        handwriting_missing=True,
+        handwriting_unavailable=True,
+        dictionary_warnings=["Unihan 字库不可用"],
+    )
+    draw_stroke(qtbot, window.canvas)
+
+    window.query_button.click()
+
+    message = window.statusBar().currentMessage()
+    assert "未安装中文手写组件" in message
+    assert "Unihan 字库不可用" in message
+    assert service.text_calls == 0
+    assert window._recognition_worker is None
+
+
 def test_startup_with_missing_handwriting_shows_manual_warning(qtbot):
     window = make_window(
         qtbot,

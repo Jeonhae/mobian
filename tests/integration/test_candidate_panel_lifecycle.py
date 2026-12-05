@@ -283,6 +283,7 @@ def test_canvas_height_stable_with_fixed_candidate_panel(
         ]
     )
     QApplication.processEvents()
+    QApplication.processEvents()
 
     assert window.canvas.height() == before
     assert window.canvas.height() >= 400

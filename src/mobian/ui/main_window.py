@@ -367,7 +367,9 @@ class MainWindow(QMainWindow):
             self._query_strokes = None
             self.query_button.setEnabled(True)
             self.candidate_panel.set_state(CandidatePanelState.IDLE)
-            self.statusBar().showMessage(warning)
+            self.statusBar().showMessage(
+                self._idle_status_message(warning)
+            )
             return
         token = self._query_token
         self._favorite_warning = None
@@ -559,10 +561,13 @@ class MainWindow(QMainWindow):
             return message
         return f"{message}；{MANUAL_INPUT_HINT}"
 
-    def _idle_status_message(self) -> str:
+    def _idle_status_message(
+        self, primary_warning: str | None = None
+    ) -> str:
         warnings: list[str] = []
-        if self._local_recognizer_warning:
-            warnings.append(self._local_recognizer_warning)
+        warning = primary_warning or self._local_recognizer_warning
+        if warning:
+            warnings.append(warning)
         warnings.extend(self._dictionary_warnings)
         return "；".join(warnings) if warnings else IDLE_STATUS_TEXT
 
