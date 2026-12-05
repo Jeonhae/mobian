@@ -157,6 +157,7 @@ def make_window(
     local_recognizer_factory=None,
     handwriting_missing=False,
     handwriting_unavailable=False,
+    dictionary_warnings=(),
 ):
     window = MainWindow(
         FakeSettings(),
@@ -167,6 +168,7 @@ def make_window(
         handwriting_missing=handwriting_missing,
         handwriting_unavailable=handwriting_unavailable,
         word_dictionary=word_dictionary,
+        dictionary_warnings=dictionary_warnings,
     )
     qtbot.addWidget(window)
     window.show()
@@ -340,6 +342,7 @@ def test_long_text_candidates_stay_within_max_height_and_keep_canvas_minimum(
             TextCandidate("三" * 40),
         ]
     )
+    QApplication.processEvents()
     QApplication.processEvents()
 
     panel = window.candidate_panel
@@ -670,6 +673,63 @@ def test_clear_keeps_candidate_panel_visible_and_idle(qtbot):
     assert [slot.text() for slot in window.candidate_panel.candidate_slots] == ["空槽", "空槽", "空槽"]
     assert window.candidate_panel.manual_input.isEnabled()
     assert window.statusBar().currentMessage() == "请手写或输入一个字或词进行查询"
+
+
+def test_clear_preserves_missing_handwriting_warning(qtbot):
+    window = make_window(
+        qtbot,
+        handwriting_missing=True,
+        handwriting_unavailable=True,
+    )
+    window.candidate_panel.set_text_candidates([TextCandidate("甲")])
+
+    window._on_clear()
+
+    panel = window.candidate_panel
+    assert panel.state is CandidatePanelState.IDLE
+    assert [slot.text() for slot in panel.candidate_slots] == ["空槽", "空槽", "空槽"]
+    assert panel.manual_input.isEnabled()
+    assert window.statusBar().currentMessage() == (
+        "未安装中文手写组件；请手动输入一个字或词，或点击状态栏的“安装手写组件”"
+    )
+
+
+def test_clear_preserves_windows_ink_warning(qtbot):
+    window = make_window(qtbot, handwriting_unavailable=True)
+    window.candidate_panel.set_text_candidates([TextCandidate("甲")])
+
+    window._on_clear()
+
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.statusBar().currentMessage() == (
+        "Windows Ink 不可用，请检查系统后重启；请手动输入一个字或词"
+    )
+
+
+def test_clear_preserves_dictionary_warning(qtbot):
+    window = make_window(
+        qtbot,
+        dictionary_warnings=["Unihan 字库不可用"],
+    )
+    window.candidate_panel.set_text_candidates([TextCandidate("甲")])
+
+    window._on_clear()
+
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.statusBar().currentMessage() == "Unihan 字库不可用"
+
+
+def test_startup_combines_recognizer_and_dictionary_warnings(qtbot):
+    window = make_window(
+        qtbot,
+        handwriting_unavailable=True,
+        dictionary_warnings=["Unihan 字库不可用"],
+    )
+
+    assert window.statusBar().currentMessage() == (
+        "Windows Ink 不可用，请检查系统后重启；请手动输入一个字或词；"
+        "Unihan 字库不可用"
+    )
 
 
 def test_rebuild_lookup_stays_local(qtbot):
@@ -1628,4 +1688,5 @@ def test_unified_ink_failure_has_no_modal(qtbot, monkeypatch):
     assert calls == []
     assert "Windows Ink 识别失败" in window.statusBar().currentMessage()
     assert "请手动输入一个字或词" in window.statusBar().currentMessage()
+    assert window.query_button.isEnabled()
     assert window.candidate_panel.manual_input.isEnabled()

@@ -136,6 +136,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         dictionary_warnings.append(UNIHAN_UNAVAILABLE_WARNING)
     else:
         dictionary = None
+    if dictionary is None:
+        dictionary_warnings.append(DICTIONARY_UNAVAILABLE_WARNING)
     lookup_service = LookupService(
         local_lookup=notebook_service.find_complete_row,
         local_recognizer=local_recognizer,
@@ -152,6 +154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         handwriting_unavailable=handwriting_unavailable,
         dictionary=dictionary,
         word_dictionary=word_dictionary,
+        dictionary_warnings=dictionary_warnings,
     )
     window.setWindowIcon(app_icon)
     warnings: list[str] = []
@@ -160,8 +163,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif handwriting_unavailable:
         warnings.append(WINDOWS_INK_UNAVAILABLE_WARNING)
     warnings.extend(dictionary_warnings)
-    if dictionary is None:
-        warnings.append(DICTIONARY_UNAVAILABLE_WARNING)
     if warnings:
         window.statusBar().showMessage("；".join(warnings))
     window.show()

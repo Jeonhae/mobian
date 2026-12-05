@@ -106,6 +106,7 @@ def _install_fakes(
             handwriting_unavailable=False,
             dictionary=None,
             word_dictionary=None,
+            dictionary_warnings=None,
         ):
             self.local_recognizer = local_recognizer
             self.local_recognizer_factory = local_recognizer_factory
@@ -113,6 +114,7 @@ def _install_fakes(
             self.handwriting_unavailable = handwriting_unavailable
             self.dictionary = dictionary
             self.word_dictionary = word_dictionary
+            self.dictionary_warnings = dictionary_warnings or []
             captured["window"] = self
             captured.setdefault("events", []).append("window")
 
@@ -245,6 +247,7 @@ def test_main_tolerates_unihan_data_error(monkeypatch):
     assert app.main([]) == 0
     assert captured["lookup"].dictionary is None
     assert captured["window"].dictionary is None
+    assert captured["window"].dictionary_warnings == ["权威字库不可用"]
     assert "权威字库不可用" in captured["message"]
 
 
@@ -264,6 +267,7 @@ def test_main_tolerates_unexpected_dictionary_error(monkeypatch):
     assert app.main([]) == 0
     assert captured["lookup"].dictionary is None
     assert captured["window"].dictionary is None
+    assert captured["window"].dictionary_warnings == ["权威字库不可用"]
     assert "权威字库不可用" in captured["message"]
 
 
@@ -290,6 +294,7 @@ def test_main_continues_with_chinese_dictionary_when_unihan_missing(monkeypatch)
     assert registry.primary.definition_language == "zh"
     assert registry.secondaries == ()
     assert captured["lookup"].dictionary is registry
+    assert captured["window"].dictionary_warnings == ["Unihan 字库不可用"]
     assert "Unihan 字库不可用" in captured["message"]
     assert "权威字库不可用" not in captured["message"]
 
@@ -312,6 +317,7 @@ def test_main_warns_when_chinese_dictionary_missing(monkeypatch):
     registry = captured["registry"]
     assert registry.primary.resource_name is None
     assert registry.secondaries == ()
+    assert captured["window"].dictionary_warnings == ["汉语拼音辞典不可用"]
     assert "汉语拼音辞典不可用" in captured["message"]
     assert "权威字库不可用" not in captured["message"]
 

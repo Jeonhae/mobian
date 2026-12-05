@@ -1,5 +1,5 @@
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -81,6 +81,7 @@ class MainWindow(QMainWindow):
         handwriting_unavailable: bool = False,
         dictionary: Any | None = None,
         word_dictionary: WordDictionary | None = None,
+        dictionary_warnings: Sequence[str] = (),
     ) -> None:
         super().__init__(parent)
         self.settings_service = settings_service
@@ -103,6 +104,9 @@ class MainWindow(QMainWindow):
             self._local_recognizer_warning = WINDOWS_INK_UNAVAILABLE_WARNING
         else:
             self._local_recognizer_warning = None
+        self._dictionary_warnings = tuple(
+            warning for warning in dictionary_warnings if warning
+        )
         self._handwriting_setup_dialog: HandwritingSetupDialog | None = None
         self._word_generation = 0
         self._word_worker: WordLookupWorker | None = None
@@ -212,9 +216,7 @@ class MainWindow(QMainWindow):
             lambda: self.show_handwriting_setup()
         )
         self.statusBar().addPermanentWidget(self.handwriting_setup_button)
-        self.statusBar().showMessage(
-            self._local_recognizer_warning or IDLE_STATUS_TEXT
-        )
+        self.statusBar().showMessage(self._idle_status_message())
         self.notebook_view.refresh()
 
     def _on_tab_changed(self, index: int) -> None:
@@ -249,9 +251,7 @@ class MainWindow(QMainWindow):
         self._query_png = None
         self._query_strokes = None
         self.query_button.setEnabled(True)
-        self.statusBar().showMessage(
-            self._local_recognizer_warning or IDLE_STATUS_TEXT
-        )
+        self.statusBar().showMessage(self._idle_status_message())
 
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self.settings_service, self)
@@ -541,7 +541,7 @@ class MainWindow(QMainWindow):
             return "词语未收录，可逐字查看"
         if status is WordStatus.ERROR:
             return "词语查询失败，可逐字查看"
-        return "准备就绪"
+        return IDLE_STATUS_TEXT
 
     def _with_favorite_warning(self, message: str) -> str:
         if not self._favorite_warning:
@@ -558,6 +558,13 @@ class MainWindow(QMainWindow):
         if "手动输入" in message:
             return message
         return f"{message}；{MANUAL_INPUT_HINT}"
+
+    def _idle_status_message(self) -> str:
+        warnings: list[str] = []
+        if self._local_recognizer_warning:
+            warnings.append(self._local_recognizer_warning)
+        warnings.extend(self._dictionary_warnings)
+        return "；".join(warnings) if warnings else IDLE_STATUS_TEXT
 
     def _on_char_view_requested(self) -> None:
         if not self._current_text or len(self._current_text) < 2:
