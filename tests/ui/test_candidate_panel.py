@@ -1,3 +1,4 @@
+import pytest
 from PySide6.QtWidgets import QApplication
 
 from mobian.core.models import TextCandidate
@@ -8,6 +9,7 @@ from mobian.ui.candidate_panel import (
     MIN_HEIGHT,
     CandidatePanel,
     CandidatePanelState,
+    TextCandidateGroupWidget,
 )
 
 
@@ -58,8 +60,29 @@ def test_ready_fills_slots_and_keeps_empty_slots(qtbot):
     qtbot.addWidget(panel)
     panel.set_text_candidates([TextCandidate("四川"), TextCandidate("罒川")])
     assert panel.state is CandidatePanelState.READY
+    assert panel.text_group is not None
     assert _slot_texts(panel) == ["四川", "罒川", EMPTY_SLOT_TEXT]
     assert panel.candidate_buttons == panel.candidate_slots[:2]
+    assert panel.manual_input.isEnabled()
+
+
+def test_partial_fill_keeps_remaining_slots_empty(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.set_text_candidates([TextCandidate("甲")])
+    assert _slot_texts(panel) == ["甲", EMPTY_SLOT_TEXT, EMPTY_SLOT_TEXT]
+    assert panel.candidate_slots[0].toolTip() == "甲"
+    for slot in panel.candidate_slots[1:]:
+        assert not slot.isEnabled()
+        assert slot.toolTip() == EMPTY_SLOT_TOOLTIP
+
+
+def test_set_text_candidates_clears_manual_input(qtbot):
+    panel = CandidatePanel()
+    qtbot.addWidget(panel)
+    panel.manual_input.setText("乙")
+    panel.set_text_candidates([TextCandidate("甲")])
+    assert panel.manual_input.text() == ""
     assert panel.manual_input.isEnabled()
 
 
@@ -97,11 +120,26 @@ def test_failed_keeps_three_slots_and_enables_manual_input(qtbot):
     assert panel.manual_button.isEnabled()
 
 
+def test_group_busy_disables_and_restores_real_slots(qtbot):
+    group = TextCandidateGroupWidget()
+    qtbot.addWidget(group)
+    group.set_candidates((TextCandidate("甲"), TextCandidate("乙")))
+    group.set_busy(True)
+    assert all(not slot.isEnabled() for slot in group.candidate_slots)
+    assert not group.manual_input.isEnabled()
+    assert not group.manual_button.isEnabled()
+    group.set_busy(False)
+    assert [slot.isEnabled() for slot in group.candidate_slots] == [True, True, False]
+    assert group.manual_input.isEnabled()
+    assert group.manual_button.isEnabled()
+
+
 def test_empty_slot_click_does_not_emit_candidate(qtbot):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
     with qtbot.assertNotEmitted(panel.textCandidateSelected):
-        panel.candidate_slots[0].click()
+        panel.candidate_slots[0].clicked.emit()
+    assert not panel.candidate_slots[0].isEnabled()
 
 
 def test_real_slot_click_emits_candidate(qtbot):
@@ -149,8 +187,15 @@ def test_panel_height_is_stable_across_states(qtbot):
     panel.set_text_candidates([TextCandidate("甲"), TextCandidate("乙"), TextCandidate("丙")])
     QApplication.processEvents()
     heights.append(panel.sizeHint().height())
+    panel.set_text_candidates([TextCandidate("这是一个非常长的候选词" * 10)])
+    QApplication.processEvents()
+    heights.append(panel.sizeHint().height())
     assert len(set(heights)) == 1
     assert MIN_HEIGHT <= heights[0] <= MAX_HEIGHT
+
+    panel.resize(400, heights[0])
+    QApplication.processEvents()
+    assert panel.height() == heights[0]
 
 
 def test_panel_has_no_placeholder_or_model_controls(qtbot):
@@ -162,13 +207,29 @@ def test_panel_has_no_placeholder_or_model_controls(qtbot):
     assert not hasattr(panel, "modelRequested")
 
 
-def test_setting_ready_directly_is_rejected(qtbot):
+@pytest.mark.parametrize(
+    "invalid_state",
+    [CandidatePanelState.READY, "bogus", None],
+)
+def test_invalid_state_does_not_mutate_panel(qtbot, invalid_state):
     panel = CandidatePanel()
     qtbot.addWidget(panel)
-    try:
-        panel.set_state(CandidatePanelState.READY)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("set_state(READY) must be rejected")
-    assert panel.state is CandidatePanelState.IDLE
+    panel.set_text_candidates([TextCandidate("甲"), TextCandidate("乙")])
+    panel.manual_input.setText("丙")
+
+    state = panel.state
+    slot_texts = _slot_texts(panel)
+    slot_enabled = [slot.isEnabled() for slot in panel.candidate_slots]
+    manual_text = panel.manual_input.text()
+    manual_enabled = panel.manual_input.isEnabled()
+    candidate_count = len(panel.candidate_buttons)
+
+    with pytest.raises(ValueError):
+        panel.set_state(invalid_state)
+
+    assert panel.state is state
+    assert _slot_texts(panel) == slot_texts
+    assert [slot.isEnabled() for slot in panel.candidate_slots] == slot_enabled
+    assert panel.manual_input.text() == manual_text
+    assert panel.manual_input.isEnabled() == manual_enabled
+    assert len(panel.candidate_buttons) == candidate_count

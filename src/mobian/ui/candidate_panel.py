@@ -98,10 +98,6 @@ class TextCandidateGroupWidget(QWidget):
         self.manual_input.setEnabled(not busy)
         self.manual_button.setEnabled(not busy)
 
-    def clear(self) -> None:
-        self.set_candidates(())
-        self.manual_input.clear()
-
     def _select_slot(self, index: int) -> None:
         if index < len(self._candidate_texts):
             self.candidateSelected.emit(self._candidate_texts[index])
@@ -118,7 +114,6 @@ class CandidatePanel(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._busy = False
         self._state = CandidatePanelState.IDLE
 
         layout = QVBoxLayout(self)
@@ -185,7 +180,6 @@ class CandidatePanel(QWidget):
         candidates: list[TextCandidate],
     ) -> None:
         self._state = CandidatePanelState.READY
-        self._busy = False
         self._text_group.set_busy(False)
         self._text_group.set_candidates(tuple(candidates))
         self._text_group.manual_input.clear()
@@ -197,19 +191,13 @@ class CandidatePanel(QWidget):
         ):
             raise ValueError(f"Unsupported candidate panel state: {state!r}")
         self._state = state
-        self._busy = state is CandidatePanelState.RECOGNIZING
         self._text_group.set_candidates(())
-        self._text_group.set_busy(self._busy)
+        self._text_group.set_busy(state is CandidatePanelState.RECOGNIZING)
         self._text_group.manual_input.clear()
         self._refresh_geometry()
 
-    def set_busy(self, busy: bool) -> None:
-        self._busy = busy
-        self._text_group.set_busy(busy)
-
     def clear(self) -> None:
         self.set_state(CandidatePanelState.IDLE)
-        self._text_group.manual_input.clear()
 
     def sizeHint(self) -> QSize:
         hint = super().sizeHint()
