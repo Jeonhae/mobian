@@ -57,6 +57,17 @@ class IdleLookupService:
         raise AssertionError("no lookup expected")
 
 
+class ThreeCandidateLookupService(GatedTextLookupService):
+    def recognize_text(self, strokes):
+        return TextRecognitionResult(
+            (
+                TextCandidate("甲", 1.0),
+                TextCandidate("乙", 1.0),
+                TextCandidate("丙", 1.0),
+            )
+        )
+
+
 def _make_window(qtbot, lookup, tmp_path: Path):
     notebook = NotebookService(TSVRepository(tmp_path / "nb.tsv"))
     window = MainWindow(_Settings(), lookup, notebook)
@@ -138,7 +149,11 @@ def test_candidate_panel_lifecycle_from_startup_to_clear(
     assert window.candidate_panel.state is CandidatePanelState.RECOGNIZING
 
     lookup.release.set()
-    qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=3000)
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.state is CandidatePanelState.FAILED,
+        timeout=3000,
+    )
+    assert window._recognition_worker is None
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.FAILED
     assert [slot.text() for slot in window.candidate_panel.candidate_slots] == [
@@ -165,6 +180,25 @@ def test_candidate_panel_lifecycle_from_startup_to_clear(
     assert (
         window.statusBar().currentMessage()
         == "请手写或输入一个字或词进行查询"
+    )
+
+
+def test_three_candidates_fill_three_slots(qtbot, tmp_path: Path):
+    window = _make_window(qtbot, ThreeCandidateLookupService(), tmp_path)
+    _draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.state is CandidatePanelState.READY,
+        timeout=3000,
+    )
+    assert [slot.text() for slot in window.candidate_panel.candidate_slots] == [
+        "甲",
+        "乙",
+        "丙",
+    ]
+    assert all(
+        slot.isEnabled() for slot in window.candidate_panel.candidate_slots
     )
 
 
@@ -238,6 +272,7 @@ def test_canvas_height_stable_with_fixed_candidate_panel(
 ):
     window = _make_window(qtbot, IdleLookupService(), tmp_path)
     assert window.canvas.minimumHeight() == 400
+    QApplication.processEvents()
     before = window.canvas.height()
 
     window.candidate_panel.set_text_candidates(
@@ -254,6 +289,7 @@ def test_canvas_height_stable_with_fixed_candidate_panel(
 
     window.resize(900, 760)
     QApplication.processEvents()
+    assert window.height() == 760
     assert window.canvas.height() >= 400
     assert window.candidate_panel.height() <= MAX_HEIGHT
 

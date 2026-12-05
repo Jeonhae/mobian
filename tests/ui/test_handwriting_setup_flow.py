@@ -233,7 +233,7 @@ def test_windows_ink_failure_has_no_setup_entry_or_guide(qtbot):
     assert window._handwriting_setup_dialog is None
 
 
-def test_retry_success_then_clear_shows_idle_not_old_warning(qtbot):
+def test_clear_after_retry_success_shows_idle(qtbot):
     recognizer = object()
     window = make_window(
         qtbot,
@@ -253,3 +253,22 @@ def test_retry_success_then_clear_shows_idle_not_old_warning(qtbot):
         window.statusBar().currentMessage()
         == "请手写或输入一个字或词进行查询"
     )
+
+
+def test_clear_after_retry_success_keeps_dictionary_warning(qtbot):
+    recognizer = object()
+    window = make_window(
+        qtbot,
+        handwriting_missing=True,
+        handwriting_unavailable=True,
+        local_recognizer_factory=lambda: recognizer,
+        dictionary_warnings=["Unihan 字库不可用"],
+    )
+    dialog = HandwritingSetupDialog(window)
+    qtbot.addWidget(dialog)
+
+    window._retry_handwriting(dialog)
+    window._on_clear()
+
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.statusBar().currentMessage() == "Unihan 字库不可用"
