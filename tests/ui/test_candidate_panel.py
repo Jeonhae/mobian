@@ -194,7 +194,7 @@ def test_candidate_slots_stay_tight_and_manual_section_has_paragraph_gap(qtbot):
     )
 
     assert slot_gap == 6
-    assert 16 <= manual_gap <= 20
+    assert 20 <= manual_gap <= 24
 
 
 def test_panel_height_is_stable_across_states(qtbot):

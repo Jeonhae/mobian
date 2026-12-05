@@ -60,7 +60,7 @@ class TextCandidateGroupWidget(QWidget):
 
         manual_section = QWidget()
         manual_row = QHBoxLayout(manual_section)
-        manual_row.setContentsMargins(0, 16, 0, 0)
+        manual_row.setContentsMargins(0, 20, 0, 0)
         manual_row.addWidget(QLabel("都不是，手动输入一个字或词："))
         self.manual_input = QLineEdit()
         self.manual_input.setPlaceholderText("输入一个字或词")

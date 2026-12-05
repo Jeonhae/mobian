@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add a visible paragraph gap of about 16 px between the third candidate slot and the manual input row, without changing slot spacing, behavior, or fixed-height guarantees.
+**Goal:** Add a visible paragraph gap of about 20 px between the third candidate slot and the manual input row, without changing slot spacing, behavior, or fixed-height guarantees.
 
-**Architecture:** Wrap the manual input row in a transparent `QWidget` section with a 16 px top margin. Set the group's top-level layout spacing to 0 and the candidate layout spacing to 6 so the final visible gap is exactly 16 px. Add a geometry test that measures the rendered gap; keep the existing fixed-height and 760 px integration tests as guardrails.
+**Architecture:** Wrap the manual input row in a transparent `QWidget` section with a 20 px top margin. Set the group's top-level layout spacing to 0 and the candidate layout spacing to 6 so the final visible gap is exactly 20 px. Add a geometry test that measures the rendered gap; keep the existing fixed-height and 760 px integration tests as guardrails.
 
 **Tech Stack:** PySide6, pytest + pytest-qt, ruff, mypy, OpenSpec.
 
@@ -13,7 +13,7 @@
 ## File Structure
 
 - Modify: `src/mobian/ui/candidate_panel.py`
-  - `TextCandidateGroupWidget.__init__` owns the three slots and the manual row. It will get an explicit top-level spacing of 0, an explicit candidate spacing of 6, and a transparent manual section with a 16 px top margin.
+  - `TextCandidateGroupWidget.__init__` owns the three slots and the manual row. It will get an explicit top-level spacing of 0, an explicit candidate spacing of 6, and a transparent manual section with a 20 px top margin.
 - Modify: `tests/ui/test_candidate_panel.py`
   - Add a geometry test that measures slot-to-slot spacing and the third-slot-to-manual-input gap after the panel is shown.
 - No other production or test files should change. The OpenSpec change already exists at `openspec/changes/refine-candidate-panel-spacing/` and uses `skip_specs: true`.
@@ -65,7 +65,7 @@ def test_candidate_slots_stay_tight_and_manual_section_has_paragraph_gap(qtbot):
     )
 
     assert slot_gap == 6
-    assert 16 <= manual_gap <= 20
+    assert 20 <= manual_gap <= 24
 ```
 
 - [ ] **Step 2: Run the test and confirm it fails for the expected reason**
@@ -76,7 +76,7 @@ Run:
 uv run --no-sync pytest tests/ui/test_candidate_panel.py::test_candidate_slots_stay_tight_and_manual_section_has_paragraph_gap -o addopts="" -q
 ```
 
-Expected: `FAIL` with `assert 16 <= 6 <= 20` because the current manual row uses the same 6 px layout spacing as the slots.
+Expected: `FAIL` with `assert 20 <= 6 <= 24` because the current manual row uses the same 6 px layout spacing as the slots.
 
 - [ ] **Step 3: Replace `TextCandidateGroupWidget.__init__` with the manual-section layout**
 
@@ -109,7 +109,7 @@ Replace the existing method with:
 
         manual_section = QWidget()
         manual_row = QHBoxLayout(manual_section)
-        manual_row.setContentsMargins(0, 16, 0, 0)
+        manual_row.setContentsMargins(0, 20, 0, 0)
         manual_row.addWidget(QLabel("都不是，手动输入一个字或词："))
         self.manual_input = QLineEdit()
         self.manual_input.setPlaceholderText("输入一个字或词")
@@ -205,17 +205,17 @@ Inspect the candidate panel:
 - If recognition is available, confirm READY candidates keep the same gap and the panel height does not jump.
 - Trigger a failure or use the existing failure test state; confirm the gap and height remain stable.
 
-Expected: the manual row reads as a separate section. If 16 px is still too subtle, continue to Step 4; otherwise skip Step 4.
+Expected: the manual row reads as a separate section. If 20 px is still too subtle, continue to Step 4; otherwise skip Step 4.
 
-- [ ] **Step 4: Tune to 20 px only if the visual check requires it**
+- [ ] **Step 4: Tune to 24 px only if the visual check requires it**
 
-If the 16 px gap is too subtle, change the manual section top margin from 16 to 20:
+If the 20 px gap is too subtle, change the manual section top margin from 20 to 24:
 
 ```python
-manual_row.setContentsMargins(0, 20, 0, 0)
+manual_row.setContentsMargins(0, 24, 0, 0)
 ```
 
-The geometry test already accepts 16–20 px, so it remains valid. Update the final value in:
+The geometry test already accepts 20–24 px, so it remains valid. Update the final value in:
 
 - `docs/superpowers/specs/2026-12-05-refine-candidate-panel-spacing-design.md`
 - `openspec/changes/refine-candidate-panel-spacing/design.md`
@@ -245,7 +245,7 @@ If Step 4 was not needed, do not create an empty commit.
 ## Workflow Follow-up
 
 - Tick the tracked tasks in `openspec/changes/refine-candidate-panel-spacing/tasks.md` after the implementation and visual verification pass.
-- If the final gap is 20 px, update both design documents as described in Task 2 Step 4.
+- If the gap is tuned beyond 20 px, update both design documents as described in Task 2 Step 4.
 - Archive `refine-candidate-panel-spacing` after review and manual verification.
 - Rebuild the packaged exe only if the implementation task changes runtime behavior; this change is visual-only, but the final manual check should use the rebuilt executable if one is produced.
 
@@ -253,7 +253,7 @@ If Step 4 was not needed, do not create an empty commit.
 
 ## Plan Self-Review
 
-- **Spec coverage:** Task 1 covers the 6 px slot spacing, 16 px target gap, geometry test, and manual-section structure. Task 2 covers fixed-height, 760 px/canvas, full gate, and visual verification.
+- **Spec coverage:** Task 1 covers the 6 px slot spacing, 20 px target gap, geometry test, and manual-section structure. Task 2 covers fixed-height, 760 px/canvas, full gate, and visual verification.
 - **No placeholders:** Every code-changing step contains the complete test or method code, and every command includes an expected result.
 - **Type/name consistency:** `_widget_vertical_gap`, `manual_section`, `manual_row`, `candidate_slots`, and `manual_input` match the existing codebase and the test file.
-- **Scope check:** Only `candidate_panel.py` and `test_candidate_panel.py` change in the normal path. Documentation changes are conditional on the 20 px tuning decision.
+- **Scope check:** Only `candidate_panel.py` and `test_candidate_panel.py` change in the normal path. Documentation changes are conditional on any further tuning beyond 20 px.

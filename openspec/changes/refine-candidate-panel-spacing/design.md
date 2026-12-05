@@ -23,9 +23,9 @@ At 900x760 offscreen, the current panel height is 160 px and the canvas height i
 
 ## Decisions
 
-### Decision 1: Pure whitespace with a 16 px group gap
+### Decision 1: Pure whitespace with a 20 px group gap
 
-Use a 16 px gap between the third candidate slot and the manual input row while keeping 6 px between candidate slots. Proximity alone creates the paragraph break without adding visual elements. Alternatives: a divider (stronger but form-like and theme-coupled), an "或" marker (explicit but noisy), or increasing all spacing (would also loosen the slot group).
+Use a 20 px gap between the third candidate slot and the manual input row while keeping 6 px between candidate slots. Proximity alone creates the paragraph break without adding visual elements. Alternatives: a divider (stronger but form-like and theme-coupled), an "或" marker (explicit but noisy), or increasing all spacing (would also loosen the slot group).
 
 ### Decision 2: Keep the gap state-invariant
 
@@ -41,7 +41,7 @@ This is a visual-only refinement with no observable behavior-contract change. Th
 
 ## Risks / Trade-offs
 
-- [16 px may still feel subtle] -> Verify with a rendered screenshot at 100% scaling; increase to 20 px if needed while remaining under `MAX_HEIGHT`.
+- [20 px may still feel subtle] -> Verify with a rendered screenshot at 100% scaling; increase to 24 px if needed while remaining under `MAX_HEIGHT`.
 - [A top-level spacing change may also loosen slot gaps] -> Use a targeted spacer/top margin and verify the rendered gap.
 - [Panel growth reduces canvas height at 760 px] -> Exploratory measurements leave the canvas around 474-488 px, above the 400 px floor; rerun fixed-height and 760 px tests.
 - [Font metrics or theme changes shift actual height] -> The panel derives height from `sizeHint`; keep relative-equality and bounds assertions rather than hard-coded pixel totals.
