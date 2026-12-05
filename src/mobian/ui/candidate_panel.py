@@ -19,7 +19,6 @@ from mobian.core.models import TextCandidate
 MAX_CANDIDATES = 3
 MAX_HEIGHT = 260
 MIN_HEIGHT = 80
-FAILED_PLACEHOLDER = "识别失败，请重写"
 EMPTY_SLOT_TEXT = "空槽"
 EMPTY_SLOT_TOOLTIP = "暂无候选"
 

@@ -11,13 +11,11 @@ from mobian.services.lookup_service import LookupItem, TextRecognitionResult
 from mobian.services.notebook_service import NotebookService
 from mobian.services.settings_service import Settings
 from mobian.ui.candidate_panel import (
-    FAILED_PLACEHOLDER,
-    IDLE_PLACEHOLDER,
     MAX_HEIGHT,
-    RECOGNIZING_PLACEHOLDER,
+    MIN_HEIGHT,
     CandidatePanelState,
 )
-from mobian.ui.main_window import MainWindow
+from mobian.ui.main_window import FAILED_PLACEHOLDER, MainWindow
 
 
 class _Settings:
@@ -86,16 +84,30 @@ def test_candidate_panel_lifecycle_from_startup_to_clear(
 
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.candidate_panel.placeholder_text == IDLE_PLACEHOLDER
-    assert window.candidate_panel.text_group is None
+    assert [slot.text() for slot in window.candidate_panel.candidate_slots] == [
+        "空槽",
+        "空槽",
+        "空槽",
+    ]
+    assert all(
+        not slot.isEnabled() for slot in window.candidate_panel.candidate_slots
+    )
+    assert window.candidate_panel.manual_input.isEnabled()
+    assert (
+        window.statusBar().currentMessage()
+        == "请手写或输入一个字或词进行查询"
+    )
 
     _draw_stroke(qtbot, window.canvas)
     window.query_button.click()
     assert lookup.started.wait(1.0)
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.RECOGNIZING
-    assert window.candidate_panel.placeholder_text == RECOGNIZING_PLACEHOLDER
-    assert window.candidate_panel.manual_inputs == []
+    assert all(
+        not slot.isEnabled() for slot in window.candidate_panel.candidate_slots
+    )
+    assert not window.candidate_panel.manual_input.isEnabled()
+    assert window.statusBar().currentMessage() == "识别中…"
 
     lookup.release.set()
     qtbot.waitUntil(
@@ -105,6 +117,11 @@ def test_candidate_panel_lifecycle_from_startup_to_clear(
     text_group = window.candidate_panel.text_group
     assert text_group is not None
     assert [button.text() for button in text_group.candidate_buttons] == ["甲"]
+    assert [slot.text() for slot in window.candidate_panel.candidate_slots] == [
+        "甲",
+        "空槽",
+        "空槽",
+    ]
     qtbot.waitUntil(
         lambda: window.result_panel.item_at(0) is not None, timeout=3000
     )
@@ -124,18 +141,31 @@ def test_candidate_panel_lifecycle_from_startup_to_clear(
     qtbot.waitUntil(lambda: window._recognition_worker is None, timeout=3000)
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.FAILED
-    assert window.candidate_panel.placeholder_text == FAILED_PLACEHOLDER
-    assert window.candidate_panel.manual_inputs == []
-    assert window.statusBar().currentMessage() == FAILED_PLACEHOLDER
+    assert [slot.text() for slot in window.candidate_panel.candidate_slots] == [
+        "空槽",
+        "空槽",
+        "空槽",
+    ]
+    assert window.candidate_panel.manual_input.isEnabled()
+    assert window.statusBar().currentMessage() == (
+        f"{FAILED_PLACEHOLDER}；请手动输入一个字或词"
+    )
     assert warnings == []
 
     window.clear_button.click()
 
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
-    assert window.candidate_panel.placeholder_text == IDLE_PLACEHOLDER
-    assert window.candidate_panel.text_group is None
-    assert window.statusBar().currentMessage() == "准备就绪"
+    assert [slot.text() for slot in window.candidate_panel.candidate_slots] == [
+        "空槽",
+        "空槽",
+        "空槽",
+    ]
+    assert window.candidate_panel.manual_input.isEnabled()
+    assert (
+        window.statusBar().currentMessage()
+        == "请手写或输入一个字或词进行查询"
+    )
 
 
 def test_clear_cancels_recognition_and_ignores_stale_result(
@@ -159,8 +189,16 @@ def test_clear_cancels_recognition_and_ignores_stale_result(
     assert window.candidate_panel.isVisible()
     assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert window.candidate_panel.text_group is None
-    assert window.candidate_panel.placeholder_text == IDLE_PLACEHOLDER
-    assert window.statusBar().currentMessage() == "准备就绪"
+    assert [slot.text() for slot in window.candidate_panel.candidate_slots] == [
+        "空槽",
+        "空槽",
+        "空槽",
+    ]
+    assert window.candidate_panel.manual_input.isEnabled()
+    assert (
+        window.statusBar().currentMessage()
+        == "请手写或输入一个字或词进行查询"
+    )
 
     lookup.release.set()
     worker.wait(2.0)
@@ -174,53 +212,65 @@ def test_clear_cancels_recognition_and_ignores_stale_result(
     assert window.candidate_panel.text_group is None
 
 
-def test_candidate_panel_content_height_caps_and_scrolls(qtbot, tmp_path: Path):
+def test_candidate_panel_height_is_fixed(qtbot, tmp_path: Path):
     window = _make_window(qtbot, IdleLookupService(), tmp_path)
     panel = window.candidate_panel
 
     panel.set_text_candidates([TextCandidate("甲", 1.0)])
     QApplication.processEvents()
     one_candidate_height = panel.sizeHint().height()
-    assert panel._scroll.verticalScrollBar().maximum() == 0
 
-    panel.set_text_candidates([], warning="很长的提示" * 200)
+    panel.set_text_candidates(
+        [
+            TextCandidate("甲", 1.0),
+            TextCandidate("乙", 1.0),
+            TextCandidate("丙", 1.0),
+        ]
+    )
     QApplication.processEvents()
 
-    scroll_bar = panel._scroll.verticalScrollBar()
-    assert panel.sizeHint().height() > one_candidate_height
-    assert panel.sizeHint().height() == MAX_HEIGHT == 260
-    assert panel._scroll.height() == panel._max_content_height()
-    assert scroll_bar.maximum() > 0
+    assert panel.sizeHint().height() == one_candidate_height
+    assert MIN_HEIGHT <= one_candidate_height <= MAX_HEIGHT
 
 
-def test_canvas_compresses_while_candidates_expand(qtbot, tmp_path: Path):
+def test_canvas_height_stable_with_fixed_candidate_panel(
+    qtbot, tmp_path: Path
+):
     window = _make_window(qtbot, IdleLookupService(), tmp_path)
     assert window.canvas.minimumHeight() == 400
-    assert window.canvas.maximumHeight() > 400
-    assert window.minimumHeight() == 760
-
     before = window.canvas.height()
-    window.candidate_panel.set_text_candidates([], warning="很长的提示" * 200)
+
+    window.candidate_panel.set_text_candidates(
+        [
+            TextCandidate("甲", 1.0),
+            TextCandidate("乙", 1.0),
+            TextCandidate("丙", 1.0),
+        ]
+    )
     QApplication.processEvents()
 
-    assert window.candidate_panel.sizeHint().height() == MAX_HEIGHT
-    assert window.canvas.height() < before
+    assert window.canvas.height() == before
     assert window.canvas.height() >= 400
 
     window.resize(900, 760)
     QApplication.processEvents()
     assert window.canvas.height() >= 400
-    assert window.candidate_panel.height() == MAX_HEIGHT
+    assert window.candidate_panel.height() <= MAX_HEIGHT
 
 
-def test_candidate_panel_height_caps_at_260(qtbot, tmp_path: Path):
+def test_candidate_panel_height_below_max(qtbot, tmp_path: Path):
     window = _make_window(qtbot, IdleLookupService(), tmp_path)
-    window.candidate_panel.set_text_candidates([], warning="很长的提示" * 200)
+    panel = window.candidate_panel
+    panel.set_text_candidates(
+        [
+            TextCandidate("甲", 1.0),
+            TextCandidate("乙", 1.0),
+            TextCandidate("丙", 1.0),
+        ]
+    )
     QApplication.processEvents()
 
-    panel = window.candidate_panel
     assert MAX_HEIGHT == 260
-    assert panel.sizeHint().height() == 260
-    assert panel.height() <= 260
-    assert panel.maximumHeight() == 260
-    assert panel._scroll.verticalScrollBar().maximum() > 0
+    assert panel.sizeHint().height() <= MAX_HEIGHT
+    assert panel.height() <= MAX_HEIGHT
+    assert panel.maximumHeight() == MAX_HEIGHT

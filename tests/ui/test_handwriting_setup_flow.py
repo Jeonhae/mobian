@@ -231,3 +231,25 @@ def test_windows_ink_failure_has_no_setup_entry_or_guide(qtbot):
     assert window.handwriting_setup_button.isHidden()
     window.show_handwriting_setup()
     assert window._handwriting_setup_dialog is None
+
+
+def test_retry_success_then_clear_shows_idle_not_old_warning(qtbot):
+    recognizer = object()
+    window = make_window(
+        qtbot,
+        handwriting_missing=True,
+        handwriting_unavailable=True,
+        local_recognizer_factory=lambda: recognizer,
+    )
+    dialog = HandwritingSetupDialog(window)
+    qtbot.addWidget(dialog)
+
+    window._retry_handwriting(dialog)
+    window._on_clear()
+
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.candidate_panel.manual_input.isEnabled()
+    assert (
+        window.statusBar().currentMessage()
+        == "请手写或输入一个字或词进行查询"
+    )

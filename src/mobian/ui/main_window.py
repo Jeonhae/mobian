@@ -36,7 +36,6 @@ from mobian.services.lookup_service import (
 )
 from mobian.services.notebook_service import NotebookService
 from mobian.ui.candidate_panel import (
-    FAILED_PLACEHOLDER,
     CandidatePanel,
     CandidatePanelState,
 )
@@ -58,6 +57,7 @@ from mobian.ui.worker import (
 )
 
 IDLE_STATUS_TEXT = "请手写或输入一个字或词进行查询"
+FAILED_PLACEHOLDER = "识别失败，请重写"
 MANUAL_INPUT_HINT = "请手动输入一个字或词"
 HANDWRITING_MISSING_WARNING = (
     "未安装中文手写组件；请手动输入一个字或词，或点击状态栏的“安装手写组件”"
