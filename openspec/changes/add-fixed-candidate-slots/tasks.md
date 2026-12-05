@@ -2,7 +2,7 @@
 
 ## 1. Fixed candidate slots
 
-- [ ] 1.1 Add failing unit tests for `TextCandidateGroupWidget`: exactly three `candidate_slots`; empty slots are disabled, show `—`, and have tooltip `暂无候选`; one to three candidates fill the first slots and leave the rest empty; `candidate_buttons` contains only actual candidates; run `uv run --no-sync pytest tests/ui/test_candidate_panel.py -q` and confirm the new tests fail.
+- [ ] 1.1 Add failing unit tests for `TextCandidateGroupWidget`: exactly three `candidate_slots`; empty slots are disabled, show `空槽`, and have tooltip `暂无候选`; one to three candidates fill the first slots and leave the rest empty; `candidate_buttons` contains only actual candidates; run `uv run --no-sync pytest tests/ui/test_candidate_panel.py -q` and confirm the new tests fail.
 - [ ] 1.2 Implement the fixed slots in `TextCandidateGroupWidget`, keeping `candidate_buttons` as the actual-candidate subset and preventing empty slots from emitting selections; run the focused tests until they pass.
 
 ## 2. Candidate panel states and fixed height
@@ -19,7 +19,7 @@
 
 - [ ] 4.1 Update `tests/integration/test_candidate_panel_lifecycle.py` and any layout tests for the fixed panel height; verify the 760 px window keeps the canvas at least 400 px and the panel remains within 260 px.
 - [ ] 4.2 Run `uv run --no-sync pytest -o addopts="" -q`, `uv run --no-sync ruff check .`, `uv run --no-sync mypy src`, `git diff --check`, and `openspec validate --all --strict`; verify all pass.
-- [ ] 4.3 Rebuild the exe and launch it; manually confirm startup/clear show three `—` slots with manual input, recognition fills up to three slots, and failure/manual input works.
+- [ ] 4.3 Rebuild the exe and launch it; manually confirm startup/clear show three `空槽` slots with manual input, recognition fills up to three slots, and failure/manual input works.
 
 ## Workflow follow-up
 

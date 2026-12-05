@@ -246,7 +246,7 @@ MAX_CANDIDATES = 3
 MAX_HEIGHT = 260
 MIN_HEIGHT = 80
 FAILED_PLACEHOLDER = "识别失败，请重写"
-EMPTY_SLOT_TEXT = "—"
+EMPTY_SLOT_TEXT = "空槽"
 EMPTY_SLOT_TOOLTIP = "暂无候选"
 
 
@@ -650,7 +650,7 @@ def test_candidate_panel_visible_idle_at_startup(qtbot):
     panel = window.candidate_panel
     assert panel.isVisible()
     assert panel.state is CandidatePanelState.IDLE
-    assert [slot.text() for slot in panel.candidate_slots] == ["—", "—", "—"]
+    assert [slot.text() for slot in panel.candidate_slots] == ["空槽", "空槽", "空槽"]
     assert all(not slot.isEnabled() for slot in panel.candidate_slots)
     assert panel.manual_input is not None
     assert panel.manual_input.isEnabled()
@@ -677,7 +677,7 @@ def test_clear_keeps_candidate_panel_visible_and_idle(qtbot):
     panel = window.candidate_panel
     assert panel.isVisible()
     assert panel.state is CandidatePanelState.IDLE
-    assert [slot.text() for slot in panel.candidate_slots] == ["—", "—", "—"]
+    assert [slot.text() for slot in panel.candidate_slots] == ["空槽", "空槽", "空槽"]
     assert panel.manual_input.isEnabled()
     assert window.statusBar().currentMessage() == "请手写或输入一个字或词进行查询"
 ```
@@ -721,9 +721,9 @@ def test_clear_keeps_candidate_panel_visible_and_idle(qtbot):
 ```python
     assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert [slot.text() for slot in window.candidate_panel.candidate_slots] == [
-        "—",
-        "—",
-        "—",
+        "空槽",
+        "空槽",
+        "空槽",
     ]
     assert window.candidate_panel.manual_input.isEnabled()
     assert window.statusBar().currentMessage() == "请手写或输入一个字或词进行查询"
@@ -790,9 +790,9 @@ In `tests/integration/test_candidate_panel_lifecycle.py`:
 ```python
     assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert [slot.text() for slot in window.candidate_panel.candidate_slots] == [
-        "—",
-        "—",
-        "—",
+        "空槽",
+        "空槽",
+        "空槽",
     ]
     assert window.candidate_panel.manual_input.isEnabled()
     assert (
@@ -915,7 +915,7 @@ $p = Start-Process -FilePath ".\dist\mobian\mobian.exe" -PassThru
 
 Manual checks:
 
-1. Startup shows three `—` slots and an enabled manual input; status bar shows the idle text.
+1. Startup shows three `空槽` slots and an enabled manual input; status bar shows the idle text.
 2. Clear returns to the same state.
 3. Handwriting recognition fills up to three slots and keeps empty slots.
 4. Recognition failure keeps three slots and manual input enabled; status bar appends the manual hint.
