@@ -30,8 +30,14 @@ class GatedTextLookupService:
         self.started = threading.Event()
         self.release = threading.Event()
         self.fail = False
+        self.recognized_strokes: list[
+            list[list[tuple[float, float, float]]]
+        ] = []
 
     def recognize_text(self, strokes):
+        self.recognized_strokes.append(
+            [[tuple(point) for point in stroke] for stroke in strokes]
+        )
         self.started.set()
         if not self.release.wait(2.0):
             raise UserFacingError("识别超时")
@@ -244,6 +250,50 @@ def test_clear_cancels_recognition_and_ignores_stale_result(
 
     assert window.candidate_panel.state is CandidatePanelState.IDLE
     assert window.candidate_panel.text_group is None
+
+
+def test_undo_after_query_resets_results_and_allows_requery(
+    qtbot, tmp_path: Path
+):
+    lookup = GatedTextLookupService()
+    window = _make_window(qtbot, lookup, tmp_path)
+    _draw_stroke(qtbot, window.canvas)
+    _draw_stroke(qtbot, window.canvas)
+    assert len(window.canvas.strokes) == 2
+
+    window.query_button.click()
+    assert lookup.started.wait(1.0)
+    lookup.release.set()
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.state is CandidatePanelState.READY,
+        timeout=3000,
+    )
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None,
+        timeout=3000,
+    )
+    assert len(lookup.recognized_strokes[0]) == 2
+
+    window.undo_button.click()
+
+    assert len(window.canvas.strokes) == 1
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.result_panel.item_at(0) is None
+    assert window._query_png is None
+    assert window._query_strokes is None
+    assert window.query_button.isEnabled()
+    assert window.statusBar().currentMessage() == "已撤销上一笔"
+
+    lookup.started.clear()
+    lookup.release.clear()
+    window.query_button.click()
+    assert lookup.started.wait(1.0)
+    lookup.release.set()
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.state is CandidatePanelState.READY,
+        timeout=3000,
+    )
+    assert len(lookup.recognized_strokes[1]) == 1
 
 
 def test_candidate_panel_height_is_fixed(qtbot, tmp_path: Path):
