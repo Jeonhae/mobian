@@ -91,6 +91,40 @@ def test_repeated_undo_empties_canvas_and_noops_when_empty(qtbot):
     assert emitted == [True, True]
 
 
+def test_undo_preserves_active_stroke(qtbot):
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    _record_stroke(canvas, 1, 1, 2, 2)
+    canvas.begin_stroke(5, 5, 1.0)
+    canvas.extend_stroke(6, 6, 1.0)
+
+    assert canvas.undo_last_stroke() is True
+    assert canvas.is_empty()
+
+    canvas.end_stroke()
+    assert len(canvas.strokes) == 1
+    assert [tuple(point) for point in canvas.strokes[0]] == [
+        (5, 5, 1.0),
+        (6, 6, 1.0),
+    ]
+
+
+def test_undo_empty_does_not_discard_active_stroke(qtbot):
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    canvas.begin_stroke(5, 5, 1.0)
+    canvas.extend_stroke(6, 6, 1.0)
+
+    assert canvas.undo_last_stroke() is False
+
+    canvas.end_stroke()
+    assert len(canvas.strokes) == 1
+    assert [tuple(point) for point in canvas.strokes[0]] == [
+        (5, 5, 1.0),
+        (6, 6, 1.0),
+    ]
+
+
 def test_tablet_hover_does_not_draw_and_press_records_stroke(qtbot):
     canvas = Canvas()
     qtbot.addWidget(canvas)
