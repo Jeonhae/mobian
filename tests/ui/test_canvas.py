@@ -52,6 +52,45 @@ def test_clear_removes_strokes(qtbot):
     assert canvas.is_empty()
 
 
+def _record_stroke(canvas, x1: float, y1: float, x2: float, y2: float) -> None:
+    canvas.begin_stroke(x1, y1, 1.0)
+    canvas.extend_stroke(x2, y2, 1.0)
+    canvas.end_stroke()
+
+
+def test_undo_last_stroke_removes_only_last_and_emits(qtbot):
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    _record_stroke(canvas, 1, 1, 2, 2)
+    first_stroke = [tuple(point) for point in canvas.strokes[0]]
+    _record_stroke(canvas, 3, 3, 4, 4)
+
+    emitted: list[bool] = []
+    canvas.strokesChanged.connect(lambda: emitted.append(True))
+
+    assert canvas.undo_last_stroke() is True
+    assert [
+        [tuple(point) for point in stroke] for stroke in canvas.strokes
+    ] == [first_stroke]
+    assert emitted == [True]
+
+
+def test_repeated_undo_empties_canvas_and_noops_when_empty(qtbot):
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    _record_stroke(canvas, 1, 1, 2, 2)
+    _record_stroke(canvas, 3, 3, 4, 4)
+
+    emitted: list[bool] = []
+    canvas.strokesChanged.connect(lambda: emitted.append(True))
+
+    assert canvas.undo_last_stroke() is True
+    assert canvas.undo_last_stroke() is True
+    assert canvas.is_empty()
+    assert canvas.undo_last_stroke() is False
+    assert emitted == [True, True]
+
+
 def test_tablet_hover_does_not_draw_and_press_records_stroke(qtbot):
     canvas = Canvas()
     qtbot.addWidget(canvas)

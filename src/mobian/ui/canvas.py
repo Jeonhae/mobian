@@ -32,6 +32,14 @@ class Canvas(QWidget):
         self.update()
         self.strokesChanged.emit()
 
+    def undo_last_stroke(self) -> bool:
+        if not self._strokes:
+            return False
+        self._strokes.pop()
+        self.update()
+        self.strokesChanged.emit()
+        return True
+
     def begin_stroke(self, x: float, y: float, pressure: float) -> None:
         self._current = [(x, y, pressure)]
         self._last_point = QPointF(x, y)
