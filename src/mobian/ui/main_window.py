@@ -57,6 +57,7 @@ from mobian.ui.worker import (
 )
 
 IDLE_STATUS_TEXT = "请手写或输入一个字或词进行查询"
+UNDO_STATUS_TEXT = "已撤销上一笔"
 FAILED_PLACEHOLDER = "识别失败，请重写"
 MANUAL_INPUT_HINT = "请手动输入一个字或词"
 HANDWRITING_MISSING_WARNING = (
@@ -133,12 +134,16 @@ class MainWindow(QMainWindow):
         canvas_policy.setVerticalPolicy(QSizePolicy.Policy.Expanding)
         canvas_policy.setHorizontalPolicy(QSizePolicy.Policy.Expanding)
         self.canvas.setSizePolicy(canvas_policy)
+        self.undo_button = QPushButton("撤销")
         self.query_button = QPushButton("查询")
         self.clear_button = QPushButton("清空")
         self.settings_button = QPushButton("设置")
+        self.undo_button.clicked.connect(self._on_undo)
         self.query_button.clicked.connect(self._on_query)
         self.clear_button.clicked.connect(self._on_clear)
         self.settings_button.clicked.connect(self._open_settings)
+        self.canvas.strokesChanged.connect(self._sync_undo_button)
+        self._sync_undo_button()
         self.customization_link = QLabel(
             '<a href="customize" style="color:#e05a4f; '
             'text-decoration:none;">点我定制</a>'
@@ -175,6 +180,7 @@ class MainWindow(QMainWindow):
         self.notebook_view = NotebookView(notebook_service)
 
         button_row = QHBoxLayout()
+        button_row.addWidget(self.undo_button)
         button_row.addWidget(self.query_button)
         button_row.addWidget(self.clear_button)
         button_row.addWidget(self.settings_button)
@@ -252,6 +258,24 @@ class MainWindow(QMainWindow):
         self._query_strokes = None
         self.query_button.setEnabled(True)
         self.statusBar().showMessage(self._idle_status_message())
+
+    def _sync_undo_button(self) -> None:
+        self.undo_button.setEnabled(not self.canvas.is_empty())
+
+    def _on_undo(self) -> None:
+        if self.canvas.is_empty():
+            return
+        self._cancel_workers()
+        self._reset_multi_result()
+        self._favorite_warning = None
+        self.candidate_panel.clear()
+        self.result_panel.set_group_states([])
+        self.result_panel.clear_word()
+        self._query_png = None
+        self._query_strokes = None
+        self.canvas.undo_last_stroke()
+        self.query_button.setEnabled(True)
+        self.statusBar().showMessage(self._undo_status_message())
 
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self.settings_service, self)
@@ -570,6 +594,12 @@ class MainWindow(QMainWindow):
             warnings.append(warning)
         warnings.extend(self._dictionary_warnings)
         return "；".join(warnings) if warnings else IDLE_STATUS_TEXT
+
+    def _undo_status_message(self) -> str:
+        warning_status = self._idle_status_message()
+        if warning_status == IDLE_STATUS_TEXT:
+            return UNDO_STATUS_TEXT
+        return warning_status
 
     def _on_char_view_requested(self) -> None:
         if not self._current_text or len(self._current_text) < 2:

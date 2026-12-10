@@ -34,7 +34,11 @@ from mobian.ui.candidate_panel import (
     MAX_HEIGHT,
     CandidatePanelState,
 )
-from mobian.ui.main_window import MainWindow
+from mobian.ui.main_window import (
+    HANDWRITING_MISSING_WARNING,
+    UNDO_STATUS_TEXT,
+    MainWindow,
+)
 from mobian.ui.result_panel import GroupResultView, GroupStatus, WordStatus
 from mobian.ui.worker import (
     GroupLookupWorker,
@@ -286,6 +290,43 @@ def test_candidate_panel_visible_idle_at_startup(qtbot):
         window.statusBar().currentMessage()
         == "请手写或输入一个字或词进行查询"
     )
+
+
+def test_undo_button_is_left_of_query_and_starts_disabled(qtbot):
+    window = make_window(qtbot)
+    QApplication.processEvents()
+
+    assert window.undo_button.text() == "撤销"
+    assert window.undo_button.x() < window.query_button.x()
+    assert not window.undo_button.isEnabled()
+
+
+def test_undo_removes_last_stroke_and_updates_button(qtbot):
+    window = make_window(qtbot)
+    draw_stroke(qtbot, window.canvas)
+    assert window.undo_button.isEnabled()
+
+    window.undo_button.click()
+
+    assert window.canvas.is_empty()
+    assert not window.undo_button.isEnabled()
+    assert window.query_button.isEnabled()
+    assert window.statusBar().currentMessage() == UNDO_STATUS_TEXT
+
+
+def test_undo_removes_strokes_one_at_a_time(qtbot):
+    window = make_window(qtbot)
+    draw_stroke(qtbot, window.canvas)
+    draw_stroke(qtbot, window.canvas)
+    assert len(window.canvas.strokes) == 2
+
+    window.undo_button.click()
+    assert len(window.canvas.strokes) == 1
+    assert window.undo_button.isEnabled()
+
+    window.undo_button.click()
+    assert window.canvas.is_empty()
+    assert not window.undo_button.isEnabled()
 
 
 def test_canvas_has_minimum_height_and_expands(qtbot):
@@ -581,6 +622,26 @@ class GatedTextService(FakeTextService):
         return super().recognize_text(strokes)
 
 
+def test_undo_cancels_active_recognition(qtbot):
+    service = GatedTextService()
+    window = make_window(qtbot, service)
+    draw_stroke(qtbot, window.canvas)
+
+    window.query_button.click()
+    assert service.started.wait(1.0)
+
+    window.undo_button.click()
+
+    assert window._recognition_worker is None
+    assert window.canvas.is_empty()
+    assert window.query_button.isEnabled()
+    assert not window.undo_button.isEnabled()
+    assert window.statusBar().currentMessage() == UNDO_STATUS_TEXT
+
+    service.release.set()
+    qtbot.wait(50)
+
+
 def test_query_keeps_candidate_panel_visible_while_recognizing(qtbot):
     service = GatedTextService()
     window = make_window(qtbot, service)
@@ -698,6 +759,30 @@ def test_clear_keeps_candidate_panel_visible_and_idle(qtbot):
     assert window.statusBar().currentMessage() == "请手写或输入一个字或词进行查询"
 
 
+def test_undo_after_query_clears_candidates_and_results(qtbot):
+    window = make_window(qtbot, FakeTextService(texts=["甲"]))
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: window.candidate_panel.state is CandidatePanelState.READY,
+        timeout=2000,
+    )
+    qtbot.waitUntil(
+        lambda: window.result_panel.item_at(0) is not None,
+        timeout=2000,
+    )
+
+    window.undo_button.click()
+
+    assert window.canvas.is_empty()
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.result_panel.item_at(0) is None
+    assert window._query_png is None
+    assert window._query_strokes is None
+    assert window.query_button.isEnabled()
+    assert window.statusBar().currentMessage() == UNDO_STATUS_TEXT
+
+
 def test_clear_preserves_missing_handwriting_warning(qtbot):
     window = make_window(
         qtbot,
@@ -739,6 +824,31 @@ def test_clear_preserves_dictionary_warning(qtbot):
     window._on_clear()
 
     assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.statusBar().currentMessage() == "Unihan 字库不可用"
+
+
+def test_undo_preserves_missing_handwriting_warning(qtbot):
+    window = make_window(
+        qtbot,
+        handwriting_missing=True,
+        handwriting_unavailable=True,
+    )
+    draw_stroke(qtbot, window.canvas)
+
+    window.undo_button.click()
+
+    assert window.statusBar().currentMessage() == HANDWRITING_MISSING_WARNING
+
+
+def test_undo_preserves_dictionary_warning(qtbot):
+    window = make_window(
+        qtbot,
+        dictionary_warnings=["Unihan 字库不可用"],
+    )
+    draw_stroke(qtbot, window.canvas)
+
+    window.undo_button.click()
+
     assert window.statusBar().currentMessage() == "Unihan 字库不可用"
 
 
