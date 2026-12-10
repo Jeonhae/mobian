@@ -297,7 +297,12 @@ def test_undo_button_is_left_of_query_and_starts_disabled(qtbot):
     QApplication.processEvents()
 
     assert window.undo_button.text() == "撤销"
-    assert window.undo_button.x() < window.query_button.x()
+    assert (
+        window.undo_button.x()
+        < window.query_button.x()
+        < window.clear_button.x()
+        < window.settings_button.x()
+    )
     assert not window.undo_button.isEnabled()
 
 
@@ -312,6 +317,16 @@ def test_undo_removes_last_stroke_and_updates_button(qtbot):
     assert not window.undo_button.isEnabled()
     assert window.query_button.isEnabled()
     assert window.statusBar().currentMessage() == UNDO_STATUS_TEXT
+
+
+def test_clear_disables_undo(qtbot):
+    window = make_window(qtbot)
+    draw_stroke(qtbot, window.canvas)
+    assert window.undo_button.isEnabled()
+
+    window.clear_button.click()
+
+    assert not window.undo_button.isEnabled()
 
 
 def test_undo_removes_strokes_one_at_a_time(qtbot):
@@ -629,6 +644,8 @@ def test_undo_cancels_active_recognition(qtbot):
 
     window.query_button.click()
     assert service.started.wait(1.0)
+    worker = window._recognition_worker
+    assert worker is not None
 
     window.undo_button.click()
 
@@ -639,7 +656,9 @@ def test_undo_cancels_active_recognition(qtbot):
     assert window.statusBar().currentMessage() == UNDO_STATUS_TEXT
 
     service.release.set()
-    qtbot.wait(50)
+    worker.wait(2.0)
+    assert window.candidate_panel.state is CandidatePanelState.IDLE
+    assert window.result_panel.item_at(0) is None
 
 
 def test_query_keeps_candidate_panel_visible_while_recognizing(qtbot):
@@ -780,6 +799,26 @@ def test_undo_after_query_clears_candidates_and_results(qtbot):
     assert window._query_png is None
     assert window._query_strokes is None
     assert window.query_button.isEnabled()
+    assert window.statusBar().currentMessage() == UNDO_STATUS_TEXT
+
+
+def test_undo_after_word_query_clears_word_card(qtbot):
+    service = FakeTextService(texts=["四川"])
+    word_dictionary = FakeWordDictionary({"四川": make_word_entry("四川")})
+    window = make_window(qtbot, service, word_dictionary=word_dictionary)
+    draw_stroke(qtbot, window.canvas)
+    window.query_button.click()
+    qtbot.waitUntil(
+        lambda: window.result_panel.word_status is WordStatus.READY,
+        timeout=2000,
+    )
+
+    window.undo_button.click()
+
+    assert window.canvas.is_empty()
+    assert window.result_panel.item_at(0) is None
+    assert window.result_panel.word_card.isHidden()
+    assert window.result_panel.word_status is WordStatus.WAITING
     assert window.statusBar().currentMessage() == UNDO_STATUS_TEXT
 
 
