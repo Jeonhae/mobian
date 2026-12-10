@@ -50,7 +50,7 @@ Connect `canvas.strokesChanged` to a small `_sync_undo_button()` helper that set
 3. Reset multi-result state and favorite warning.
 4. Clear the candidate panel, result cards, word card, and query snapshots.
 5. Remove the last stroke via `canvas.undo_last_stroke()`.
-6. Re-enable the query button and restore the idle/warning-aware status message.
+6. Re-enable the query button and restore the “已撤销上一笔” / warning-aware status message.
 
 This means undo is always available when strokes exist, even during recognition. Cancelling first prevents stale worker signals from repopulating results for ink that no longer exists. The existing query tokens and cancellation helpers already protect against late signals.
 
@@ -61,6 +61,10 @@ This means undo is always available when strokes exist, even during recognition.
 ### Decision 5: No keyboard shortcut
 
 Only the button is in scope. `QLineEdit` in the manual-input row keeps its normal Ctrl+Z text-editing behavior, avoiding focus-dependent ambiguity between text undo and canvas undo.
+
+### Decision 6: Undo status feedback with warning priority
+
+After a successful undo, show `已撤销上一笔` when there is no missing-component/dictionary warning; otherwise preserve the existing warning. Implement a `_undo_status_message()` helper: if `_idle_status_message()` equals `IDLE_STATUS_TEXT`, return `已撤销上一笔`; otherwise return the warning-aware message. Do not add a timer; the message remains until the next user action.
 
 ## Risks / Trade-offs
 
