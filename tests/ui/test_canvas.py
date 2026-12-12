@@ -227,6 +227,12 @@ def test_render_png_keeps_full_ink_after_canvas_shrinks(qtbot):
     assert before == after
 
 
+def test_canvas_uses_crosshair_cursor(qtbot):
+    canvas = Canvas()
+    qtbot.addWidget(canvas)
+    assert canvas.cursor().shape() == Qt.CursorShape.CrossCursor
+
+
 def test_render_png_uses_floor_ceil_for_fractional_ink(qtbot):
     canvas = Canvas()
     qtbot.addWidget(canvas)

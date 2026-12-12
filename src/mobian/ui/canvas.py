@@ -17,6 +17,7 @@ class Canvas(QWidget):
         self._current: Stroke | None = None
         self._last_point = QPointF()
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.CrossCursor)
         self.setStyleSheet("background: white;")
 
     @property
